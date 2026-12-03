@@ -1473,7 +1473,7 @@ namespace MphRead
             return strings;
         }
 
-        public static void ExtractArchive(string path)
+        public static void ExtractArchive(string path, bool required = false)
         {
             string name = Path.GetFileNameWithoutExtension(path);
             string output = Path.GetFullPath(Paths.Combine(Path.GetDirectoryName(path) ?? "", "..", "_archives", name));
@@ -1504,10 +1504,11 @@ namespace MphRead
                     filesWritten = Archiver.Extract(destination, output);
                     Directory.Delete(temp, recursive: true);
                 }
+                if (required && filesWritten == 0) throw new InvalidDataException($"Archive {name} has no readable files.");
                 Console.WriteLine();
                 Console.WriteLine($"Extracted {filesWritten} file{(filesWritten == 1 ? "" : "s")}.");
             }
-            catch
+            catch when (!required)
             {
                 Console.WriteLine();
                 Console.WriteLine($"Failed to extract archive. Verify an archive exists at {path}.");

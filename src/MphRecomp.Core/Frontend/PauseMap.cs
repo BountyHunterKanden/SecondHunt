@@ -189,7 +189,7 @@ namespace MphRecomp.Frontend
             return (im.Width, im.Height, im.Rgba);
         }).Id;
 
-        private static string Hud(char type, int id) => Strings.GetMessage(type, id, StringTables.HudMessagesSP);
+        private static string Hud(char type, int id) => Strings.GetDisplayMessage(type, id, StringTables.HudMessagesSP);
 
         // ---------------------------------------------------------------- open / close / options
 
@@ -446,7 +446,7 @@ namespace MphRecomp.Frontend
         {
             if (room == _playerRoom) return (_info.Title ?? "").ToUpperInvariant();
             RoomMetadata? meta = MphRead.Metadata.GetRoomById(room.Part.RoomId, noThrow: true);
-            return (meta?.InGameName ?? meta?.Name ?? room.Part.Name).ToUpperInvariant();
+            return GameLanguages.RoomName(meta, room.Part.Name).ToUpperInvariant();
         }
 
         // ---------------------------------------------------------------- input (60 Hz; vanilla's map steps at 30 Hz)
@@ -1129,8 +1129,9 @@ namespace MphRecomp.Frontend
             float avail = (x1 - x0) / k - 8; // in DS pixels at text size 1
             var lines = new List<string>();
             string line = "";
-            foreach (string hint in Prime ? PrimeHints : HuntersHints)
+            foreach (string key in Prime ? PrimeHints : HuntersHints)
             {
+                string hint = GameLanguages.Label(key);
                 string next = line.Length == 0 ? hint : line + Gap + hint;
                 if (line.Length > 0 && _font.Measure(next) > avail)
                 {

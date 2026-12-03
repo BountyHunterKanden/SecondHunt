@@ -2371,18 +2371,18 @@ namespace MphRecomp.Frontend
             int open = _games.Count(g => JoinBlock(g.Info) == null);
             Bar(Mx(100), My(586), Mx(655), My(886), _hBrowse, glows);
             DoorIcon("join", Mx(124), My(651), Mw(170), _hBrowse);
-            TextS("browse", Mx(320), My(656), 0, Orange, _hBrowse, SizeS);
+            TextS(_strings.Localize("browse"), Mx(320), My(656), 0, Orange, _hBrowse, SizeS);
             TextS(!Live ? "" : $"{open} open game{(open == 1 ? "" : "s")}", Mx(320), My(722), 0, Cyan, _hBrowse, SizeM);
             Bar(Mx(685), My(586), Mx(1240), My(886), _hCreate, glows);
             DoorIcon("create", Mx(709), My(651), Mw(170), _hCreate);
-            TextS("create", Mx(905), My(656), 0, Orange, _hCreate, SizeS);
-            TextS("host a game", Mx(905), My(722), 0, Pale, _hCreate, SizeM);
+            TextS(_strings.Localize("create"), Mx(905), My(656), 0, Orange, _hCreate, SizeS);
+            TextS(_strings.Localize("host a game"), Mx(905), My(722), 0, Pale, _hCreate, SizeM);
             // the age rule as one dim line, not a popup (owner 10-09); tagged with the panel so it takes no taps of its own
-            TextS("online play is for ages 13 and up", Mx(100), My(918), 0, (0.75f, 0.8f, 0.8f), _hPanel, SizeX, 0.7f);
+            TextS(_strings.Localize("online play is for ages 13 and up"), Mx(100), My(918), 0, (0.75f, 0.8f, 0.8f), _hPanel, SizeX, 0.7f);
             // FRIENDS ONLINE
             int side = _hAllFriends;
             Fill(Mx(1314), My(200), Mx(1846), My(238), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, side);
-            TextS("friends online", Mx(1580), My(208), 2, Dark, side, SizeM);
+            TextS(_strings.Localize("friends online"), Mx(1580), My(208), 2, Dark, side, SizeM);
             for (int r = 0; r < OnFriendRows && r < _friendsOn.Count; r++)
             {
                 PlayerCard f = _friendsOn[r];
@@ -2413,7 +2413,7 @@ namespace MphRecomp.Frontend
                 TextS(!Live ? "" : "add friends from all friends.", Mx(1580), My(470), 2, Pale, side, SizeX);
             }
             Bar(Mx(1350), My(826), Mx(1810), My(892), side, glows);
-            TextS("all friends", Mx(1580), My(844), 2, Orange, side, SizeM);
+            TextS(_strings.Localize("all friends"), Mx(1580), My(844), 2, Orange, side, SizeM);
             if (Live && Incoming > 0) RequestDot(1804, 832, side); // a friend request waits (owner 10-21)
             DrawSettingsButton(glows);
             DrawGamingHubButton(glows); // (OnlineMenus.Hub.cs)
@@ -2423,14 +2423,14 @@ namespace MphRecomp.Frontend
         {
             List<GameCard> shown = Shown();
             // the filters and REFRESH
-            TextS("mode", Mx(104), My(220), 0, Pale, _bMode, SizeM);
+            TextS(_strings.Localize("mode"), Mx(104), My(220), 0, Pale, _bMode, SizeM);
             (float mx0, float my0, float mx1, float my1) = FilterRect(0);
             ValueBox(mx0, my0, mx1, my1, _modeFilter == 0 ? "all" : ModeName(OnModes[_modeFilter - 1]), _bMode, glows);
-            TextS("friends only", Mx(578), My(220), 0, Pale, _bFriendsOnly, SizeM);
+            TextS(_strings.Localize("friends only"), Mx(578), My(220), 0, Pale, _bFriendsOnly, SizeM);
             (float fx0, float fy0, float fx1, float fy1) = FilterRect(1);
             ValueBox(fx0, fy0, fx1, fy1, _friendsOnly ? "on" : "off", _bFriendsOnly, glows);
             Glow(glows, _bRefresh, Mx(1640), My(210), Mx(1830), My(254), _bRefresh);
-            TextS("refresh", Mx(1812), My(220), 1, Orange, _bRefresh, SizeM);
+            TextS(_strings.Localize("refresh"), Mx(1812), My(220), 1, Orange, _bRefresh, SizeM);
             int count = Math.Max(0, Math.Min(OnRows, shown.Count - _gameOffset));
             for (int r = 0; r < count; r++)
             {
@@ -2484,7 +2484,7 @@ namespace MphRecomp.Frontend
             float fx = Mx(790), fr = Mx(1800);
             float y = 240;
             string host = StreamerPrivacy.Display(g.Host.Name, g.Host.Tag).ToLowerInvariant();
-            TextS("host", fx, My(y), 0, Pale, tag, SizeM);
+            TextS(_strings.Localize("host"), fx, My(y), 0, Pale, tag, SizeM);
             bool badge = g.Host.Friend || ShowRivals && g.Host.Rival;
             TextS(host, badge ? fr - Mw(56) : fr, My(y), 1, White, tag, SizeM);
             if (badge) Badge(g.Host, fr - Mw(40), My(y - 4), Mw(36), tag);
@@ -2509,11 +2509,11 @@ namespace MphRecomp.Frontend
                 TextS(Fit(v, 28), fr, My(y), 1, White, tag, SizeM);
                 y += 44;
             }
-            TextS("ping", fx, My(y), 0, Pale, tag, SizeM);
+            TextS(_strings.Localize("ping"), fx, My(y), 0, Pale, tag, SizeM);
             Ping(fr - Mw(200), My(y - 6), Mw(36), _pingMs, tag);
             Capsule(Mx(790), My(600), Mw(550), Mw(90), "join", JoinBlock(g.Info) == null, _gJoin, glows, SizeS);
             Bar(Mx(1390), My(615), Mx(1750), My(681), _gLicense, glows);
-            TextS("host license", Mx(1570), My(634), 2, Orange, _gLicense, SizeM);
+            TextS(_strings.Localize("host license"), Mx(1570), My(634), 2, Orange, _gLicense, SizeM);
             // the seats: who's in (the server's members), then the open ones
             int max = Math.Clamp(g.Info.MaxPlayers, 1, 8), shownSeats = Math.Min(max, 4);
             for (int i = 0; i < shownSeats; i++)
@@ -2531,11 +2531,11 @@ namespace MphRecomp.Frontend
                 else
                 {
                     EmptySeat(Mx(x), My(756), Mw(110), tag);
-                    TextS("open", Mx(x + 140), My(796), 0, OnGrey, tag, SizeM);
+                    TextS(_strings.Localize("open"), Mx(x + 140), My(796), 0, OnGrey, tag, SizeM);
                 }
             }
             if (max > 4) TextS($"+{max - 4} more seats", Mx(1800), My(870), 1, Pale, tag, SizeX);
-            TextS("tap a name to see their hunter license", Mx(960), My(900), 2, OnGrey, tag, SizeX);
+            TextS(_strings.Localize("tap a name to see their hunter license"), Mx(960), My(900), 2, OnGrey, tag, SizeX);
         }
 
         private void DrawWho(Dictionary<int, List<WidgetTri>> glows)
@@ -2555,7 +2555,7 @@ namespace MphRecomp.Frontend
             // YOUR GAME: the setup's mode, arena and rules, then BOTS and PLAYERS
             int side = _wPlayers;
             Fill(Mx(1314), My(200), Mx(1846), My(238), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, side);
-            TextS("your game", Mx(1580), My(208), 2, Dark, side, SizeM);
+            TextS(_strings.Localize("your game"), Mx(1580), My(208), 2, Dark, side, SizeM);
             float y = 266;
             // (EDIT LOBBY: the game as it is now, not the setup pages' last state: the host came straight from the lobby)
             IReadOnlyList<(string, string)> summary = WhoEditing && (_hosting ?? _joined)?.Net.Settings is MatchSettings live
@@ -2646,8 +2646,8 @@ namespace MphRecomp.Frontend
                 {
                     EmptySeat(Mx(cx + 24), My(cy + 75), Mw(180), tag);
                     Model(@"startgame\adbot", Mx(cx + 69), My(cy + 120), Mw(90), Mw(90), tag);
-                    TextS("open", Mx(cx + 240), My(cy + 110), 0, OnGrey, tag, SizeM);
-                    if (host) TextS("invite", Mx(cx + 240), My(cy + 176), 0, Orange, tag, SizeM);
+                    TextS(_strings.Localize("open"), Mx(cx + 240), My(cy + 110), 0, OnGrey, tag, SizeM);
+                    if (host) TextS(_strings.Localize("invite"), Mx(cx + 240), My(cy + 176), 0, Orange, tag, SizeM);
                     continue;
                 }
                 // the seat in the lobby: its ping (yours: this device's), choosing a hunter, back from the results
@@ -2685,8 +2685,8 @@ namespace MphRecomp.Frontend
                 TextS(Fit(name.ToLowerInvariant(), 15), Mx(cx + tx), My(cy + 96), 0, White, tag, SizeM);
                 string what = seat.Player != null ? HunterWord(seat.Player) : "";
                 if (seat.Host) what += (what.Length > 0 ? "   " : "") + "host";
-                if (choosing) TextS("choosing a hunter...", Mx(cx + tx), My(cy + 150), 0, Cyan, tag, SizeX);
-                else if (away) TextS("on the results...", Mx(cx + tx), My(cy + 150), 0, OnGrey, tag, SizeX);
+                if (choosing) TextS(_strings.Localize("choosing a hunter..."), Mx(cx + tx), My(cy + 150), 0, Cyan, tag, SizeX);
+                else if (away) TextS(_strings.Localize("on the results..."), Mx(cx + tx), My(cy + 150), 0, OnGrey, tag, SizeX);
                 else TextS(what, Mx(cx + tx), My(cy + 150), 0, Orange, tag, SizeX);
                 // (the host's own card: no hint, its EDIT RULES is in the GAME panel; owner 2026-10-16)
                 string third = you ? (host ? "" : "tap to change hunter")
@@ -2702,7 +2702,7 @@ namespace MphRecomp.Frontend
             // GAME: the arena's picture and name, the rules, who can join; the host's INVITE FRIENDS and START
             int side = _lbTitle;
             Fill(Mx(1434), My(200), Mx(1846), My(238), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, side);
-            TextS("game", Mx(1640), My(208), 2, Dark, side, SizeM);
+            TextS(_strings.Localize("game"), Mx(1640), My(208), 2, Dark, side, SizeM);
             ArenaPicture(settings.Arena, Mx(1458), My(256), Mw(364), Mw(230), 1.4f, side);
             TextS(Fit(ArenaLabel(settings.Arena), 18), Mx(1640), My(500), 2, White, side, SizeX);
             var facts = new List<(string, string)> { ("mode", ModeName(settings.Mode)) };
@@ -2721,28 +2721,28 @@ namespace MphRecomp.Frontend
                 if (_drawMenu is MenuEngine dm && dm.ItemState(_lbLobby) != MenuState.Hidden)
                 {
                     Bar(Mx(1450), My(LbRulesY), Mx(LbHalfL), My(LbRulesY + LbBarH), _lbRulesHalf, glows);
-                    TextS("edit rules", Mx((1450 + LbHalfL) / 2), My(LbRulesY + 13), 2, Orange, _lbRulesHalf, SizeX);
+                    TextS(_strings.Localize("edit rules"), Mx((1450 + LbHalfL) / 2), My(LbRulesY + 13), 2, Orange, _lbRulesHalf, SizeX);
                     Bar(Mx(LbHalfR), My(LbRulesY), Mx(1830), My(LbRulesY + LbBarH), _lbLobby, glows);
-                    TextS("edit lobby", Mx((LbHalfR + 1830) / 2), My(LbRulesY + 13), 2, Orange, _lbLobby, SizeX);
+                    TextS(_strings.Localize("edit lobby"), Mx((LbHalfR + 1830) / 2), My(LbRulesY + 13), 2, Orange, _lbLobby, SizeX);
                 }
                 else
                 {
                     Bar(Mx(1450), My(LbRulesY), Mx(1830), My(LbRulesY + LbBarH), _lbRules, glows);
-                    TextS("edit rules", Mx(1640), My(LbRulesY + 13), 2, Orange, _lbRules, SizeX);
+                    TextS(_strings.Localize("edit rules"), Mx(1640), My(LbRulesY + 13), 2, Orange, _lbRules, SizeX);
                 }
                 Bar(Mx(1450), My(LbInviteY), Mx(1830), My(LbInviteY + LbBarH), _lbInvite, glows);
-                TextS("invite friends", Mx(1640), My(LbInviteY + 13), 2, Orange, _lbInvite, SizeX);
+                TextS(_strings.Localize("invite friends"), Mx(1640), My(LbInviteY + 13), 2, Orange, _lbInvite, SizeX);
                 Capsule(Mx(1446), My(LbStartY), Mw(390), Mw(88), "start", Runner!.Net.Joined > 0, _lbStart, glows, SizeM);
-                if (Runner.Net.Joined == 0) TextS("waiting for hunters...", Mx(1640), My(LbStartY + 98), 2, Pale, side, SizeX);
+                if (Runner.Net.Joined == 0) TextS(_strings.Localize("waiting for hunters..."), Mx(1640), My(LbStartY + 98), 2, Pale, side, SizeX);
             }
             else
             {
-                TextS("waiting for the host", Mx(1640), My(770), 2, Pale, side, SizeX);
-                TextS("to start...", Mx(1640), My(810), 2, Pale, side, SizeX);
+                TextS(_strings.Localize("waiting for the host"), Mx(1640), My(770), 2, Pale, side, SizeX);
+                TextS(_strings.Localize("to start..."), Mx(1640), My(810), 2, Pale, side, SizeX);
             }
             if (host) DrawAddBot(seats, glows); // (over the seats' corner: OnlineMenus.LobbyBots.cs)
             DrawLobbyChat(glows, seats); // (OnlineMenus.Chat.cs)
-            if (_onBack.TryGetValue(s_onLobby, out int back)) TextS("leave", Mx(200), My(990), 0, Orange, back, SizeM);
+            if (_onBack.TryGetValue(s_onLobby, out int back)) TextS(_strings.Localize("leave"), Mx(200), My(990), 0, Orange, back, SizeM);
         }
 
         // the GAME panel's host buttons (EDIT RULES, INVITE FRIENDS, START), top edges; TALK goes at 922 (OnlineMenus.Voice.cs)

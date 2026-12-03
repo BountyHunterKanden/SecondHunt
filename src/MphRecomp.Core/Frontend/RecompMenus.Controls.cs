@@ -282,7 +282,17 @@ namespace MphRecomp.Frontend
                 bool scan = false, zoom = false;
                 foreach (ControlBinds.Function f in functions)
                 {
-                    e.Add(new Entry { Kind = EntryKind.Bind, Label = f.Label.Replace('\n', ' '), Bind = f.Id, Description = f.Description });
+                    string label = f.Label.Replace('\n', ' '), description = f.Description;
+                    if (MphRead.Paths.IsMphEurope && MphRead.Scene.Language != MphRead.Language.English)
+                    {
+                        var pick = Array.Find(ControlBinds.WeaponPicks, w => w.Id == f.Id);
+                        if (pick.Id != null && pick.Beam <= (int)MphRead.BeamType.OmegaCannon)
+                        {
+                            label = MphRead.Text.Strings.GetDisplayMessage('W', pick.Beam + 1, MphRead.Text.StringTables.WeaponNames);
+                            description = GameLanguages.Format("Equip {0} when available.", label);
+                        }
+                    }
+                    e.Add(new Entry { Kind = EntryKind.Bind, Label = label, Bind = f.Id, Description = description });
                     // (C25, owner 2026-10-17: a small hint after scan and zoom, that the two can share a button)
                     bool both = scan && zoom;
                     scan |= f.Id == ControlBinds.Scan;
@@ -1359,18 +1369,18 @@ namespace MphRecomp.Frontend
                 switch (e.Kind)
                 {
                 case EntryKind.Header:
-                    TextS(e.Label, SecLabelX, top - 1.2f, 0, TitleColour, tag, SizeM);
+                    TextS(_strings.Localize(e.Label), SecLabelX, top - 1.2f, 0, TitleColour, tag, SizeM);
                     Fill(SecLabelX - 4, top - 8.6f, SecC2X1 + 2, top - 9.2f, HeaderBar.R, HeaderBar.G, HeaderBar.B, 0.7f, tag);
                     if (e.Columns)
                     {
-                        TextS("primary", (SecB0X0 + SecB0X1) / 2, top - 2.2f, 2, Pale, tag, SizeX);
-                        TextS("secondary", (SecB1X0 + SecB1X1) / 2, top - 2.2f, 2, Pale, tag, SizeX);
+                        TextS(_strings.Localize("primary"), (SecB0X0 + SecB0X1) / 2, top - 2.2f, 2, Pale, tag, SizeX);
+                        TextS(_strings.Localize("secondary"), (SecB1X0 + SecB1X1) / 2, top - 2.2f, 2, Pale, tag, SizeX);
                     }
                     break;
                 case EntryKind.Setting:
                     {
                         RowModel row = e.Row!;
-                        TextS(e.Label, SecLabelX, textTop, 0, Orange, tag, SizeM);
+                        TextS(_strings.Localize(e.Label), SecLabelX, textTop, 0, Orange, tag, SizeM);
                         if (row.Check != null)
                         {
                             // a checkbox (C3): ticked = a lit square inside, the lock beside it (the row it pairs is locked)
@@ -1384,11 +1394,11 @@ namespace MphRecomp.Frontend
                                 Fill(SecC0X0 + 2.6f, top - 2.6f, bx1 - 2.6f, bottom + 2.6f, FrameOrange.R, FrameOrange.G, FrameOrange.B, 1, tag);
                                 if (!row.NoLock) Picture(ImportCardPictures.Lock, bx1 + 3, top + 0.5f, SecH + 1, off: false, tag);
                             }
-                            TextS(on ? "on" : "off", bx1 + (on && !row.NoLock ? SecH + 7 : 4), textTop, 0, White, tag, SizeM);
+                            TextS(_strings.Localize(on ? "on" : "off"), bx1 + (on && !row.NoLock ? SecH + 7 : 4), textTop, 0, White, tag, SizeM);
                         }
                         else
                         {
-                            Cell(sp.ValueX0, top, sp.ValueX1, bottom, row.Value(), White, sp.Value[s], glows, tag);
+                            Cell(sp.ValueX0, top, sp.ValueX1, bottom, _strings.Localize(row.Value()), White, sp.Value[s], glows, tag);
                             if (!row.Action && !off)
                             {
                                 SmallArrow(false, sp.ValueX0 + 3, top - (SecH - SecArrowH) / 2, tag);
@@ -1399,7 +1409,7 @@ namespace MphRecomp.Frontend
                         {
                             bool dim = row.AtDefault?.Invoke() == true;
                             int from2 = _out.Count;
-                            Cell(SecC2X0, top, SecC2X1, bottom, "reset", Orange, sp.Cell2[s], glows, sp.Cell2[s]);
+                            Cell(SecC2X0, top, SecC2X1, bottom, _strings.Localize("reset"), Orange, sp.Cell2[s], glows, sp.Cell2[s]);
                             if (dim) Dim(from2, 0.5f);
                         }
                         // C3: the box round a row and the next (aim sensitivity + imperialist, while paired)
@@ -1411,24 +1421,24 @@ namespace MphRecomp.Frontend
                     break;
                 case EntryKind.Bind:
                     {
-                        TextS(e.Label, SecLabelX, textTop, 0, Orange, tag, SizeM);
+                        TextS(_strings.Localize(e.Label), SecLabelX, textTop, 0, Orange, tag, SizeM);
                         string id = e.Bind!;
                         for (int c = 0; c < 2; c++)
                         {
                             bool waiting = _captureId == id && _captureSlot == c;
                             string now = ControlBinds.Slot(_settings, keys, id, c);
-                            string text = waiting ? "press" : now.Length > 0 ? ControlBinds.Short(now) : "-";
+                            string text = waiting ? _strings.Localize("press") : now.Length > 0 ? ControlBinds.Short(now) : "-";
                             int item = c == 0 ? sp.Cell0[s] : sp.Cell1[s];
                             Cell(c == 0 ? SecB0X0 : SecB1X0, top, c == 0 ? SecB0X1 : SecB1X1, bottom, text,
                                 waiting ? Cyan : now.Length > 0 ? White : OnGrey, item, glows, item);
                         }
                         bool none = ControlBinds.Get(_settings, keys, id).All(b => b.Length == 0);
                         int from2 = _out.Count;
-                        Cell(SecBClrX0, top, SecBClrX1, bottom, "clear", Orange, sp.Clear[s], glows, sp.Clear[s]);
+                        Cell(SecBClrX0, top, SecBClrX1, bottom, _strings.Localize("clear"), Orange, sp.Clear[s], glows, sp.Clear[s]);
                         if (none) Dim(from2, 0.5f);
                         bool dflt = ControlBinds.IsDefaultOne(_settings, keys, id);
                         from2 = _out.Count;
-                        Cell(SecC2X0, top, SecC2X1, bottom, "reset", Orange, sp.Cell2[s], glows, sp.Cell2[s]);
+                        Cell(SecC2X0, top, SecC2X1, bottom, _strings.Localize("reset"), Orange, sp.Cell2[s], glows, sp.Cell2[s]);
                         if (dflt) Dim(from2, 0.5f);
                     }
                     break;
@@ -1446,10 +1456,10 @@ namespace MphRecomp.Frontend
                             else Fill(x0, top, x1, bottom, 0, 0, 0, 0.43f, tag);
                             Box(x0, top, x1, bottom, tag);
                             if (on) Glow(glows, sp.Value[s], x0, top, x1, bottom, tag);
-                            float room = x1 - x0 - 5, width = MathF.Max(_drawMenu!.Font.Measure(sp.SubNames[t]), 1);
+                            float room = x1 - x0 - 5, width = MathF.Max(_drawMenu!.Font.Measure(_strings.Localize(sp.SubNames[t])), 1);
                             float size = Math.Clamp(room / width, SizeX * 0.7f, SizeM);
                             int from2 = _out.Count;
-                            TextS(sp.SubNames[t], (x0 + x1) / 2, top - (top - bottom - 8 * size) / 2, 2, on ? White : Orange, tag, size);
+                            TextS(_strings.Localize(sp.SubNames[t]), (x0 + x1) / 2, top - (top - bottom - 8 * size) / 2, 2, on ? White : Orange, tag, size);
                             if (!on) Dim(from2, 0.75f);
                         }
                         if (_padShown && chips.Count > 1)
@@ -1461,11 +1471,11 @@ namespace MphRecomp.Frontend
                     break;
                 case EntryKind.Note:
                     // (C25) a small pale line in its own slot, under the rows it's about
-                    TextS(e.Description, SecLabelX, top - 2.6f, 0, Pale, tag, SizeX);
+                    TextS(_strings.Localize(e.Description), SecLabelX, top - 2.6f, 0, Pale, tag, SizeX);
                     break;
                 case EntryKind.Button:
                     {
-                        Cell(sp.ButtonX0, top, sp.ButtonX1, bottom, e.Label, Orange, sp.Button[s], glows, tag);
+                        Cell(sp.ButtonX0, top, sp.ButtonX1, bottom, _strings.Localize(e.Label), Orange, sp.Button[s], glows, tag);
                         if (e.Row?.Label == DiscordLabel) DrawDiscordLogo(sp.ButtonX0, top, sp.ButtonX1, bottom, tag); // (RecompMenus.Discord.cs)
                     }
                     break;
@@ -1496,8 +1506,8 @@ namespace MphRecomp.Frontend
                 }
                 else if (f.Row != null)
                 {
-                    desc = f.Row.Hint;
-                    if (HasReset(f) && !keys) desc += " " + ControlHints.For("resetline");
+                    desc = _strings.Localize(f.Row.Hint);
+                    if (HasReset(f) && !keys) desc += " " + _strings.Localize(ControlHints.For("resetline"));
                 }
             }
             DescriptionLines(desc, sp.TitleItem);
@@ -1542,6 +1552,7 @@ namespace MphRecomp.Frontend
         // a description in up to three lines under the rows (the panel's foot)
         private void DescriptionLines(string text, int tag)
         {
+            text = _strings.Localize(text);
             if (text.Length == 0) return;
             const float size = 0.66f, pitch = 6.6f;
             var lines = new List<string>();

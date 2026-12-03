@@ -730,7 +730,7 @@ namespace MphRecomp.Frontend
             if (MeCard is PlayerCard me && me.Code.Length > 0)
                 TextS(StreamerPrivacy.Display(me.Name, me.Tag).ToLowerInvariant(), Mx(1850), My(52), 1, Cyan, tag, SizeM);
             float alpha = _finding ? 0.4f : 1;
-            TextS("modes", Mx(130), My(FindRowY(0)) - (Mw(ChipH) - 8 * SizeM) / 2, 0, Pale, _fiChip[0], SizeM, alpha);
+            TextS(_strings.Localize("modes"), Mx(130), My(FindRowY(0)) - (Mw(ChipH) - 8 * SizeM) / 2, 0, Pale, _fiChip[0], SizeM, alpha);
             for (int k = 0; k < FindChips; k++) FindChip(k, glows, alpha);
             FindValue(1, "region", s_findNearby ? "nearby" : "worldwide", _fiRegion, glows, arrows: true, alpha);
             (Hunter hunter, _, string? character) = MultiplayerMenu.MyLook;
@@ -782,11 +782,11 @@ namespace MphRecomp.Frontend
                 }
             }
             Bar(Mx(1350), My(720), Mx(1810), My(786), _fiInvite, glows);
-            TextS("invite friends", Mx(1580), My(738), 2, PartyLeader ? Orange : OnGrey, _fiInvite, SizeM);
+            TextS(_strings.Localize("invite friends"), Mx(1580), My(738), 2, PartyLeader ? Orange : OnGrey, _fiInvite, SizeM);
             if (_party != null)
             {
                 Bar(Mx(1350), My(810), Mx(1810), My(876), _fiLeaveParty, glows);
-                TextS("leave party", Mx(1580), My(828), 2, Orange, _fiLeaveParty, SizeM);
+                TextS(_strings.Localize("leave party"), Mx(1580), My(828), 2, Orange, _fiLeaveParty, SizeM);
             }
         }
 
@@ -843,8 +843,8 @@ namespace MphRecomp.Frontend
                 if (voting) Glow(glows, item, Mx(x0), My(256), Mx(x0 + 400), My(600), item);
                 ArenaPicture(arenas[k], Mx(x0 + 14), My(270), Mw(372), Mw(234), 1.2f, item);
                 TextS(Fit(ArenaLabel(arenas[k]), 20), Mx(x0 + 200), My(520), 2, White, item, SizeM);
-                if (mine) TextS("your vote", Mx(x0 + 200), My(562), 2, Cyan, item, SizeX);
-                else if (!voting) TextS("picked", Mx(x0 + 200), My(562), 2, Green, item, SizeX);
+                if (mine) TextS(_strings.Localize("your vote"), Mx(x0 + 200), My(562), 2, Cyan, item, SizeX);
+                else if (!voting) TextS(_strings.Localize("picked"), Mx(x0 + 200), My(562), 2, Green, item, SizeX);
             }
             // the players, the host marked once it's known
             // (P8, release 0.2.0 F3: up to 8; past 4, two rows of four with smaller pictures, clear of the lines below)

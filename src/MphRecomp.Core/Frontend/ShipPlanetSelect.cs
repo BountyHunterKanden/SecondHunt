@@ -248,7 +248,7 @@ namespace MphRecomp.Frontend
             return (im.Width, im.Height, rgba);
         }).Id;
 
-        private static string M(int id) => Strings.GetMessage('M', id, StringTables.ShipInSpace);
+        private static string M(int id) => Strings.GetDisplayMessage('M', id, StringTables.ShipInSpace);
         private static int AreaBit(int p) => 1 << (2 * p);
         private static (int X, int Y) Centre(int p) => (PlanetAt[p].X + 16, PlanetAt[p].Y + 16);
 

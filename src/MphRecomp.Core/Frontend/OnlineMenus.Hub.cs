@@ -989,7 +989,7 @@ namespace MphRecomp.Frontend
             Box(Mx(GhMineX0), My(GhMineY0), Mx(GhMineX1), My(GhMineY1), item);
             Glow(glows, item, Mx(GhMineX0), My(GhMineY0), Mx(GhMineX1), My(GhMineY1), item);
             PersonDisc(Mx(GhMineX0 + 10), My(GhMineY0 + 8), Mw(54), item);
-            TextS("my license", Mx((GhMineX0 + 74 + GhMineX1) / 2), My(GhMineY0 + 22), 2, Orange, item, SizeM);
+            TextS(_strings.Localize("my license"), Mx((GhMineX0 + 74 + GhMineX1) / 2), My(GhMineY0 + 22), 2, Orange, item, SizeM);
         }
 
         private void DrawGamingHub(Dictionary<int, List<WidgetTri>> glows)
@@ -1006,7 +1006,7 @@ namespace MphRecomp.Frontend
             }
             // the header opens all eight boards at once
             Glow(glows, _ghAll, Mx(74), My(200), Mx(1266), My(238), _ghAll);
-            TextS("see all >", Mx(1250), My(208), 1, Dark, _ghAll, SizeX);
+            TextS(_strings.Localize("see all >"), Mx(1250), My(208), 1, Dark, _ghAll, SizeX);
             for (int b = 0; b < _ghBoard.Length; b++)
             {
                 string cat = HubCategory.All[b];
@@ -1064,12 +1064,12 @@ namespace MphRecomp.Frontend
                 TextS(Fit(HubName(row.Name, row.Tag), 18), Mx(1424), My(y + 10), 0, row.Code == MeCard?.Code ? Cyan : White, item, SizeM);
                 TextS(row.Value.ToString("N0", CultureInfo.InvariantCulture) + " points", Mx(1424), My(y + 50), 0, Pale, item, SizeX);
             }
-            if (count == 0) TextS("nobody yet.", Mx(1580), My(300), 2, OnGrey, tag, SizeM);
+            if (count == 0) TextS(_strings.Localize("nobody yet."), Mx(1580), My(300), 2, OnGrey, tag, SizeM);
             DrawFriendsScroll(recent.Count, GhRows, _ghOffset, GhRowY(0), GhListBottom, _ghUp, _ghDown, tag, glows);
             // all-time counts (not who's on now): players with a counted online match, counted online matches
-            TextS("players with stats", Mx(1340), My(818), 0, Pale, tag, SizeX);
+            TextS(_strings.Localize("players with stats"), Mx(1340), My(818), 0, Pale, tag, SizeX);
             TextS(hub.Players.ToString("N0", CultureInfo.InvariantCulture), Mx(1830), My(818), 1, White, tag, SizeX);
-            TextS("matches played", Mx(1340), My(852), 0, Pale, tag, SizeX);
+            TextS(_strings.Localize("matches played"), Mx(1340), My(852), 0, Pale, tag, SizeX);
             TextS(hub.Matches.ToString("N0", CultureInfo.InvariantCulture), Mx(1830), My(852), 1, White, tag, SizeX);
         }
 
@@ -1094,8 +1094,8 @@ namespace MphRecomp.Frontend
                 return;
             }
 
-            TextS("place", Mx(150), My(298), 2, Pale, tag, SizeX);
-            TextS("hunter", Mx(260), My(298), 0, Pale, tag, SizeX);
+            TextS(_strings.Localize("place"), Mx(150), My(298), 2, Pale, tag, SizeX);
+            TextS(_strings.Localize("hunter"), Mx(260), My(298), 0, Pale, tag, SizeX);
             string head = cat == HubCategory.WinRate ? $"win rate ({HubCategory.WinRateMinGames}+ games)" : HubCategory.Display(cat).ToLowerInvariant();
             TextS(head, Mx(1800), My(298), 1, Pale, tag, SizeX);
 
@@ -1223,12 +1223,12 @@ namespace MphRecomp.Frontend
             Box(Mx(L), My(296), Mx(r), My(396), tag);
             HubRankStar(level, Mx(118), My(300), Mw(92), tag);
             bool ranked = s.Places.TryGetValue(HubCategory.Points, out int world);
-            TextS("world rank", Mx(226), My(310), 0, Pale, tag, SizeX);
+            TextS(_strings.Localize("world rank"), Mx(226), My(310), 0, Pale, tag, SizeX);
             TextS(ranked ? "#" + HubCount(world) : "--", Mx(226), My(340), 0, ranked ? Cyan : OnGrey, tag, SizeS);
             float rankX = LicenseWide ? 960 : 640;
-            TextS("rank", Mx(rankX), My(310), 2, Pale, tag, SizeX);
+            TextS(_strings.Localize("rank"), Mx(rankX), My(310), 2, Pale, tag, SizeX);
             TextS(HubRankTitles[level], Mx(rankX), My(344), 2, Orange, tag, SizeM);
-            TextS("overall points", Mx(r - 16), My(310), 1, Pale, tag, SizeX);
+            TextS(_strings.Localize("overall points"), Mx(r - 16), My(310), 1, Pale, tag, SizeX);
             TextS(HubCount(points), Mx(r - 16), My(340), 1, White, tag, SizeS);
 
             // the totals

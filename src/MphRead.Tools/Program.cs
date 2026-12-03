@@ -15,6 +15,8 @@ namespace MphRead
 
         private static void Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "-romcheck") { LanguageCheck.CheckCartridge(args[1]); return; }
+            if (args.Length == 2 && args[0] == "-languagecheck") { LanguageCheck.Run(args[1]); return; }
             ConsoleSetup.Run();
             if (args.Length >= 1 && args[0] == "-savetest") { SaveTest.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-configtest") { ConfigTest.Run(args); return; }

@@ -11,7 +11,7 @@ namespace MphRead
 {
     public static class Extract
     {
-        public static void Setup(string path)
+        public static void Setup(string path, bool selectImportedVersion = false)
         {
             byte[] bytes = File.ReadAllBytes(path);
             RomHeader header = Read.ReadStruct<RomHeader>(bytes);
@@ -50,7 +50,7 @@ namespace MphRead
                 return;
             }
             Paths.UpdatePaths();
-            if (File.Exists("paths.txt"))
+            if (!selectImportedVersion && File.Exists("paths.txt"))
             {
                 if ((!isFh && !String.IsNullOrWhiteSpace(Paths.FileSystem))
                     || (isFh && !String.IsNullOrWhiteSpace(Paths.FhFileSystem)))
@@ -65,7 +65,7 @@ namespace MphRead
                 }
             }
             string rootName = $"{header.GameCode.MarshalString()}{header.Version}";
-            ExtractRomFs(header, bytes, rootName, hasArchives: !isFh);
+            ExtractRomFs(header, bytes, rootName, hasArchives: !isFh, requireArchives: selectImportedVersion);
             ExtractRomData(rootName);
             string newPath;
             if (isFh)
@@ -75,6 +75,14 @@ namespace MphRead
             else
             {
                 newPath = Path.GetFullPath(Paths.Combine("files", rootName));
+            }
+            // The app boots the cartridge just imported. Preserve First Hunt and export paths.
+            if (selectImportedVersion && !isFh)
+            {
+                foreach (string key in new List<string>(Paths.AllPaths.Keys))
+                {
+                    if (key.StartsWith("AMH") || key == Ver.A76E0) Paths.SetPath(key, "");
+                }
             }
             Paths.SetPath(rootName, newPath);
             var lines = new List<string>();
@@ -90,7 +98,8 @@ namespace MphRead
             lines.Add($"{Ver.AMHJ1}={Paths.AllPaths[Ver.AMHJ1]}");
             lines.Add($"{Ver.AMHK0}={Paths.AllPaths[Ver.AMHK0]}");
             lines.Add($"Export={Paths.AllPaths["Export"]}");
-            File.WriteAllText("paths.txt", String.Join(Environment.NewLine, lines));
+            File.WriteAllText("paths.txt.tmp", String.Join(Environment.NewLine, lines));
+            File.Move("paths.txt.tmp", "paths.txt", overwrite: true);
             Nop();
         }
 
@@ -133,7 +142,7 @@ namespace MphRead
                 bytes[data.FontModel.Offset..(data.FontModel.Offset + data.FontModel.Size)]);
         }
 
-        private static void ExtractRomFs(RomHeader header, byte[] bytes, string rootName, bool hasArchives)
+        private static void ExtractRomFs(RomHeader header, byte[] bytes, string rootName, bool hasArchives, bool requireArchives)
         {
             Debug.Assert(header.FntOffset > 0 && header.FatSize > 0);
             Debug.Assert(header.FatOffset > 0 && header.FatSize > 0 && header.FatSize % 8 == 0);
@@ -201,7 +210,7 @@ namespace MphRead
                 {
                     if (Path.GetExtension(path).ToLower() == ".arc")
                     {
-                        Read.ExtractArchive(path);
+                        Read.ExtractArchive(path, requireArchives);
                     }
                 }
                 Console.WriteLine("Converting sound_data.sdat...");

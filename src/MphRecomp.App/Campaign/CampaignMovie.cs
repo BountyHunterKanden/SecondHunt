@@ -1,6 +1,7 @@
 using System;
 using MphRead;
 using MphRecomp.Media;
+using MphRecomp.Frontend;
 
 namespace MphRecomp.App;
 
@@ -127,7 +128,7 @@ internal sealed partial class CampaignRenderer
     }
 
     string MovieStatus() => _movie == null || !_movieHolds ? ""
-        : $"{_host?.Scene.HostMovie}  A skip   Y layout ({_movieLayout})";
+        : $"{_host?.Scene.HostMovie}  {GameLanguages.Label("A skip   Y layout")} ({GameLanguages.Label(_movieLayout.ToString())})";
 
     void StopMovie()
     {

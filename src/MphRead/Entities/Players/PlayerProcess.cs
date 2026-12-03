@@ -1592,7 +1592,7 @@ namespace MphRead.Entities
             {
                 GameState.StorySave.Weapons |= (ushort)(1 << (int)weapon);
                 int weaponId = (int)weapon;
-                string value1 = Metadata.WeaponNamesUpper[weaponId];
+                string value1 = _weaponNames[weaponId] ?? Metadata.WeaponNamesUpper[weaponId];
                 string value2 = "";
                 int messageId = Metadata.WeaponMessageIds[weaponId];
                 if (messageId != 0)

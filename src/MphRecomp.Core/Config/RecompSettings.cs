@@ -39,6 +39,9 @@ namespace MphRecomp.Config
         // controls) and the crash log opens its folder instead of a share sheet. Not saved.
         public static bool DesktopHost { get; set; }
 
+        // ISO language code preferred on the European cartridge. Older profiles use its Spanish default.
+        public string? GameLanguage { get; set; }
+
         public int FrameRate { get; set; } = 60;
         // the Windows host's frame rate (owner 2026-10-18, PC 240+): 0 = the display's (vsync), -1 = unlimited (no vsync,
         // no wait), else a cap in frames a second (no vsync, a precise wait). The game itself steps 60 times a second

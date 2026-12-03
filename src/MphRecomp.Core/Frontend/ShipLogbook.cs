@@ -53,7 +53,7 @@ namespace MphRecomp.Frontend
             {
                 if (Is(log[i], c) || allScans && Extra(log[i], c))
                 {
-                    list.Add(new LogEntry { Index = i, Name = log[i].Value1, Text = log[i].Value2, Scanned = save.CheckLogbook(log[i]) });
+                    list.Add(new LogEntry { Index = i, Name = log[i].String1, Text = log[i].String2, Scanned = save.CheckLogbook(log[i]) });
                 }
             }
             // strcmp order = ordinal (one char per byte; vanilla's names are all upper case, so ignoring case changes

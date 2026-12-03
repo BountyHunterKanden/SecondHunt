@@ -102,12 +102,7 @@ internal sealed class RomSetupScreen : PageScreen
             try
             {
                 Log($"Reading {Path.GetFileName(path)}…");
-                if (RomSetup.Unsupported(path) is string why)
-                {
-                    Log(why);
-                    return;
-                }
-                if (RomSetup.Extract(path, _filesDir, Log))
+                if (RomSetup.Extract(path, _filesDir, Log, allowEurope: true))
                 {
                     _finished = true;
                 }
@@ -132,7 +127,7 @@ internal sealed class RomSetupScreen : PageScreen
             DrawText(g, BuildFlags.AppName, title, Color.White, new RectangleF(x, y, w, 50 * s));
         }
         y += 58 * s;
-        string info = "Select your own Metroid Prime Hunters (USA) ROM, version 1.0 or 1.1. It is read once and unpacked into "
+        string info = "Select your own Metroid Prime Hunters ROM (Europe 1.1 or USA 1.0/1.1). It is read once and unpacked into "
             + "this app's own folder; nothing is bundled with the app or downloaded. You can also drop the .nds file on this window.";
         using (Font body = Font(17))
         {

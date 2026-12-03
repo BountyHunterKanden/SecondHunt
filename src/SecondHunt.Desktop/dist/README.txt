@@ -8,7 +8,7 @@ Needs
 -----
 - Windows 10 or 11, 64-bit
 - A graphics card or chip with OpenGL 3.3 or newer (any from the last ten years; keep its driver up to date)
-- Your own Metroid Prime Hunters ROM: USA, version 1.0 or 1.1 (game code AMHE)
+- Your own Metroid Prime Hunters ROM: Europe 1.1 (AMHP) or USA 1.0/1.1 (AMHE)
 
 Start
 -----
@@ -17,6 +17,7 @@ Start
    Click "More info", then "Run anyway".
 3. The first time, pick your ROM (or drop the .nds file on the window). It is read once and unpacked
    into the app's data folder. After that the game starts straight away.
+4. Europe starts in Spanish. Change language under Opciones > Ajustes de Second Hunt > Juego > Idioma.
 
 Keyboard and mouse (MphRead's own PC controls)
 ----------------------------------------------

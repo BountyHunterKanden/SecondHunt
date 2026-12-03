@@ -142,6 +142,7 @@ namespace MphRecomp.Frontend
             files.ExportFile = path => Request?.Invoke(new FrontendRequest(FrontendRequestKind.ExportDsSave, Arg: path)); // IMPORT / EXPORT's export
             recomp.Import.Popup = popup; // IMPORT GAMES answers in the game's box too
             recomp.Import.Log = message => Log?.Invoke(message);
+            if (popup != null) popup.Localize = menu.Strings.Localize;
             if (popup != null) popup.Sound = (id, why) => OnSound(Menu, id, why);
             Movies.Log = message => Log?.Invoke(message);
             Movies.Play = name => Request?.Invoke(new FrontendRequest(FrontendRequestKind.PlayMovie, Arg: name));
@@ -186,12 +187,15 @@ namespace MphRecomp.Frontend
             else MphRecomp.Profile.CloudSync.Current?.Push(why);
         }
 
-        public static FrontendSession Load(string fileSystemRoot, string lang = "en", string? settingsPath = null, string? modsDir = null,
+        public static FrontendSession Load(string fileSystemRoot, string? lang = null, string? settingsPath = null, string? modsDir = null,
             string? savesDir = null)
         {
             MenuFile file = MenuFile.Load(Path.Combine(fileSystemRoot, "frontend", "metroidhunters.bin"));
             var textures = new UiTextureCache();
-            MenuStrings strings = MenuStrings.Load(fileSystemRoot, lang);
+            var settings = Config.RecompSettings.Load(settingsPath);
+            GameLanguages.Apply(lang ?? settings.GameLanguage);
+            MenuStrings strings = MenuStrings.Load(fileSystemRoot);
+            strings.UseGameLanguage();
             // Options' RUMBLE PAK / SHOW MY STATS values: the game writes its own ON/OFF text over these placeholders
             // (found by text -- the string ids differ between revisions)
             int off = IndexOf(strings, "OFF");
@@ -203,7 +207,7 @@ namespace MphRecomp.Frontend
                     if (id >= 0) strings.Fill(id, strings[off]);
                 }
             }
-            var recomp = new RecompMenus(file, strings, Config.RecompSettings.Load(settingsPath), settingsPath, modsDir);
+            var recomp = new RecompMenus(file, strings, settings, settingsPath, modsDir);
             recomp.SavesDir = savesDir; // (CAMPAIGN TROOPER TYPE: shown with a Trooper file)
             if (settingsPath != null) MphRecomp.Arenas.EchoesArena.ImportRoot ??= Path.GetDirectoryName(settingsPath); // the in-app imports' folder (IMPORT GAMES' root): imported Echoes arenas list in the multiplayer menu
             try

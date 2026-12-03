@@ -474,8 +474,8 @@ namespace MphRecomp.Frontend
             int row = 0, export = 0, slot = FocusedSlot >= 0 && menu.Page?.Index == Page ? FocusedSlot : 0;
             // the file line names it; a smaller line under it says what's in it (too wide for the arrows together)
             string FileState(int s) => _summaries[s] is { Exists: true } sum
-                ? sum.Readable ? $"{sum.CompletionPercent}%" : "DAMAGED"
-                : "EMPTY";
+                ? sum.Readable ? $"{sum.CompletionPercent}%" : strings.Localize("DAMAGED")
+                : strings.Localize("EMPTY");
             void Step(int d)
             {
                 if (row == 0) export ^= 1;
@@ -487,9 +487,9 @@ namespace MphRecomp.Frontend
                 Height = HunterBoxHeight,
                 Draw = (tris, font, bx, by, _) =>
                 {
-                    DrawChoiceAt(tris, font, popup.TextColour, bx, by + 15, export == 0 ? "IMPORT" : "EXPORT",
+                    DrawChoiceAt(tris, font, popup.TextColour, bx, by + 15, strings.Localize(export == 0 ? "IMPORT" : "EXPORT"),
                         arrows: row == 0, alpha: row == 0 ? 1 : 0.5f);
-                    DrawChoiceAt(tris, font, popup.TextColour, bx, by + 35, $"FILE {(char)('A' + slot)}",
+                    DrawChoiceAt(tris, font, popup.TextColour, bx, by + 35, strings.Localize($"FILE {(char)('A' + slot)}"),
                         arrows: row == 1, alpha: row == 1 ? 1 : 0.5f);
                     DrawChoiceAt(tris, font, popup.TextColour, bx, by + 46, FileState(slot), arrows: false, alpha: 0.5f);
                 },
@@ -518,7 +518,7 @@ namespace MphRecomp.Frontend
         {
             if (_summaries[slot] is { Exists: true })
             {
-                Popup!.Ask($"replace file {(char)('a' + slot)} with\na ds save file?", yes =>
+                Popup!.Ask(GameLanguages.Format("replace file {0} with\na ds save file?", (char)('a' + slot)), yes =>
                 {
                     if (yes) PickDsSave(menu, strings, slot);
                 });
@@ -544,7 +544,7 @@ namespace MphRecomp.Frontend
             }
             if (_summaries[slot] is not { Exists: true, Readable: true } sum)
             {
-                popup.Inform(_summaries[slot] is { Exists: true } ? $"file {letter} can't be read." : $"file {letter} is empty.");
+                popup.Inform(_summaries[slot] is { Exists: true } ? GameLanguages.Format("file {0} can't be read.", letter) : GameLanguages.Format("file {0} is empty.", letter));
                 return;
             }
             try
@@ -559,7 +559,7 @@ namespace MphRecomp.Frontend
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 Log?.Invoke("file select: export: " + ex.Message);
-                popup.Inform($"file {letter} can't be exported.");
+                popup.Inform(GameLanguages.Format("file {0} can't be exported.", letter));
             }
         }
 
@@ -771,7 +771,7 @@ namespace MphRecomp.Frontend
             string? freshName = !fresh ? null
                 : string.Equals(sum!.Character, Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase) ? Characters.Trooper.Name
                 : sum.Hunter != Hunter.Samus ? sum.Hunter.ToString().ToUpperInvariant() : null;
-            string freshText = freshName != null ? $"{_newGameDefault} - {freshName}" : _newGameDefault;
+            string freshText = freshName != null ? $"{strings.Localize(_newGameDefault)} - {freshName}" : _newGameDefault;
             if (fresh || damaged) strings.Fill(_newGameString, damaged ? "FILE DAMAGED" : freshText); // (a fading-out band keeps its text)
             Show(menu, _newGame, fresh || damaged);
         }
@@ -796,7 +796,7 @@ namespace MphRecomp.Frontend
             int to = !Used(0) ? 0 : !Used(1) ? 1 : !Used(2) ? 2 : -1;
             if (to < 0) return false;
             string saves = _savesDir;
-            Confirm(_copyText + SlotLetters[from] + _questionEnd, () =>
+            Confirm(strings.Localize(_copyText) + SlotLetters[from] + strings.Localize(_questionEnd), () =>
             {
                 try
                 {
@@ -818,7 +818,7 @@ namespace MphRecomp.Frontend
             int slot = FocusedSlot;
             if (!Bound || _savesDir == null || !Used(slot)) return false;
             string saves = _savesDir;
-            Confirm(_deleteText + SlotLetters[slot] + _questionEnd, () =>
+            Confirm(strings.Localize(_deleteText) + SlotLetters[slot] + strings.Localize(_questionEnd), () =>
             {
                 try
                 {

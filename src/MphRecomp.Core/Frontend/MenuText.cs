@@ -19,13 +19,55 @@ namespace MphRecomp.Frontend
         public IReadOnlyList<string> Strings => _strings;
         public int RomCount { get; }
 
-        private MenuStrings(List<string> strings)
+        private readonly string _root;
+        private readonly string[] _original;
+        private readonly Dictionary<string, int> _englishIds = new(StringComparer.Ordinal);
+        private Language? _loadedLanguage;
+        private List<string>? _localized;
+        private bool _followGame;
+        private readonly HashSet<int> _literalIds = new();
+
+        private MenuStrings(string root, List<string> strings)
         {
+            _root = root;
+            _original = strings.ToArray();
+            for (int i = 0; i < strings.Count; i++) _englishIds.TryAdd(strings[i], i);
             _strings = strings;
             RomCount = strings.Count;
         }
 
         public string this[int id] => id >= 0 && id < _strings.Count ? _strings[id] : "";
+
+        // Callbacks and placeholders bind to English from this cartridge. Presentation selects the
+        // corresponding translated ID even when several buttons have identical English labels.
+        internal void UseGameLanguage() => _followGame = Paths.IsMphEurope;
+
+        private void UpdateLanguage()
+        {
+            if (!_followGame || _loadedLanguage == Scene.Language) return;
+            string suffix = MphRead.Text.Strings.MenuSuffix(Scene.Language, europe: true);
+            var localized = ReadTable(_root, suffix);
+            if (localized.Count != RomCount)
+                throw new InvalidDataException($"The {suffix} front-end table has {localized.Count} entries, expected {RomCount}.");
+            _localized = localized;
+            _loadedLanguage = Scene.Language;
+        }
+
+        public string Display(int id)
+        {
+            UpdateLanguage();
+            if (_localized == null || _literalIds.Contains(id)) return this[id];
+            if ((uint)id < RomCount && this[id] == _original[id]) return _localized[id];
+            return Localize(this[id]);
+        }
+
+        public string Localize(string label)
+        {
+            UpdateLanguage();
+            if (_localized == null) return label;
+            if (_englishIds.TryGetValue(label, out int id)) return _localized[id];
+            return SecondHuntText.Translate(label, Scene.Language);
+        }
 
         // the recomp's own text (labels, values that change): ids after the ROM's
         public int Add(string text)
@@ -36,17 +78,35 @@ namespace MphRecomp.Frontend
 
         public void Set(int id, string text)
         {
-            if (id >= RomCount && id < _strings.Count) _strings[id] = text;
+            if (id >= RomCount && id < _strings.Count)
+            {
+                _literalIds.Remove(id);
+                _strings[id] = text;
+            }
+        }
+
+        // Player names and keyboard input must survive display in any language.
+        public void SetLiteral(int id, string text)
+        {
+            if ((uint)id >= _strings.Count) return;
+            _strings[id] = text;
+            _literalIds.Add(id);
         }
 
         // Fill one of the ROM's placeholder strings ("rumb", "priv", "setting a"...) the way the game's code does.
         public void Fill(int id, string text)
         {
-            if (id >= 0 && id < RomCount) _strings[id] = text;
+            if (id >= 0 && id < RomCount)
+            {
+                _literalIds.Remove(id);
+                _strings[id] = text;
+            }
         }
 
         // lang: en, fr, de, it, es, jp
-        public static MenuStrings Load(string fileSystemRoot, string lang = "en")
+        public static MenuStrings Load(string fileSystemRoot, string lang = "en") => new(fileSystemRoot, ReadTable(fileSystemRoot, lang));
+
+        private static List<string> ReadTable(string fileSystemRoot, string lang)
         {
             byte[] data = File.ReadAllBytes(Path.Combine(fileSystemRoot, "frontend", $"metroidhunters_text_{lang}.bin"));
             var list = new List<string>();
@@ -60,7 +120,7 @@ namespace MphRecomp.Frontend
                 // Latin-1 keeps each byte as one char, so the game's two-byte (0x80) sequences survive for the font
                 list.Add(Encoding.Latin1.GetString(data, (int)offset, (end == -1 ? length : end - (int)offset)));
             }
-            return new MenuStrings(list);
+            return list;
         }
     }
 
@@ -108,7 +168,8 @@ namespace MphRecomp.Frontend
         private static int Glyph(string text, ref int i)
         {
             int ch = text[i];
-            if ((ch & 0x80) != 0 && i + 1 < text.Length)
+            if (ch > 255) return MphRead.Text.Strings.WesternGlyph((char)ch) - MinCharacter;
+            if (ch is >= 0xC2 and <= 0xDF && i + 1 < text.Length && (text[i + 1] & 0xC0) == 0x80)
             {
                 ch = text[++i] & 0x3F | ((ch & 0x1F) << 6);
             }

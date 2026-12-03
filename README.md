@@ -17,7 +17,7 @@ for up to 8 players, and new hunters, arenas and music made from your own Metroi
 
 Second Hunt aims to modernize and add new features and content to the original Hunters experience. New weapons, playable characters, maps, and additional music are all already available and more is planned, all from user provided, legally obtained roms.
 
-**Second Hunt contains no game data.** You need your own _Metroid Prime Hunters_ (USA) ROM, version 1.0 or 1.1. It's a
+**Second Hunt contains no game data.** You need your own _Metroid Prime Hunters_ ROM. Windows supports Europe 1.1 and USA 1.0/1.1. It's a
 fan project, a fork of [MphRead](https://github.com/NoneGiven/MphRead), and isn't affiliated with or endorsed by
 Nintendo.
 
@@ -60,7 +60,8 @@ More pages: [Features](https://github.com/BountyHunterKanden/SecondHunt/blob/mas
    anywhere you can write to (not Program Files).
 2. Open `SecondHunt.exe`. If Windows says it protected your PC, click More info, then Run anyway.
 3. On first launch, pick your ROM file or drop it on the window.
-4. For LAN and online matches, allow Second Hunt through Windows Firewall when it asks.
+4. A European import starts in Spanish. To change it, open **Opciones > Ajustes de Second Hunt > Juego > Idioma**.
+5. For LAN and online matches, allow Second Hunt through Windows Firewall when it asks.
 
 Then, if you like, import your _Metroid Prime_ discs for HD suits, new hunters, _Echoes_ arenas and music (OPTIONS >
 SECOND HUNT SETTINGS > IMPORT GAMES).
@@ -174,7 +175,7 @@ Everything in detail: [Features](https://github.com/BountyHunterKanden/SecondHun
 <p><a href="#known-issues"><img src="docs/images/hy-h2-known-issues.webp" width="100%" alt="Known issues"></a></p>
 
 
-- Only USA ROMs (1.0 and 1.1) work for now.
+- Some Second Hunt settings help and online prompts still appear in English.
 - After you quit a LAN match from the pause menu you can't rejoin it (closing and reopening the app does).
 - Some save details aren't kept yet: the best-time records, part of the game timer, a few stats and the artifact flags.
 - Android's Play Protect may call the app harmful when you install it. Tap "More details", then "Install anyway".

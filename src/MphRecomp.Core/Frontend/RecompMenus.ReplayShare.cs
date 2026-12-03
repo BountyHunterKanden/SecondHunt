@@ -583,7 +583,7 @@ namespace MphRecomp.Frontend
             Fill(SendX0, CornerTop, SendX1, CornerBottom, 0, 0, 0, 0.43f, _dSend);
             Box(SendX0, CornerTop, SendX1, CornerBottom, _dSend);
             Glow(glows, _dSend, SendX0, CornerTop, SendX1, CornerBottom, _dSend);
-            FitText("send to friend", (SendX0 + SendX1) / 2, CornerTop - 2.5f, 2, SendX1 - SendX0 - 4, Orange, _dSend);
+            FitText(_strings.Localize("send to friend"), (SendX0 + SendX1) / 2, CornerTop - 2.5f, 2, SendX1 - SendX0 - 4, Orange, _dSend);
             if (SharedWho(r) is string who)
             {
                 Text("from", FactsX, ButtonTop - 2.65f, 0, Pale, _dPlay);

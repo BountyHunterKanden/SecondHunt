@@ -17,7 +17,7 @@ namespace MphRecomp.Profile
         public static readonly IReadOnlySet<string> DeviceLocal = new HashSet<string>(StringComparer.Ordinal)
         {
             // the screen and the speed of this device
-            "RenderScale", "FrameRate", "FpsLimit", "SmoothFrames", "WideTouchBar", "MenuLayout", "FirstHuntMenuLayout",
+            "GameLanguage", "RenderScale", "FrameRate", "FpsLimit", "SmoothFrames", "WideTouchBar", "MenuLayout", "FirstHuntMenuLayout",
             // its speakers
             "Speakers",
             // what this device has imported (the Prime songs, the HD menu suits): another device may not have them
