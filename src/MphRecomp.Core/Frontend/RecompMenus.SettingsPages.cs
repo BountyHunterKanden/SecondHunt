@@ -28,6 +28,7 @@ namespace MphRecomp.Frontend
         // through STREAMING)
         private static readonly (string Header, string[] Labels)[] CampaignSections =
         {
+            ("GENERAL", new[] { "language" }),
             ("SAMUS", new[] { "samus\nsuit", "import\ngames", "camera", "camera\nside" }),
             ("TROOPER", new[] { "campaign trooper\ntype" }), // owner 10-28: the campaign Trooper's type, once he has a file
             ("SYLUX", new[] { "campaign sylux\ntype" }), // owner 11-08: the same for a Sylux campaign file
@@ -262,10 +263,10 @@ namespace MphRecomp.Frontend
         {
             List<SectionPage> tabs = SettingsTabs().Take(SecMaxTabs).ToList();
             var layout = new List<(SectionPage, float, float)>();
-            float units = tabs.Sum(t => t.Name.Length + 4f), room = TabX1 - TabX0 - TabGap * (tabs.Count - 1), x = TabX0;
+            float units = tabs.Sum(t => _strings.Localize(t.Name).Length + 4f), room = TabX1 - TabX0 - TabGap * (tabs.Count - 1), x = TabX0;
             foreach (SectionPage t in tabs)
             {
-                float w = room * (t.Name.Length + 4f) / units;
+                float w = room * (_strings.Localize(t.Name).Length + 4f) / units;
                 layout.Add((t, x, x + w));
                 x += w + TabGap;
             }
@@ -290,10 +291,10 @@ namespace MphRecomp.Frontend
                 if (on) Fill(x0, TabTop, x1, TabBottom, FrameOrange.R, FrameOrange.G, FrameOrange.B, 0.55f, tag);
                 else Fill(x0, TabTop, x1, TabBottom, 0, 0, 0, 0.43f, tag);
                 Box(x0, TabTop, x1, TabBottom, tag);
-                float room = x1 - x0 - 5, width = MathF.Max(_drawMenu!.Font.Measure(page.Name), 1);
+                float room = x1 - x0 - 5, width = MathF.Max(_drawMenu!.Font.Measure(_strings.Localize(page.Name)), 1);
                 float size = Math.Clamp(room / width, SizeX * 0.7f, SizeM);
                 int from = _out.Count;
-                TextS(page.Name, (x0 + x1) / 2, TabTop - (TabTop - TabBottom - 8 * size) / 2, 2, on ? White : Orange, tag, size);
+                TextS(_strings.Localize(page.Name), (x0 + x1) / 2, TabTop - (TabTop - TabBottom - 8 * size) / 2, 2, on ? White : Orange, tag, size);
                 if (!on) Dim(from, 0.75f);
             }
             float arrowTop = TabTop - (TabTop - TabBottom - SecArrowH) / 2;
@@ -402,6 +403,7 @@ namespace MphRecomp.Frontend
                     }
                     string h = SettingHints.For(SettingHints.All, key, v, RecompSettings.PublicBuild, RecompSettings.DesktopHost)
                         ?? SettingHints.For(ControlHints.All, key, v, RecompSettings.PublicBuild, RecompSettings.DesktopHost) ?? own;
+                    h = _strings.Localize(h);
                     return name != null ? h.Replace("{name}", name()) : h;
                 };
             }

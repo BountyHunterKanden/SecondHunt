@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,31 +11,21 @@ namespace MphRead.Text
 {
     public static class Strings
     {
-        private static readonly Dictionary<Language, Dictionary<string, IReadOnlyList<StringTableEntry>>> _cache
-            = new Dictionary<Language, Dictionary<string, IReadOnlyList<StringTableEntry>>>();
+        private static readonly ConcurrentDictionary<(string Root, Language Language, string Table), IReadOnlyList<StringTableEntry>> _cache = new();
 
-        public static void ClearCache()
-        {
-            _cache.Clear();
-        }
+        public static void ClearCache() => _cache.Clear();
 
-        public static IReadOnlyList<StringTableEntry> ReadStringTable(string name)
+        public static IReadOnlyList<StringTableEntry> ReadStringTable(string name) =>
+            ReadStringTable(Paths.FileSystem, Scene.Language, name);
+
+        private static IReadOnlyList<StringTableEntry> ReadStringTable(string root, Language language, string name) =>
+            _cache.GetOrAdd((root, language, name), static key => LoadStringTable(key.Root, key.Language, key.Table));
+
+        private static IReadOnlyList<StringTableEntry> LoadStringTable(string root, Language language, string name)
         {
-            if (_cache.TryGetValue(Scene.Language, out Dictionary<string, IReadOnlyList<StringTableEntry>>? dict))
-            {
-                if (dict.TryGetValue(name, out IReadOnlyList<StringTableEntry>? table))
-                {
-                    return table;
-                }
-            }
-            else
-            {
-                dict = new Dictionary<string, IReadOnlyList<StringTableEntry>>();
-                _cache.Add(Scene.Language, dict);
-            }
             var entries = new List<StringTableEntry>();
             string filename = name == StringTables.ScanLog && Paths.MphKey == Ver.AMHK0 ? StringTables.ScanLogSorted : name;
-            string path = Paths.Combine(Paths.FileSystem, GetFolder(), filename);
+            string path = Paths.Combine(root, GetFolder(language), filename);
             var bytes = new ReadOnlySpan<byte>(Read.ReadFileBytes(path));
             uint count = Read.SpanReadUint(bytes, 0);
             // ScanLog has an 8-byte header and 8 bytes between the last entry and first string,
@@ -66,7 +57,17 @@ namespace MphRead.Text
                     entries.Add(new StringTableEntry(entry, prefix, value1, value2));
                 }
             }
-            dict.Add(name, entries);
+            if (Paths.IsMphEurope && name == StringTables.ScanLog && language != Language.English)
+            {
+                var metadata = ReadStringTable(root, Language.English, name).ToDictionary(e => e.Id);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var e = entries[i];
+                    if (metadata.TryGetValue(e.Id, out var original)
+                        && (original.Category != e.Category || original.Speed != e.Speed))
+                        entries[i] = new StringTableEntry(e.Id, e.Prefix, e.Value1, e.Value2, original.Speed, original.Category);
+                }
+            }
             return entries;
         }
 
@@ -95,6 +96,8 @@ namespace MphRead.Text
             }
             return " ";
         }
+
+        public static string GetDisplayMessage(char type, int id, string table) => GetEntry(type, id, table)?.String1 ?? " ";
 
         public static string GetMessage(char type, int id, string table)
         {
@@ -179,62 +182,32 @@ namespace MphRead.Text
             return 10 * (entry.Speed & 7) / 30f;
         }
 
-        private static string GetFolder()
+        public static string MenuSuffix(Language language, bool europe, bool downloadPlay = false) => language switch
         {
-            string folder = "stringTables";
-            if (Scene.Language == Language.French)
-            {
-                folder += "_fr";
-            }
-            else if (Scene.Language == Language.German)
-            {
-                folder += "_gr";
-            }
-            else if (Scene.Language == Language.Italian)
-            {
-                folder += "_it";
-            }
-            else if (Scene.Language == Language.Japanese)
-            {
-                folder += "_jp";
-            }
-            else if (Scene.Language == Language.Spanish)
-            {
-                folder += "_sp";
-            }
-            return folder;
-        }
+            Language.French => "fr",
+            Language.German => "de",
+            Language.Italian => "it",
+            Language.Japanese => "jp",
+            Language.Spanish => "es",
+            _ => europe && !downloadPlay ? "en-gb" : "en"
+        };
+
+        private static string GetFolder(Language language) => language switch
+        {
+            Language.French => "stringTables_fr",
+            Language.German => "stringTables_gr",
+            Language.Italian => "stringTables_it",
+            Language.Japanese => "stringTables_jp",
+            Language.Spanish => "stringTables_sp",
+            _ => "stringTables"
+        };
 
         public static IReadOnlyList<string> ReadTextFile(bool downloadPlay = false)
         {
-            string suffix = Paths.IsMphEurope ? "en-gb" : "en";
-            if (Scene.Language == Language.French)
-            {
-                suffix = "fr";
-            }
-            else if (Scene.Language == Language.German)
-            {
-                suffix = "de";
-            }
-            else if (Scene.Language == Language.Italian)
-            {
-                suffix = "it";
-            }
-            else if (Scene.Language == Language.Japanese)
-            {
-                suffix = "jp";
-            }
-            else if (Scene.Language == Language.Spanish)
-            {
-                suffix = "es";
-            }
+            string suffix = MenuSuffix(Scene.Language, Paths.IsMphEurope, downloadPlay);
             string prefix = downloadPlay ? "single_" : "";
             string name = $"{prefix}metroidhunters_text_{suffix}.bin";
             string path = Paths.Combine(Paths.FileSystem, "frontend", name);
-            if (suffix == "en-gb")
-            {
-                path = path.Replace("amhe0", "amhp1");
-            }
             var bytes = new ReadOnlySpan<byte>(Read.ReadFileBytes(path));
             // in practice the entries are always tightly packed in order, but we'll read them through the offsets anyway
             int offset = 0;
@@ -254,7 +227,7 @@ namespace MphRead.Text
                 TextFileEntry entry = Read.DoOffset<TextFileEntry>(bytes, item);
                 Debug.Assert(entry.Offset1 == entry.Offset2);
                 Debug.Assert(entry.Length1 == entry.Length2);
-                string text = Read.ReadString(bytes, entry.Offset1, entry.Length1);
+                string text = Read.ReadStringTable(bytes, entry.Offset1, entry.Length1);
                 while (text.Length != entry.Length1)
                 {
                     text += '\0';
@@ -286,6 +259,14 @@ namespace MphRead.Text
             " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " "
         };
 
+        public static int WesternGlyph(char character)
+        {
+            if (character <= 255) return character;
+            for (int i = 0; i < 32; i++)
+                if (_nonAscii[i][0] == character) return 128 + i;
+            return character;
+        }
+
         public static string ReplaceNonAscii(string value)
         {
             var sb = new StringBuilder();
@@ -303,7 +284,7 @@ namespace MphRead.Text
                 else
                 {
                     int index = value[++i] & 0x3F | ((c & 0x1F) << 6);
-                    if (index >= 128 && index - 128 <= _nonAscii.Count)
+                    if (index >= 128 && index - 128 < _nonAscii.Count)
                     {
                         sb.Append(_nonAscii[index - 128]);
                     }

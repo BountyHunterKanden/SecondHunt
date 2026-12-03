@@ -488,20 +488,20 @@ namespace MphRecomp.Frontend
             int tag = _lbChat; // (one item from the lines to the bar: its centre is right of the layout's back corner)
             List<ChatLog.Line> lines = ChatLines(LobbyChatLines);
             // (right-aligned to end short of the CHAT bar: from x 420 it ran into it, Discord 10-31 "align it to the right")
-            if (lines.Count == 0) TextS("say hello: quick messages are in chat.", Mx(1030), My(942), 1, OnGrey, tag, SizeX);
+            if (lines.Count == 0) TextS(_strings.Localize("say hello: quick messages are in chat."), Mx(1030), My(942), 1, OnGrey, tag, SizeX);
             for (int i = 0; i < lines.Count; i++)
             {
                 ChatLine(lines[i], Mx(420), My(922 + 38 * i + (lines.Count == 1 ? 20 : 0)), Mw(600), tag);
             }
             Bar(Mx(1050), My(922), Mx(1370), My(992), _lbChat, glows);
-            TextS("chat", Mx(1210), My(943), 2, Orange, _lbChat, SizeM);
+            TextS(_strings.Localize("chat"), Mx(1210), My(943), 2, Orange, _lbChat, SizeM);
             PlayerMutes mutes = PlayerMutes.Current;
             for (int k = 0; k < seats.Count; k++)
             {
                 if (seats[k].Card is PlayerCard c && seats[k].Kind == SeatKind.Person && mutes.Any(c.Code))
                 {
                     (float lx, float ly) = LobbyCardLabel(k, seats.Count); // (P8: 5-8 seats, OnlineMenus.Seats8.cs)
-                    TextS("muted", lx, ly, 1, Red, LobbySeatItem(k, seats.Count), SizeX);
+                    TextS(_strings.Localize("muted"), lx, ly, 1, Red, LobbySeatItem(k, seats.Count), SizeX);
                 }
             }
             DrawLobbyVoice(glows, seats); // ("talking" / "voice off", TALK: OnlineMenus.Voice.cs)
@@ -549,7 +549,7 @@ namespace MphRecomp.Frontend
             int tag = _chPanel; // (the title stays the title's own)
             string? me = m.Client.Me?.Code;
             // the log: the newest at the bottom
-            if (_chatShown.Count == 0) TextS("no chat yet. send a quick message, or type one.", Mx(610), My(450), 2, OnGrey, tag, SizeM);
+            if (_chatShown.Count == 0) TextS(_strings.Localize("no chat yet. send a quick message, or type one."), Mx(610), My(450), 2, OnGrey, tag, SizeM);
             for (int r = 0; r < _chatShown.Count; r++)
             {
                 ChatLog.Line l = _chatShown[r];
@@ -562,14 +562,14 @@ namespace MphRecomp.Frontend
                 for (int i = 0; i < words.Count; i++) TextS(words[i], Mx(124), My(y + 42 + 28 * i), 0, l.IsPreset ? Pale : White, tag, SizeX);
                 if (mine) continue;
                 Bar(Mx(ChMuteX), My(y + 18), Mx(ChMuteX + 126), My(y + 78), _chMute[r], glows);
-                TextS("mute", Mx(ChMuteX + 63), My(y + 36), 2, Orange, _chMute[r], SizeX);
+                TextS(_strings.Localize("mute"), Mx(ChMuteX + 63), My(y + 36), 2, Orange, _chMute[r], SizeX);
                 Bar(Mx(ChMuteX + 136), My(y + 18), Mx(ChMuteX + 262), My(y + 78), _chReport[r], glows);
-                TextS("report", Mx(ChMuteX + 199), My(y + 36), 2, Red, _chReport[r], SizeX);
+                TextS(_strings.Localize("report"), Mx(ChMuteX + 199), My(y + 36), 2, Red, _chReport[r], SizeX);
             }
             DrawChatScroll(glows, tag);
             // TYPE A MESSAGE, and what holds typed chat back
             Bar(Mx(100), My(764), Mx(1120), My(840), _chType, glows);
-            TextS("type a message", Mx(610), My(782), 2, Orange, _chType, SizeM);
+            TextS(_strings.Localize("type a message"), Mx(610), My(782), 2, Orange, _chType, SizeM);
             string? note = _chatNote != null && Environment.TickCount64 < _chatNoteUntil ? _chatNote : null;
             int left = m.Client.ChatLeft;
             if (note == null && _chatNewer > 0) note = $"{_chatNewer} newer line{(_chatNewer == 1 ? "" : "s")} below.";
@@ -582,7 +582,7 @@ namespace MphRecomp.Frontend
             // QUICK MESSAGES
             int side = _chSide;
             Fill(Mx(1194), My(200), Mx(1846), My(238), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, side);
-            TextS("quick messages", Mx(1520), My(208), 2, Dark, side, SizeM);
+            TextS(_strings.Localize("quick messages"), Mx(1520), My(208), 2, Dark, side, SizeM);
             for (int k = 0; k < ChatPresets.All.Length; k++)
             {
                 (float x, float y) = PresetAt(k);
@@ -626,7 +626,7 @@ namespace MphRecomp.Frontend
             PlayerCard? c = _reportCard;
             if (c == null) return;
             int tag = _rpTitle;
-            TextS("report " + StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant() + " for:", Mx(130), My(250), 0, White, tag, SizeS);
+            TextS(GameLanguages.Format("report {0} for:", StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant()), Mx(130), My(250), 0, White, tag, SizeS);
             for (int r = 0; r < ReportReasons.Length; r++)
             {
                 (float x0, float top, float x1, float bottom) = SettingsRowRect(r + 1);
@@ -635,7 +635,7 @@ namespace MphRecomp.Frontend
                 TextS(ReportReasons[r].Label, Mx(130), My(by + 12), 0, Orange, _rpRow[r], SizeS);
                 TextS(ReportReasons[r].Line, Mx(130), My(by + 60), 0, White, _rpRow[r], SizeM);
             }
-            TextS("reports go to the game's owner. mute or block them to stop seeing them at once.", Mx(960), My(830), 2, Pale, tag, SizeX);
+            TextS(_strings.Localize("reports go to the game's owner. mute or block them to stop seeing them at once."), Mx(960), My(830), 2, Pale, tag, SizeX);
         }
 
         // the license's MUTE (DrawLicense, beside its half-width REPORT)

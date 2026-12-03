@@ -505,7 +505,7 @@ namespace MphRecomp.Frontend
             // HEAD TO HEAD (not on your own card: its side panel hides, ShowLicense)
             if (c.Code == MeCard?.Code) return;
             Fill(Mx(1194), My(200), Mx(1846), My(238), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, side);
-            TextS("head to head", Mx(1520), My(208), 2, Dark, side, SizeM);
+            TextS(_strings.Localize("head to head"), Mx(1520), My(208), 2, Dark, side, SizeM);
             HeadToHead? h = HeadToHeads.Get(c.Code);
             (string result, (float, float, float) resultColour, string? medal) = h?.Last switch
             {
@@ -515,7 +515,7 @@ namespace MphRecomp.Frontend
                 _ => ("--", OnGrey, (string?)null),
             };
             float y = 266;
-            TextS("last result", Mx(1216), My(y), 0, Pale, side, SizeM);
+            TextS(_strings.Localize("last result"), Mx(1216), My(y), 0, Pale, side, SizeM);
             TextS(result, Mx(1824), My(y), 1, resultColour, side, SizeM);
             if (medal != null)
             {
@@ -528,7 +528,7 @@ namespace MphRecomp.Frontend
                 TextS(label, Mx(1216), My(y), 0, Pale, side, SizeM);
                 TextS(n.ToString(System.Globalization.CultureInfo.InvariantCulture), Mx(1824), My(y), 1, White, side, SizeM);
             }
-            if (h == null) TextS("no online matches yet.", Mx(1520), My(y + 58), 2, OnGrey, side, SizeX);
+            if (h == null) TextS(_strings.Localize("no online matches yet."), Mx(1520), My(y + 58), 2, OnGrey, side, SizeX);
 
             // the actions (their items hide what doesn't apply: ShowLicense)
             (string friend, (float, float, float) friendColour) = LinkLabel(c, LinkKind.Friend);
@@ -550,7 +550,7 @@ namespace MphRecomp.Frontend
                 DrawLicenseMute(c, glows);
                 float ry = LicenseButtonY(3);
                 Bar(Mx(1525), My(ry), Mx(1810), My(ry + 66), _liReport, glows);
-                TextS("report", Mx(1667), My(ry + 19), 2, Pale, _liReport, SizeM);
+                TextS(_strings.Localize("report"), Mx(1667), My(ry + 19), 2, Pale, _liReport, SizeM);
             }
             else LicenseButton(_liReport, LicenseButtonY(3), "report", Pale, glows);
             if (!blocked && LicenseJoinable(c))
@@ -559,7 +559,7 @@ namespace MphRecomp.Frontend
                 Capsule(Mx(1230), My(800), Mw(580), Mw(90), "join", why == null, _liJoin, glows, SizeS);
                 if (why != null) TextS("can't join: " + why, Mx(1520), My(906), 2, OnGrey, side, SizeX);
             }
-            if (blocked) TextS("you blocked this hunter.", Mx(1520), My(816), 2, OnGrey, side, SizeX);
+            if (blocked) TextS(_strings.Localize("you blocked this hunter."), Mx(1520), My(816), 2, OnGrey, side, SizeX);
         }
 
         private void LicenseButton(int item, float y, string label, (float R, float G, float B) colour, Dictionary<int, List<WidgetTri>> glows)

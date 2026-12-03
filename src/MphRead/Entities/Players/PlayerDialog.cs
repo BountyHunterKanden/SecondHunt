@@ -64,8 +64,8 @@ namespace MphRead.Entities
         public DialogType DialogType { get; set; } = DialogType.None;
         private string? _overlayMessage1 = null;
         private string? _overlayMessage2 = null;
-        private readonly char[] _overlayBuffer1 = new char[128];
-        private readonly char[] _overlayBuffer2 = new char[512];
+        private char[] _overlayBuffer1 = new char[128];
+        private char[] _overlayBuffer2 = new char[512];
         private string? _dialogValue1 = null;
         private string? _dialogValue2 = null;
         private float _overlayTimer = 0;
@@ -78,7 +78,7 @@ namespace MphRead.Entities
         private bool _lastDialogPageSeen = false;
         private int _dialogPageCount = 0;
         private int _dialogPageIndex = 0;
-        private readonly int[] _dialogPageLengths = new int[10];
+        private int[] _dialogPageLengths = new int[10];
         public ConfirmState DialogConfirmState { get; set; } = ConfirmState.Okay;
         public PromptType DialogPromptType { get; set; } = PromptType.Any;
         private EventType _eventType = EventType.EnergyTank;
@@ -157,7 +157,9 @@ namespace MphRead.Entities
             {
                 maxWidth = 160;
             }
-            WrapText(_overlayMessage2, maxWidth, _overlayBuffer2, maxTiles: 90);
+            int lines = WrapText(_overlayMessage2, maxWidth, ref _overlayBuffer2);
+            int pages = (lines + 2) / 3;
+            if (_dialogPageLengths.Length < pages) Array.Resize(ref _dialogPageLengths, pages);
             int index = 0;
             int line = 1;
             int page = 0;
@@ -222,7 +224,7 @@ namespace MphRead.Entities
             _dialogValue1 = null;
             _dialogValue2 = null;
             Array.Fill(_overlayBuffer1, '\0');
-            int lineCount = WrapText(_overlayMessage1, 142, _overlayBuffer1);
+            int lineCount = WrapText(_overlayMessage1, 142, ref _overlayBuffer1);
             _overlayTextOffsetY = lineCount * 5;
             _overlayTimer = duration / 30f;
             _dialogCharTimer = 0;
@@ -259,7 +261,7 @@ namespace MphRead.Entities
                 GameState.UnpauseDialog();
             }
             Array.Fill(_overlayBuffer1, '\0');
-            int lineCount = WrapText(_overlayMessage1, 142, _overlayBuffer1);
+            int lineCount = WrapText(_overlayMessage1, 142, ref _overlayBuffer1);
             _overlayTextOffsetY = lineCount * 5;
             _overlayTimer = duration / 30f;
             _dialogCharTimer = 9999;
@@ -305,7 +307,7 @@ namespace MphRead.Entities
             _overlayMessage2 = entry.Value2;
             Array.Fill(_overlayBuffer1, '\0');
             Array.Fill(_overlayBuffer2, '\0');
-            int lineCount = WrapText(_overlayMessage1, 142, _overlayBuffer1);
+            int lineCount = WrapText(_overlayMessage1, 142, ref _overlayBuffer1);
             _overlayTextOffsetY = lineCount * 5;
             BufferDialogPages();
             _dialogCharTimer = 0;
@@ -356,7 +358,7 @@ namespace MphRead.Entities
             }
             Array.Fill(_overlayBuffer1, '\0');
             Array.Fill(_overlayBuffer2, '\0');
-            int lineCount = WrapText(_overlayMessage1, 142, _overlayBuffer1);
+            int lineCount = WrapText(_overlayMessage1, 142, ref _overlayBuffer1);
             _overlayTextOffsetY = lineCount * 5;
             BufferDialogPages();
             _dialogCharTimer = 0;

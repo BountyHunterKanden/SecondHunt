@@ -70,7 +70,7 @@ internal sealed class DesktopApp : IDisposable
         // a test run (--shot, --quit-after, --script) keeps the plain window: restoring a saved maximized or fullscreen
         // window shows and activates it, which took the owner's focus and, in a match, the mouse (owner 2026-10-24)
         if (!options.Background) WindowPrefs.Apply(w);
-        if (!RomSetup.IsExtracted(DesktopPaths.Game))
+        if (options.Rom != null || !RomSetup.IsExtracted(DesktopPaths.Game))
         {
             var setup = new RomSetupScreen(DesktopPaths.Game, () => Defer(() => { Pop(); OpenFrontend(0); }));
             Push(setup);
@@ -595,7 +595,7 @@ internal sealed class DesktopApp : IDisposable
 // What the command line asked for (dev and testing): --data <dir>, --page <n> (the menus' first page), any other
 // --<name> <value> pairs start the game straight away with those launch args (--room UNIT2_LAND, --save 1,
 // --match Battle --arena "Combat Hall"), --shot <png> [--shot-frame <n>[,<n>...]] saves pictures of those frames,
-// --quit-after <n> closes after n frames, --rom <file> unpacks that ROM on a first launch without the picker,
+// --quit-after <n> closes after n frames, --rom <file> imports that ROM at launch without the picker,
 // --script "<frame>:<key>,<frame>:click@<x>;<y>" plays key presses and clicks (DesktopInput.SetScript). Runs with --shot,
 // --quit-after or --script open behind the other windows without taking focus or the mouse and without sound
 // (--background 0 / --sound 1 to override, e.g. a PC host set up for the owner to play)

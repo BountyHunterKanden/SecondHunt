@@ -855,6 +855,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
                 System.IO.Directory.SetCurrentDirectory(_filesDir);
                 Paths.UpdatePaths();
                 Paths.ChooseMphPath();
+                GameLanguages.Apply(RecompSettings.Load(SettingsPath).GameLanguage);
                 InitAudio(); // CampaignAudio.cs -- Music.Host must be set before the very first room's own music
                 // the gun and suit load on a worker while the room loads below, and make their GL objects before the
                 // first frame (FinishGearLoad): started after the room, they took 1.6 s with MPH's own arm cannon on

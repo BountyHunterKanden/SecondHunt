@@ -244,7 +244,7 @@ namespace MphRecomp.Frontend
             string stamp = $"as it was {when}(replay)";
             float stampSize = MathF.Min(SizeM, (cardX1 - cardX0 - Mw(60)) / MathF.Max(_drawMenu!.Font.Measure(stamp), 1));
             TextS(stamp, (cardX0 + cardX1) / 2, stampTop - (stampTop - stampBottom - 8 * stampSize) / 2, 2, Pale, side, stampSize);
-            if (license == null) TextS("no license stats in this replay.", (cardX0 + cardX1) / 2, stampBottom - Mw(30), 2, OnGrey, side, SizeX);
+            if (license == null) TextS(_strings.Localize("no license stats in this replay."), (cardX0 + cardX1) / 2, stampBottom - Mw(30), 2, OnGrey, side, SizeX);
 
             // HEAD TO HEAD (as ONLINE PLAY's license view; not with this device's own seat)
             bool others = Others(r, id);
@@ -268,7 +268,7 @@ namespace MphRecomp.Frontend
         private void DrawHeadToHead(string code, int side)
         {
             Fill(Mx(1194), My(200), Mx(1846), My(238), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, side);
-            TextS("head to head", Mx(1520), My(208), 2, Dark, side, SizeM);
+            TextS(_strings.Localize("head to head"), Mx(1520), My(208), 2, Dark, side, SizeM);
             HeadToHead? h = HeadToHeads.Get(code);
             (string result, (float, float, float) resultColour, string? medal) = h?.Last switch
             {
@@ -278,7 +278,7 @@ namespace MphRecomp.Frontend
                 _ => ("--", OnGrey, (string?)null),
             };
             float y = 266;
-            TextS("last result", Mx(1216), My(y), 0, Pale, side, SizeM);
+            TextS(_strings.Localize("last result"), Mx(1216), My(y), 0, Pale, side, SizeM);
             TextS(result, Mx(1824), My(y), 1, resultColour, side, SizeM);
             if (medal != null)
             {
@@ -291,7 +291,7 @@ namespace MphRecomp.Frontend
                 TextS(label, Mx(1216), My(y), 0, Pale, side, SizeM);
                 TextS(n.ToString(CultureInfo.InvariantCulture), Mx(1824), My(y), 1, White, side, SizeM);
             }
-            if (h == null) TextS("no online matches yet.", Mx(1520), My(y + 58), 2, OnGrey, side, SizeX);
+            if (h == null) TextS(_strings.Localize("no online matches yet."), Mx(1520), My(y + 58), 2, OnGrey, side, SizeX);
         }
     }
 }

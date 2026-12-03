@@ -799,7 +799,7 @@ namespace MphRecomp.Frontend
             // ADD: the person disc, its label under it
             PersonDisc(Mx(1746), My(928), Mw(88), _frAdd);
             Glow(glows, _frAdd, Mx(1740), My(922), Mx(1840), My(1022), _frAdd);
-            TextS("add", Mx(1790), My(1030), 2, Orange, _frAdd, SizeM);
+            TextS(_strings.Localize("add"), Mx(1790), My(1030), 2, Orange, _frAdd, SizeM);
         }
 
         private void DrawAdd(Dictionary<int, List<WidgetTri>> glows)
@@ -815,7 +815,7 @@ namespace MphRecomp.Frontend
             if (s_adTab == 0)
             {
                 // NAME field (the name keyboard) and SEARCH
-                TextS("name", Mx(130), My(348), 0, Pale, _adField, SizeS);
+                TextS(_strings.Localize("name"), Mx(130), My(348), 0, Pale, _adField, SizeS);
                 Fill(Mx(330), My(324), Mx(1230), My(414), 0, 0, 0, 0.7f, _adField);
                 Box(Mx(330), My(324), Mx(1230), My(414), _adField);
                 Glow(glows, _adField, Mx(330), My(324), Mx(1230), My(414), _adField);
@@ -824,11 +824,11 @@ namespace MphRecomp.Frontend
                 float cursor = 360 + _drawMenu!.Font.Measure(shown) * MockScale + (shown.Length > 0 ? 6 : 0);
                 Fill(Mx(cursor), My(388), Mx(cursor + 34), My(394), Orange.R, Orange.G, Orange.B, 1, _adField);
                 Capsule(Mx(1280), My(330), Mw(380), Mw(80), _searching ? "..." : "search", Live, _adSearch, glows, SizeM);
-                TextS("type a name. add its number after it to find one hunter.", Mx(960), My(856), 2, OnGrey, tag, SizeX);
+                TextS(_strings.Localize("type a name. add its number after it to find one hunter."), Mx(960), My(856), 2, OnGrey, tag, SizeX);
             }
             else
             {
-                TextS("hunters you played online lately", Mx(130), My(348), 0, Pale, tag, SizeM);
+                TextS(_strings.Localize("hunters you played online lately"), Mx(130), My(348), 0, Pale, tag, SizeM);
                 TextS(ShowRivals ? "add them as a friend or a rival. they get a request." : "add them as a friend. they get a request.", Mx(960), My(856), 2, OnGrey, tag, SizeX);
             }
             List<PlayerRow> rows = AddRows();
@@ -901,7 +901,7 @@ namespace MphRecomp.Frontend
             }
             Model(@"gameoptions\ok", Mx(1640), My(616), Mw(130), Mw(130), _adOk, alpha: _codeTyped.Length == CodeDigits ? 1 : 0.5f);
             Glow(glows, _adOk, Mx(1640), My(616), Mx(1770), My(746), _adOk);
-            TextS("OK sends them a friend request. if they've already entered yours, you become friends.", Mx(960), My(940), 2, Pale, tag, SizeX);
+            TextS(_strings.Localize("OK sends them a friend request. if they've already entered yours, you become friends."), Mx(960), My(940), 2, Pale, tag, SizeX);
         }
 
         // a tab: a black box, the active one glowing with the blue dot under it
@@ -965,7 +965,7 @@ namespace MphRecomp.Frontend
         {
             if (kind == LinkKind.Rival && (!ShowRivals || Linked(c, LinkKind.Friend))) return; // (a friend is never a rival: the friend slot says it)
             if (Linked(c, kind)) TextS(kind, Mx(x + 120), My(y + 16), 2, kind == LinkKind.Friend ? Green : Red, item >= 0 ? item : _frTitle, SizeM);
-            else if (Sent(c, kind)) TextS("sent", Mx(x + 120), My(y + 20), 2, OnGrey, item >= 0 ? item : _frTitle, SizeX);
+            else if (Sent(c, kind)) TextS(_strings.Localize("sent"), Mx(x + 120), My(y + 20), 2, OnGrey, item >= 0 ? item : _frTitle, SizeX);
             else PxButton(x, y, 240, 62, "add " + kind, SizeX, item, glows);
         }
 

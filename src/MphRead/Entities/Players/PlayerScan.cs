@@ -339,7 +339,7 @@ namespace MphRead.Entities
                 _overlayMessage2 = entry.Value2;
                 Array.Fill(_overlayBuffer1, '\0');
                 Array.Fill(_overlayBuffer2, '\0');
-                int lineCount = WrapText(_overlayMessage1, 256, _overlayBuffer1);
+                int lineCount = WrapText(_overlayMessage1, 256, ref _overlayBuffer1);
                 BufferDialogPages();
                 ShowDialog(DialogType.Scan, messageId: 0);
             }

@@ -508,7 +508,7 @@ namespace MphRead.Entities
                     // todo: text wrapping should be based on current window width
                     // --> and so it also needs to be deferred until the text is being rendered
                     int offset = _rulesInfo.Offsets[i];
-                    int lineCount = WrapText(line, 244 - (offset + 12), buf);
+                    int lineCount = WrapText(line, 244 - (offset + 12), ref buf);
                     int length = 0;
                     for (int j = 0; j < buf.Length; j++)
                     {
@@ -2938,6 +2938,8 @@ namespace MphRead.Entities
             {
                 length = Math.Min(length, maxLength);
             }
+            // Typewriter effects reveal a byte at a time. Wait for the second byte of an accented glyph.
+            if (length > 0 && (text[length - 1] & 0xC0) == 0xC0) length--;
             if (length == 0)
             {
                 return new Vector2(x, y);
@@ -2986,63 +2988,7 @@ namespace MphRead.Entities
                     }
                 }
             }
-            else if (type == Align.Right)
-            {
-                float startX = x;
-                int start = 0;
-                int end = 0;
-                do
-                {
-                    end = text[start..].IndexOf('\n');
-                    if (end != -1)
-                    {
-                        end += start;
-                    }
-                    if (end == -1 || length < end)
-                    {
-                        end = length;
-                    }
-                    x = startX;
-                    for (int i = end - 1; i >= start; i--)
-                    {
-                        int ch = text[i];
-                        int orig = ch;
-                        if ((ch & 0x80) != 0)
-                        {
-                            ch = text[++i] & 0x3F | ((ch & 0x1F) << 6);
-                        }
-                        int index = ch - font.MinCharacter;
-                        x -= font.Widths[index] * squeeze;
-                        float offset = font.Offsets[index] + y;
-                        if (orig != ' ')
-                        {
-                            _textInst.PositionX = x / 256f;
-                            _textInst.PositionY = offset / 192f;
-                            if (color.HasValue)
-                            {
-                                _textInst.SetData(index, color.Value, _scene);
-                            }
-                            else
-                            {
-                                _textInst.SetData(index, palette, _scene);
-                            }
-                            _scene.DrawHudObject(_textInst, mode: 1);
-                        }
-                    }
-                    if (end != length)
-                    {
-                        do
-                        {
-                            end++;
-                            start = end;
-                            y += spacingY;
-                        }
-                        while (text[start] == '\n');
-                    }
-                }
-                while (end < length);
-            }
-            else if (type == Align.Center || type == Align.PadCenter)
+            else if (type == Align.Center || type == Align.PadCenter || type == Align.Right)
             {
                 float startX = x;
                 int start = 0;
@@ -3070,7 +3016,8 @@ namespace MphRead.Entities
                         int index = ch - font.MinCharacter;
                         width += font.Widths[index] * squeeze;
                     }
-                    x = startX - width / 2;
+                    float left = startX - (type == Align.Right ? width : width / 2);
+                    x = left;
                     for (int i = start; i < end; i++)
                     {
                         int ch = text[i];
@@ -3100,6 +3047,7 @@ namespace MphRead.Entities
                         }
                         x += font.Widths[index] * squeeze;
                     }
+                    if (type == Align.Right) x = left;
                     if (end != length)
                     {
                         do
@@ -3108,7 +3056,7 @@ namespace MphRead.Entities
                             start = end;
                             y += spacingY;
                         }
-                        while (text[start] == '\n');
+                        while (start < length && text[start] == '\n');
                     }
                 }
                 while (end < length);
@@ -3145,9 +3093,8 @@ namespace MphRead.Entities
         public void QueueHudMessage(float x, float y, Align align, int maxWidth, float fontSize,
             ColorRgba color, float alpha, float duration, byte category, string text, bool dialogHide = false)
         {
-            Debug.Assert(text.Length < 256);
-            char[] buffer = new char[512];
-            int lineCount = WrapText(text, maxWidth, buffer);
+            char[] buffer = new char[Math.Max(256, text.Length + 1)];
+            int lineCount = WrapText(text, maxWidth, ref buffer);
             float minDuration = Single.MaxValue;
             HudMessage? message = null;
             for (int i = 0; i < _hudMessageQueue.Count; i++)
@@ -3171,8 +3118,7 @@ namespace MphRead.Entities
                 }
             }
             Debug.Assert(message != null);
-            Array.Fill(message.Text, '\0');
-            Array.Copy(buffer, message.Text, message.Text.Length);
+            message.Text = buffer;
             if ((category & 14) != 0)
             {
                 y -= (lineCount - 1) * fontSize;
@@ -3188,11 +3134,21 @@ namespace MphRead.Entities
             message.DialogHide = dialogHide;
         }
 
-        private int WrapText(string text, int maxWidth, char[] dest, int maxTiles = 0)
+        private int WrapText(string text, int maxWidth, ref char[] dest)
         {
+            Font font = text.Length == 0 ? Font.Normal : SetUpFont(text[0], set: false);
+            return WrapText(font, text, maxWidth, ref dest);
+        }
+
+        internal static int WrapText(Font font, string text, int maxWidth, ref char[] dest)
+        {
+            // A word with no breakable spaces can insert one newline per character plus the terminator.
+            int capacity = checked(2 * text.Length + 1);
+            if (dest.Length < capacity) Array.Resize(ref dest, capacity);
             int lines = 1;
             if (maxWidth <= 0)
             {
+                dest[0] = '\0';
                 return lines;
             }
             int lineWidth = 0;
@@ -3204,9 +3160,9 @@ namespace MphRead.Entities
             int c = 0;
             if (text.Length == 0)
             {
+                dest[0] = '\0';
                 return 1;
             }
-            Font font = SetUpFont(text[0], set: false);
             for (int i = 0; i < text.Length; i++)
             {
                 char ch = text[i];
@@ -3349,7 +3305,7 @@ namespace MphRead.Entities
             public byte Category { get; set; }
             public int MaxWidth { get; set; }
             public Align Align { get; set; }
-            public char[] Text { get; } = new char[256];
+            public char[] Text { get; set; } = Array.Empty<char>();
             public bool DialogHide { get; set; }
         }
 

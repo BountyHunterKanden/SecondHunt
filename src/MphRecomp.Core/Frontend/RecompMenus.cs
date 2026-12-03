@@ -1389,6 +1389,21 @@ namespace MphRecomp.Frontend
             // the Prime songs' rows under the music quality row (owner 2026-10-14, RecompMenus.Music.cs); public since the
             // 2026-10-29 rework (owner: "gate everything except music")
             rows.InsertRange(rows.FindIndex(r => r.Label == "music\nquality") + 1, MusicSettingRows());
+            if (MphRead.Paths.IsMphEurope)
+            {
+                rows.Add(new RowModel
+                {
+                    Label = "language",
+                    Value = () => GameLanguages.Name(GameLanguages.Effective(_settings.GameLanguage)),
+                    Description = "Choose the language for menus and in-game text.",
+                    Step = direction =>
+                    {
+                        string code = Next(GameLanguages.Codes, GameLanguages.Effective(_settings.GameLanguage), direction);
+                        GameLanguages.Apply(code);
+                        _settings.GameLanguage = code;
+                    }
+                });
+            }
             rows.AddRange(SpeedrunSettingRows()); // CAMPAIGN > SPEEDRUN, dev builds (RecompMenus.Speedrun.cs)
             // a public build leaves out the rows for what it doesn't ship: imported HD suits, the HD menu art and the
             // developer tools (the music quality row stays: owner 2026-10-05, all four modes are the game's own music)

@@ -945,8 +945,7 @@ namespace MphRecomp.Frontend
                 if (id < 0) continue;
                 string name = !seat.Used || waiting ? "" : seat.Bot ? BotWord(seat)
                     : seat.Remote ? (seat.Name ?? "").ToLowerInvariant() : StreamerPrivacy.Name(_setup.Nickname, mine: true);
-                if (r < 4) s.Fill(id, name);
-                else s.Set(id, name); // (seats 5-8: our strings)
+                s.SetLiteral(id, name);
             }
         }
 
@@ -2116,7 +2115,7 @@ namespace MphRecomp.Frontend
             MatchResults.Player? local = r.Local;
             ModeInfo? mode = Modes.FirstOrDefault(m => m.Id == ModeId(r.Mode));
             s.Set(_resultsMode, mode == null ? "" : Word(mode.Name));
-            s.Fill(_resultsPlayer, local == null ? "" : MenuName(local, mine: true));
+            s.SetLiteral(_resultsPlayer, local == null ? "" : MenuName(local, mine: true));
             int place = local == null ? -1 : Math.Clamp(local.Place, 0, 3);
             bool tied = local != null && r.Rows.Any(q => q.Seat != local.Seat && q.Place == local.Place && (!r.Teams || q.Team != local.Team));
             string placeText = place < 0 ? "" : Word(tied && place < 3 ? TiedWords[place] : PlaceWords[place]);
@@ -2902,17 +2901,17 @@ namespace MphRecomp.Frontend
                 2 => new[] { mine[0], mine[1], "" },
                 _ => mine.Take(3).ToArray(),
             };
-            s.Set(_sYourName, StreamerPrivacy.Name(_setup.Nickname, mine: true).ToLowerInvariant());
+            s.SetLiteral(_sYourName, StreamerPrivacy.Name(_setup.Nickname, mine: true).ToLowerInvariant());
             for (int k = 0; k < 3; k++)
             {
                 // STREAMING: addresses hidden = this device's and the typed one read "hidden"
                 s.Set(_sYours[k], rows[k].Contains('.') ? StreamerPrivacy.Address(rows[k]) : rows[k]);
-                s.Set(_sTyped[k], k != 1 ? "" : StreamerPrivacy.HideAddress ? StreamerPrivacy.AddressMask : _typed);
+                s.SetLiteral(_sTyped[k], k != 1 ? "" : StreamerPrivacy.HideAddress ? StreamerPrivacy.AddressMask : _typed);
             }
             bool whole = TryAddress(_typed, out IPAddress? ip);
             LanHostInfo? heard = whole ? Lan?.Hosts.FirstOrDefault(h => h.Address.Address.Equals(ip)) : null;
             string name = heard?.Name.ToLowerInvariant() ?? "";
-            s.Set(_sHostName, name.Length > 10 ? name[..10] : name);
+            s.SetLiteral(_sHostName, name.Length > 10 ? name[..10] : name);
             foreach (int item in new[] { _okItem, _okHighlight })
             {
                 if (entering) ShowAtEntry(menu, item, whole);
@@ -3403,7 +3402,7 @@ namespace MphRecomp.Frontend
         }
 
         // the name as typed, with a cursor while there's room
-        private void RefreshName() => _strings!.Fill(_sName, _name + (_name.Length < NameMax ? "_" : ""));
+        private void RefreshName() => _strings!.SetLiteral(_sName, _name + (_name.Length < NameMax ? "_" : ""));
 
         private bool OnNameCall(MenuEngine menu, int b)
         {

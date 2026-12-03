@@ -230,7 +230,7 @@ namespace MphRecomp.Frontend
             TextS($"level {bot.BotLevel + 1}", (lx0 + lx1) / 2, ltop - (ltop - lbottom - 8 * SizeX) / 2, 2, Orange, level, SizeX);
             (float rx0, float rtop, float rx1, float rbottom) = BotBox(1, k, eight);
             Bar(rx0, rtop, rx1, rbottom, remove, glows);
-            TextS("remove", (rx0 + rx1) / 2, rtop - (rtop - rbottom - 8 * SizeX) / 2, 2, Red, remove, SizeX);
+            TextS(_strings.Localize("remove"), (rx0 + rx1) / 2, rtop - (rtop - rbottom - 8 * SizeX) / 2, 2, Red, remove, SizeX);
             for (int side = 0; side < 2; side++)
             {
                 int item = side == 0 ? (eight ? _lbLeft8[k] : _lbLeft[k]) : eight ? _lbRight8[k] : _lbRight[k];
@@ -247,7 +247,7 @@ namespace MphRecomp.Frontend
             float x0 = Mx(LbAddX0), top = My(LbAddY0), x1 = Mx(LbAddX1), bottom = My(LbAddY1);
             bool can = CanAddBot(seats);
             Bar(x0, top, x1, bottom, _lbAddBot, glows);
-            TextS("add bot", (x0 + x1) / 2, top - (top - bottom - 8 * SizeX) / 2, 2, can ? Orange : OnGrey, _lbAddBot, SizeX, can ? 1 : 0.5f);
+            TextS(_strings.Localize("add bot"), (x0 + x1) / 2, top - (top - bottom - 8 * SizeX) / 2, 2, can ? Orange : OnGrey, _lbAddBot, SizeX, can ? 1 : 0.5f);
         }
     }
 }

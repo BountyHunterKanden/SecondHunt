@@ -173,7 +173,7 @@ internal sealed partial class CampaignRenderer
         }
         else
         {
-            _shipNote = error == null ? $"Slot {slot} is empty." : $"Slot {slot} could not be read: {error}";
+            _shipNote = error == null ? GameLanguages.Format("Slot {0} is empty.", slot) : GameLanguages.Format("Slot {0} could not be read: {1}", slot, error);
             OpenShip(ShipPage.GameOver);
         }
         return true;
@@ -356,7 +356,7 @@ internal sealed partial class CampaignRenderer
         // mode 12 (the ship on the ground) selects the ship's echo at init (rev 1 0x2111558)
         DsEcho.SetPreset(0);
         _shipMenu.ExitAllowed = !_shipExitOff;
-        _shipMenu.Open(ShipNavigation.Get(_shipPlanet).Name, askSave: _shipAskSave);
+        _shipMenu.Open(GameLanguages.PlanetName(ShipNavigation.Get(_shipPlanet)), askSave: _shipAskSave);
         _shipAskSave = false;
         _launchTick = -1;
         StartCockpitView();
@@ -865,13 +865,13 @@ internal sealed partial class CampaignRenderer
                 Mods = MphRecomp.Mods.LiveMods.CampaignDataForSave()
             });
             _shipUnsaved = false;
-            _shipNote = $"Progress saved to slot {_saveSlot}.";
+            _shipNote = GameLanguages.Format("Progress saved to slot {0}.", _saveSlot);
             Log.Info("MPHCampaign", $"saved slot {_saveSlot}: {_saves.PathFor(_saveSlot)}");
             return true;
         }
         catch (Exception ex)
         {
-            _shipNote = $"Save failed: {ex.Message}";
+            _shipNote = GameLanguages.Format("Save failed: {0}", ex.Message);
             Log.Error("MPHCampaign", ex.ToString());
             return false;
         }
@@ -898,7 +898,7 @@ internal sealed partial class CampaignRenderer
         }
         _planetSelect.RedrawArt = MphRecomp.Config.RecompSettings.Load(_gunSettingsPath).RedrawArt;
         while (_shipTouches.TryDequeue(out _)) { }
-        string[] names = ShipNavigation.Planets.Select(p => p.Name).ToArray();
+        string[] names = ShipNavigation.Planets.Select(GameLanguages.PlanetName).ToArray();
         if (_shipStory != null && !_shipHuntersRolled)
         {
             MphRead.SceneSetup.UpdateAreaHunters(_shipStory);
@@ -1111,7 +1111,7 @@ internal sealed partial class CampaignRenderer
             }
             if (pressB || pressA)
             {
-                _shipNote = "Not saved.";
+                _shipNote = GameLanguages.Label("Not saved.");
                 OpenShip(ShipPage.PlanetSelect);
                 return;
             }
@@ -1128,11 +1128,11 @@ internal sealed partial class CampaignRenderer
                     if (_saves!.TryLoad(_saveSlot, out CampaignSaveFile? file, out string? error))
                     {
                         AdoptSave(file!);
-                        _shipNote = $"Loaded slot {_saveSlot}.";
+                        _shipNote = GameLanguages.Format("Loaded slot {0}.", _saveSlot);
                         OpenShip(ShipPage.PlanetSelect);
                         return;
                     }
-                    _shipNote = $"Slot {_saveSlot} could not be read: {error ?? "empty"}";
+                    _shipNote = GameLanguages.Format("Slot {0} could not be read: {1}", _saveSlot, error ?? GameLanguages.Label("empty"));
                 }
                 if (row.Action == ShipAction.NewGame)
                 {
@@ -1194,10 +1194,10 @@ internal sealed partial class CampaignRenderer
         var rows = new List<ShipRow>();
         if (_saves != null && _saves.Exists(_saveSlot))
         {
-            rows.Add(new ShipRow { Text = $"LOAD LAST SAVE (slot {_saveSlot}: {SlotSummary()})", Action = ShipAction.Load });
+            rows.Add(new ShipRow { Text = GameLanguages.Format("LOAD LAST SAVE (slot {0}: {1})", _saveSlot, SlotSummary()), Action = ShipAction.Load });
         }
-        rows.Add(new ShipRow { Text = "NEW GAME (Celestial Archives)", Action = ShipAction.NewGame });
-        rows.Add(new ShipRow { Text = "QUIT", Action = ShipAction.Quit });
+        rows.Add(new ShipRow { Text = GameLanguages.Format("NEW GAME ({0})", GameLanguages.PlanetName(ShipNavigation.Get(Planet.CelestialArchives))), Action = ShipAction.NewGame });
+        rows.Add(new ShipRow { Text = GameLanguages.Label("QUIT"), Action = ShipAction.Quit });
         return rows;
     }
 
@@ -1205,10 +1205,10 @@ internal sealed partial class CampaignRenderer
     {
         if (_saves == null || !_saves.TryLoad(_saveSlot, out CampaignSaveFile? file, out _))
         {
-            return "empty";
+            return GameLanguages.Label("empty");
         }
-        return $"{ShipNavigation.Get(file!.Planet).Name}, {file.Hunter}, {file.Story.GetCompletionPercentage()}%, "
-            + $"{TimeSpan.FromSeconds(file.PlaySeconds):h\\:mm}, saved {file.SavedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+        return $"{GameLanguages.PlanetName(ShipNavigation.Get(file!.Planet))}, {file.Hunter}, {file.Story.GetCompletionPercentage()}%, "
+            + $"{TimeSpan.FromSeconds(file.PlaySeconds):h\\:mm}, {GameLanguages.Label("saved")} {file.SavedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
     }
 
     // ---------------------------------------------------------------- text
@@ -1228,29 +1228,31 @@ internal sealed partial class CampaignRenderer
         switch (_shipPage)
         {
         case ShipPage.SavePrompt:
-            sb.AppendLine(_shipEnding ? "MISSION COMPLETE" : "HUNTER GUNSHIP");
+            sb.AppendLine(_shipEnding ? GameLanguages.Label("MISSION COMPLETE")
+                : MphRead.Text.Strings.GetDisplayMessage('M', 1, MphRead.Text.StringTables.GameMessages));
             sb.AppendLine();
             if (_shipEnding && _shipStory != null)
             {
-                sb.AppendLine($"Completion {_shipStory.GetCompletionPercentage()}%   play time {TimeSpan.FromSeconds(PlaySeconds):h\\:mm}");
+                sb.AppendLine(GameLanguages.Format("Completion {0}%   play time {1}", _shipStory.GetCompletionPercentage(), TimeSpan.FromSeconds(PlaySeconds).ToString(@"h\:mm")));
                 sb.AppendLine();
             }
             else
             {
-                sb.AppendLine($"Docked at {ShipNavigation.Get(_shipPlanet).Name}. Energy and ammo restored.");
+                sb.AppendLine(GameLanguages.Format("Docked at {0}. Energy and ammo restored.", GameLanguages.PlanetName(ShipNavigation.Get(_shipPlanet))));
                 sb.AppendLine();
             }
-            sb.AppendLine("SAVE YOUR PROGRESS?");
-            sb.AppendLine($"slot {_saveSlot}: {(_saves != null && _saves.Exists(_saveSlot) ? SlotSummary() + " -- will be replaced" : "empty")}");
+            sb.AppendLine(MphRead.Text.Strings.GetEntry('M', 42, MphRead.Text.StringTables.GameMessages)?.String2.ToUpperInvariant());
+            sb.AppendLine(GameLanguages.Format("slot {0}: {1}", _saveSlot, _saves != null && _saves.Exists(_saveSlot)
+                ? GameLanguages.Format("{0} -- will be replaced", SlotSummary()) : GameLanguages.Label("empty")));
             sb.AppendLine();
-            sb.AppendLine($"  {(_shipCursor == 0 ? ">" : " ")} YES");
-            sb.AppendLine($"  {(_shipCursor == 1 ? ">" : " ")} NO");
+            sb.AppendLine($"  {(_shipCursor == 0 ? ">" : " ")} {GameLanguages.Label("YES")}");
+            sb.AppendLine($"  {(_shipCursor == 1 ? ">" : " ")} {GameLanguages.Label("NO")}");
             sb.AppendLine();
-            sb.Append("A select   B no");
+            sb.Append(GameLanguages.Label("A select   B no"));
             break;
         case ShipPage.GameOver:
         {
-            sb.AppendLine("GAME OVER");
+            sb.AppendLine(GameLanguages.Label("GAME OVER"));
             sb.AppendLine();
             List<ShipRow> rows = GameOverRows();
             _shipCursor = NextSelectable(rows, _shipCursor, 0);
@@ -1259,7 +1261,7 @@ internal sealed partial class CampaignRenderer
                 sb.AppendLine($"  {(i == _shipCursor ? ">" : " ")} {rows[i].Text}");
             }
             sb.AppendLine();
-            sb.Append("A select");
+            sb.Append(GameLanguages.Label("A select"));
             break;
         }
         }

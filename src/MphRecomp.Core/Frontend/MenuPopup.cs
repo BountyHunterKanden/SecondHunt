@@ -64,6 +64,7 @@ namespace MphRecomp.Frontend
         private readonly (float R, float G, float B) _textColour;
 
         private Mode _mode;
+        internal Func<string, string>? Localize;
         private string _text = "";
         private Action<bool>? _answered;
         private Action<bool>? _pressedCb; // (ours) the moment YES / NO is pressed, before its flash: Ask's `pressed`
@@ -197,7 +198,7 @@ namespace MphRecomp.Frontend
         private void Open(Mode mode, string text)
         {
             _mode = mode;
-            _text = text;
+            _text = Localize?.Invoke(text) ?? text;
             _tick = 0;
             _focus = -1;
             _pressed = -1;
@@ -214,7 +215,7 @@ namespace MphRecomp.Frontend
         // new text in the open box, buttons and state kept (the update download's progress in its busy box)
         public void SetText(string text)
         {
-            if (_mode != Mode.Closed) _text = text;
+            if (_mode != Mode.Closed) _text = Localize?.Invoke(text) ?? text;
         }
 
         // closed from outside (the page went away): no callbacks

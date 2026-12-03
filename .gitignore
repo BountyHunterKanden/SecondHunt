@@ -4,11 +4,18 @@ src/MphRead/paths.txt
 ## Brawl extraction (siblings on disk, not part of the project). Zero game
 ## assets ship in this repo/APK; keep these untracked no matter what.
 *.nds
+*.nds.zip
+Metroid Prime*Hunters*.zip
 *.iso
-Metroid Prime - Hunters (USA, Australia).zip
 brawl_extract/
 extracted/
 extract_out/
+# NitroFS, ARM overlays, archives and cartridge-derived sound banks from local imports
+AMH[EPJK][0-9]/
+A76E0/
+.extracted
+_archives/
+_seq/
 # loose game-derived files and packaged kits (builds + media) kept at the root -- never commit
 *.webp
 # ...except the README's own clips (owner OK 2026-11-08)

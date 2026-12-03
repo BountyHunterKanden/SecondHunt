@@ -217,7 +217,7 @@ namespace MphRecomp.Frontend
             return (im.Width, im.Height, rgba);
         }).Id;
 
-        private static string Hud(char type, int id) => Strings.GetMessage(type, id, StringTables.HudMessagesSP);
+        private static string Hud(char type, int id) => Strings.GetDisplayMessage(type, id, StringTables.HudMessagesSP);
 
         // ---------------------------------------------------------------- open / close
 
@@ -602,7 +602,7 @@ namespace MphRecomp.Frontend
             string t = "";
             if (_mode is Mode.Universe or Mode.ToUniverse || _pair < 0)
             {
-                if (_planet >= 0) t = ShipNavigation.Planets[_planet].Name;
+                if (_planet >= 0) t = GameLanguages.PlanetName(ShipNavigation.Planets[_planet]);
             }
             else if (_selected != null && RenamedTitle(_selected) is string renamed)
             {
@@ -621,7 +621,7 @@ namespace MphRecomp.Frontend
                 else
                 {
                     RoomMetadata? meta = Metadata.GetRoomById(_selected.Part.RoomId, noThrow: true);
-                    t = meta?.InGameName ?? meta?.Name ?? _selected.Part.Name;
+                    t = GameLanguages.RoomName(meta, _selected.Part.Name);
                 }
             }
             _title = t.ToUpperInvariant();
@@ -1485,7 +1485,7 @@ namespace MphRecomp.Frontend
             {
                 // the split tools (PrimeMap.Report.cs)
                 float hx = YPaneX + KeyLabelWidth("Y", "KEY/LEGEND") + 12;
-                string splits = "SPLITS " + SplitsState;
+                string splits = GameLanguages.Label("SPLITS") + " " + GameLanguages.Label(SplitsState);
                 KeyLabel("D-UP", splits, hx, yy, a);
                 KeyLabel("L3/R3", "REPORT", hx + KeyLabelWidth("D-UP", splits) + 12, yy, a);
             }
@@ -1505,12 +1505,12 @@ namespace MphRecomp.Frontend
 
         private static float EaseInOut(float t) => t * t * (3 - 2 * t);
 
-        private float KeyLabelWidth(string key, string label) => (_font.Measure(key) + 5 + _font.Measure(label)) * TextK;
+        private float KeyLabelWidth(string key, string label) => (_font.Measure(key) + 5 + _font.Measure(GameLanguages.Label(label))) * TextK;
 
         private void KeyLabel(string key, string label, float x, float y, float a)
         {
             Text(key, x, y, 0, TextK, KeyColour, a);
-            Text(label, x + (_font.Measure(key) + 5) * TextK, y, 0, TextK, LabelColour, a);
+            Text(GameLanguages.Label(label), x + (_font.Measure(key) + 5) * TextK, y, 0, TextK, LabelColour, a);
         }
 
         // MPH's legend as Prime's list: beam doors (names, or ??? until owned), the open-door green, the others
@@ -1527,7 +1527,7 @@ namespace MphRecomp.Frontend
                 y += Pitch;
             }
             Rect(-1, x + 0.5f, y + 0.5f, x + Box - 0.5f, y + Box - 0.5f, OpenDoor.X, OpenDoor.Y, OpenDoor.Z, a);
-            Text("OPENED", tx, y, 0, LegendK, LabelColour, a);
+            Text(GameLanguages.Label("OPENED"), tx, y, 0, LegendK, LabelColour, a);
             y += Pitch;
             foreach ((int name, bool others, int frame) in OtherRows)
             {

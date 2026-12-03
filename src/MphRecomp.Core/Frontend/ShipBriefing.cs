@@ -63,7 +63,7 @@ namespace MphRecomp.Frontend
             }).Id;
         }
 
-        private static string S(int id) => Strings.GetMessage('S', id, StringTables.ShipInSpace);
+        private static string S(int id) => Strings.GetDisplayMessage('S', id, StringTables.ShipInSpace);
 
         public void Start()
         {

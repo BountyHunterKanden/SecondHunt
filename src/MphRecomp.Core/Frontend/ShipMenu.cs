@@ -418,7 +418,7 @@ namespace MphRecomp.Frontend
             return (im.Width, im.Height, im.Rgba);
         }).Id;
 
-        private static string S(char type, int id) => Strings.GetMessage(type, id, StringTables.ShipOnGround);
+        private static string S(char type, int id) => Strings.GetDisplayMessage(type, id, StringTables.ShipOnGround);
 
         // ---------------------------------------------------------------- flow
 
@@ -1475,9 +1475,9 @@ namespace MphRecomp.Frontend
             Text(S('M', tab.Id), d.TabX + tab.LabelX, d.TabY + tab.LabelY, 2, 40, 2, 1, 9);
             foreach (PageText pt in d.Texts)
             {
-                string text = pt.Type == 'O' ? Strings.GetMessage('O', pt.Id, StringTables.ShipOnGround) : S(pt.Type, pt.Id);
+                string text = pt.Type == 'O' ? Strings.GetDisplayMessage('O', pt.Id, StringTables.ShipOnGround) : S(pt.Type, pt.Id);
                 // OPTIONS' CONTROL TYPE column holds the customizer's buttons instead (ClassicControls: the game's)
-                if (_panel == Panel.Options && pt.Type == 'O' && pt.Id == 1 && !ClassicControls) text = "controls";
+                if (_panel == Panel.Options && pt.Type == 'O' && pt.Id == 1 && !ClassicControls) text = GameLanguages.Label("controls");
                 Text(text, pt.X - d.ScrollX, pt.Y - d.ScrollY, pt.Align, pt.Wrap, pt.Pal);
             }
             switch (_panel)
@@ -1579,7 +1579,7 @@ namespace MphRecomp.Frontend
             }
             if (named >= 0)
             {
-                string name = Strings.GetMessage('W', (int)Affinity[named] + 1, StringTables.WeaponNames);
+                string name = Strings.GetDisplayMessage('W', (int)Affinity[named] + 1, StringTables.WeaponNames);
                 int lines = _font.Lines(name, 100).Count;
                 Text(name, 30, 46 - (lines - 1) * 8, 0, 100, 2, 1, 8);
             }
@@ -1600,15 +1600,15 @@ namespace MphRecomp.Frontend
                 float slot = ClassicControls ? i : ControlSlot(i);
                 Quad(_controls[on ? 0 : 1], 16, 129 - sy + slot * 29, 80, 161 - sy + slot * 29, 0, 0, 1, 1, 1, 1, 1, 1);
                 // these labels are centred on their row's y (8-px lines; matches the real screen's 2- and 3-line labels)
-                string label = ClassicControls ? Strings.GetMessage('O', 5 + i, StringTables.ShipOnGround)
-                    : KeyboardControls ? (i == 0 ? "controller" : "keyboard\n& mouse") : "customize\ncontrols";
+                string label = ClassicControls ? Strings.GetDisplayMessage('O', 5 + i, StringTables.ShipOnGround)
+                    : GameLanguages.Label(KeyboardControls ? (i == 0 ? "controller" : "keyboard\n& mouse") : "customize\ncontrols");
                 int lines = _font.Lines(label, 56).Count;
                 Text(label, 48, 146 - sy + slot * 29 - lines * 4, 2, 56, on ? 2 : 3, 1, 8);
             }
             {
                 bool invert = OptInvert;
-                Text(Strings.GetMessage('O', 10, StringTables.ShipOnGround), 110, 230 - sy, 2, 56, invert ? 2 : 3);
-                Text(Strings.GetMessage('O', 11, StringTables.ShipOnGround), 170, 230 - sy, 2, 56, invert ? 3 : 2);
+                Text(Strings.GetDisplayMessage('O', 10, StringTables.ShipOnGround), 110, 230 - sy, 2, 56, invert ? 2 : 3);
+                Text(Strings.GetDisplayMessage('O', 11, StringTables.ShipOnGround), 170, 230 - sy, 2, 56, invert ? 3 : 2);
                 Quad(_onOff[invert ? 0 : 1], 106, 240 - sy, 114, 248 - sy, 0, 0, 1, 1, 1, 1, 1, 1);
                 Quad(_onOff[invert ? 1 : 0], 165, 240 - sy, 173, 248 - sy, 0, 0, 1, 1, 1, 1, 1, 1);
             }

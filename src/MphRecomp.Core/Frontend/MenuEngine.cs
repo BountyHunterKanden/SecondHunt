@@ -1003,7 +1003,7 @@ namespace MphRecomp.Frontend
             float Lerp(int s, int e) => (s + (e - s) * t) / 31f;
             float a = Lerp(sa, ea);
             if (a <= 0) return;
-            string text = Strings[style.StringId];
+            string text = Strings.Display(style.StringId);
             // (?) fmt xx03 (only the rules pages' "POINT GOAL\n\nTIME LIMIT\n\nTEAM PLAY" labels and their values) spaces
             // its lines 2.5 further apart: two lines a row then match the value boxes' 21 (owner 2026-11-06, the labels
             // drifted above their boxes); fmt xx01's mode descriptions left at 8, unchecked against the game. The first

@@ -14,7 +14,7 @@ Anything on the menus that isn't in yet shows a WORK IN PROGRESS box when you pi
 
 ## Missing for now
 
-- Only USA ROMs (1.0 and 1.1) work.
+- Some Second Hunt settings help and online prompts still appear in English with a European language selected.
 - Some save details aren't kept yet: the best-time records (the top three Gorea and total times), part of the game
   timer, a few stats and the artifact flags.
 - The speaker setting on OPTIONS > AUDIO is saved, but SURROUND and HEADPHONES sound the same as STEREO for now.
@@ -94,7 +94,7 @@ you were doing. It has no personal data in it. For a bad online match or anythin
 
 - The original's SURROUND and HEADPHONES speaker modes, and HQ music that keeps more of the DS's treble
 - Unlocking the sound test the original way (after the true ending's results screen). For now it's always open.
-- European, Japanese and Korean ROMs
+- Remaining European revisions, Japanese and Korean ROMs
 - Dual-screen devices, with the DS's second screen on a handheld's second display
 - More HD content from games you own: each Prime game's arm cannon and the other hunters
 - The rest of [MphRead's to-do list](MPHREAD_TODO.md)

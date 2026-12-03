@@ -6,8 +6,7 @@
 - [Updating](#updating)
 - [Importing the Prime games](#importing-the-prime-games)
 
-You'll need your own _Metroid Prime Hunters_ (USA) ROM, version 1.0 or 1.1 (game code AMHE). Other regions aren't
-supported yet, and the app will tell you if your file is one of them.
+You'll need your own _Metroid Prime Hunters_ ROM. The Android build uses the USA cartridge (1.0 or 1.1).
 
 ## Android
 
@@ -23,7 +22,7 @@ details, then Install anyway.
 ## Windows
 
 You'll need Windows 10 or 11, 64-bit, with a graphics card or chip that has OpenGL 3.3 or newer, and a keyboard and
-mouse or a controller.
+mouse or a controller. Supported cartridges are USA 1.0/1.1 (AMHE) and Europe 1.1 (AMHP).
 
 1. Download the Windows zip from [Releases](https://github.com/BountyHunterKanden/SecondHunt/releases) and unzip it
    anywhere you can write to (not Program Files).
@@ -33,6 +32,12 @@ mouse or a controller.
    folder next to the game). That folder holds your settings, saves, replays and online identity. You can
    move it later from SECOND HUNT SETTINGS > APP > FILES > DATA FOLDER.
 4. Pick your ROM file or drop it on the window.
+
+A European import starts in Spanish. Open **Opciones > Ajustes de Second Hunt > Juego > Idioma** and use the arrows to
+choose Español, English, Deutsch, Français or Italiano. Second Hunt stores the choice in `recomp_settings.json`.
+
+To switch cartridges in an existing Windows profile, launch `SecondHunt.exe --rom "C:\Games\your-cartridge.nds"`.
+To keep a separate profile, also pass `--data "C:\Games\SecondHunt-Europe"`. See [cartridge verification and test commands](ROM_VERSIONS.md).
 
 **Firewall.** For LAN and online matches, Windows Firewall has to let Second Hunt through. Windows usually asks the
 first time you host or join, but the prompt can hide behind a full-screen window, and on a network set to Public

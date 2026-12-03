@@ -75,8 +75,8 @@ namespace MphRecomp.Frontend
             {
                 EmptySeat(Mx(cx + 20), My(cy + 16), Mw(120), tag);
                 Model(@"startgame\adbot", Mx(cx + 50), My(cy + 46), Mw(60), Mw(60), tag);
-                TextS("open", Mx(cx + 165), My(cy + 32), 0, OnGrey, tag, SizeM);
-                if (host) TextS("invite", Mx(cx + 165), My(cy + 88), 0, Orange, tag, SizeM);
+                TextS(_strings.Localize("open"), Mx(cx + 165), My(cy + 32), 0, OnGrey, tag, SizeM);
+                if (host) TextS(_strings.Localize("invite"), Mx(cx + 165), My(cy + 88), 0, Orange, tag, SizeM);
                 return;
             }
             bool you = seat.Kind == SeatKind.You;
@@ -90,8 +90,8 @@ namespace MphRecomp.Frontend
             TextS(Fit(name.ToLowerInvariant(), 15), Mx(cx + tx), My(cy + 18), 0, White, tag, SizeM);
             string what = seat.Player != null ? HunterWord(seat.Player) : "";
             if (seat.Host) what += (what.Length > 0 ? "   " : "") + "host";
-            if (choosing) TextS("choosing a hunter...", Mx(cx + tx), My(cy + 64), 0, Cyan, tag, SizeX);
-            else if (away) TextS("on the results...", Mx(cx + tx), My(cy + 64), 0, OnGrey, tag, SizeX);
+            if (choosing) TextS(_strings.Localize("choosing a hunter..."), Mx(cx + tx), My(cy + 64), 0, Cyan, tag, SizeX);
+            else if (away) TextS(_strings.Localize("on the results..."), Mx(cx + tx), My(cy + 64), 0, OnGrey, tag, SizeX);
             else TextS(what, Mx(cx + tx), My(cy + 64), 0, Orange, tag, SizeX);
             // (a team game's TEAM box takes the card's bottom right: the short words)
             bool teams = (_hosting ?? _joined)?.Net.Settings is MatchSettings ms && MatchSettings.IsTeamMode(ms.Mode);
