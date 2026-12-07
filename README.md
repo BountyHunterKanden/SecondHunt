@@ -227,6 +227,15 @@ Second Hunt wouldn't be where it is without these people:
     ([#11](https://github.com/BountyHunterKanden/SecondHunt/issues/11))
   - [@extracoconut](https://github.com/extracoconut): a portable mode on Windows, which turned into the DATA FOLDER
     choice ([#12](https://github.com/BountyHunterKanden/SecondHunt/issues/12))
+  - [@stalechips510](https://github.com/stalechips510): uneven teams and four teams of two
+    ([#18](https://github.com/BountyHunterKanden/SecondHunt/issues/18))
+  - [@mbrauer1116-beep](https://github.com/mbrauer1116-beep): getting kicked out of matches with friends
+    ([#19](https://github.com/BountyHunterKanden/SecondHunt/issues/19))
+  - [@Arquivista](https://github.com/Arquivista): portable installs that keep working after a rename or a move
+    ([#20](https://github.com/BountyHunterKanden/SecondHunt/issues/20))
+  - [@KayrieBelmont](https://github.com/KayrieBelmont): TEXTURE FILTER ([#21](https://github.com/BountyHunterKanden/SecondHunt/issues/21))
+  - [@SuperNabas](https://github.com/SuperNabas): fan-translated ROMs no longer crashing
+    ([#22](https://github.com/BountyHunterKanden/SecondHunt/issues/22))
 - **Everyone on Discord**, including finRatman, Limoki and Yaba, and every player who has sent in bug reports, logs,
   replays, screenshots and videos. Second Hunt is a lot better for it.
 
