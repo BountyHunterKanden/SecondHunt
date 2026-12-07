@@ -218,8 +218,8 @@ namespace MphRead.Entities
         public static int PlayersCreated { get; set; } = 0;
         public static PlayerEntity Main => Players[MainPlayerIndex];
         public static readonly PlayerEntity[] _players = new PlayerEntity[SlotCapacity];
-        private static IReadOnlyList<PlayerEntity> _playersView = new ArraySegment<PlayerEntity>(_players, 0, VanillaMaxPlayers);
-        public static IReadOnlyList<PlayerEntity> Players => _playersView;
+        private static ArraySegment<PlayerEntity> _playersView = new ArraySegment<PlayerEntity>(_players, 0, VanillaMaxPlayers);
+        public static ArraySegment<PlayerEntity> Players => _playersView; // recomp: a struct enumerator (as an IReadOnlyList every foreach boxed one: 2026-12-04 GC hitch)
         public bool IsMainPlayer => this == Main && !HostNoLocalSeat && _scene.CameraMode == CameraMode.Player; // (recomp: PlayerServedHost.cs)
         // host hooks (Second Hunt's Hunter License, at the game's "update license info" spots): the main player killed an
         // opponent (the damage's flags and beam); the main player's kill streak ended (it died, or it killed a teammate)
@@ -815,6 +815,7 @@ namespace MphRead.Entities
             WallClingInit(); // recomp: off the wall on every spawn (PlayerWallCling.cs)
             HyperBallReset(); // recomp: no Hyper Ball on a spawn (PlayerHyperBall.cs)
             ResetParalyzerStun(); // recomp: no Paralyzer stun on a spawn (PlayerParalyzer.cs)
+            ScoutDroneSpawnWaits(); // recomp: a new life's drone waits (HostDroneWaitsResetOnSpawn, PlayerScoutDrone.cs)
             _frozenGfxTimer = 0;
             _drawIceLayer = false;
             _hidingTimer = 0;
@@ -1859,7 +1860,9 @@ namespace MphRead.Entities
                     GameState.BeamDamageMax[attacker.SlotIndex]
                 );
             }
-            if (damage > 0)
+            // recomp: not on a hit the host already scaled (a match client replays the host's health drop: PlayerNet.cs
+            // NetApply); scaled again, HIGH killed seats the host kept alive and LOW left the dead standing (11-24 Discord)
+            if (damage > 0 && !_netApplyingDamage)
             {
                 damage = (uint)(damage * Metadata.DamageLevels[GameState.DamageLevel]);
                 if (damage == 0)
@@ -1871,7 +1874,7 @@ namespace MphRead.Entities
             {
                 damage = HostEnemyDamage(damage, source); // mph-recomp host hook (EnemyPlacement's per-spawner damage)
             }
-            if (GameFilters.Damage && !ignoreDamage && !flags.TestFlag(DamageFlags.Death))
+            if (GameFilters.Damage && !ignoreDamage && !flags.TestFlag(DamageFlags.Death) && !_netApplyingDamage) // (not twice: the host's number, as above)
             {
                 // mph-recomp: gameplay mods' damage filter (GameFilters.cs); one bool read when none hooks it
                 damage = GameFilters.PlayerDamage(SlotIndex, attacker?.SlotIndex ?? -1, damage,
@@ -1891,7 +1894,9 @@ namespace MphRead.Entities
             {
                 _halfturret.OnTakeDamage(attacker, damage);
             }
-            if (flags.TestFlag(DamageFlags.Halfturret) && !ignoreDamage) // todo?: and either main player or not wifi
+            // recomp: not on a hit the host already split (a match client's replayed health drop is the body's share; the
+            // turret's health comes in the seat extras: PlayerNet.cs), 11-25; NetTurretSplits counts any that still get here
+            if (flags.TestFlag(DamageFlags.Halfturret) && !ignoreDamage && !_netApplyingDamage) // todo?: and either main player or not wifi
             {
                 uint turretDamage;
                 if (_health > Halfturret.Health)
@@ -1902,8 +1907,10 @@ namespace MphRead.Entities
                 {
                     turretDamage = damage / 2;
                 }
+                if (_netApplyingDamage) NetTurretSplits++; // (PlayerNet.cs: the host already split this hit)
                 if (_halfturret.Health <= turretDamage)
                 {
+                    if (_netApplyingDamage) NetTurretDeaths++;
                     _halfturret.Die();
                 }
                 else

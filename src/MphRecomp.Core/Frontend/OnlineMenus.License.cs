@@ -300,7 +300,7 @@ namespace MphRecomp.Frontend
             }
             PlayerCard? c = _licCard;
             if (c == null) return;
-            string name = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+            string name = StreamerPrivacy.Display(c.Name, c.Tag);
             switch (call)
             {
             case LicCardCall:
@@ -343,7 +343,7 @@ namespace MphRecomp.Frontend
         private void Report(PlayerCard c)
         {
             OnlineClient? client = Conn;
-            string name = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+            string name = StreamerPrivacy.Display(c.Name, c.Tag);
             if (client is not { Connected: true })
             {
                 Import.Popup?.Inform("can't reach the server.\n\n" + (_netError ?? "try again in a moment."));
@@ -364,7 +364,7 @@ namespace MphRecomp.Frontend
         // ADD FRIEND / ADD RIVAL, and what it becomes: REMOVE (linked), ACCEPT (their request), taking ours back (sent)
         private void LinkAction(PlayerCard c, string kind)
         {
-            string name = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+            string name = StreamerPrivacy.Display(c.Name, c.Tag);
             if (kind == LinkKind.Rival && Linked(c, LinkKind.Friend))
             {
                 // friend OR rival (vanilla): a friend is never made a rival
@@ -421,7 +421,7 @@ namespace MphRecomp.Frontend
             float bx0 = Mx(px0), btop = My(py0), bx1 = Mx(px1), bbottom = My(py1);
             var card = new List<WidgetTri>();
             float cardBottom = My(MathF.Min(py1, 840)), mid = (bx0 + bx1) / 2; // (the name under STATS / FAVOURITES: the narrow box's place)
-            string shown = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+            string shown = StreamerPrivacy.Display(c.Name, c.Tag);
             bool column = false;
             if (view) for (int t = 0; t < CardTabs; t++) _liTabRect[t][0] = TouchRect(0, 0, 0, 0, LicTabCall + t);
             else if (Multiplayer?.EmitCard(_drawMenu!, _licLicense ?? new HunterLicense(), StreamerPrivacy.Name(c.Name, c.Code == MeCard?.Code), _licTab, card) == true)
@@ -643,14 +643,17 @@ namespace MphRecomp.Frontend
             return l;
         }
 
-        // this device's license, when it changed since the last upload (as a connection comes in; a failure only logs)
-        private static async Task UploadLicense(OnlineClient client, string? license)
+        // this device's license, when it changed since the last upload or carries rank changes (as a connection comes in; a
+        // failure only logs). changes: a hub that keeps rank (server 0.13.1, docs/PROFILE_SYNC.md Phase 3; non-null even when
+        // empty, so the first upload starts its copy), `sent` runs once it took them
+        private static async Task UploadLicense(OnlineClient client, string? license, List<RankChange>? changes = null, Action? sent = null)
         {
-            if (license == null || license == s_licenseSent || s_restoreHold) return;
+            if (license == null || changes is not { Count: > 0 } && license == s_licenseSent || s_restoreHold) return;
             try
             {
-                await client.RequestAsync<OkMsg>(new SetLicenseReq { License = license });
+                await client.RequestAsync<OkMsg>(new SetLicenseReq { License = license, RankLedger = changes != null, Rank = changes is { Count: > 0 } ? changes : null });
                 s_licenseSent = license;
+                sent?.Invoke();
             }
             catch (Exception ex) when (ex is OnlineException or System.Net.WebSockets.WebSocketException or OperationCanceledException
                 or ObjectDisposedException or InvalidOperationException)
@@ -720,8 +723,31 @@ namespace MphRecomp.Frontend
             void Release()
             {
                 HoldLicense(false);
-                _ = UploadLicense(client, LicenseJson(mp.License));
+                SendLicense(client);
             }
+        }
+
+        // this device's license now, with its rank changes to a hub that keeps rank (server 0.13.1; an older one keeps none:
+        // this device's own rank has them)
+        private void SendLicense(OnlineClient client)
+        {
+            if (Multiplayer is not MultiplayerMenu mp) return;
+            List<RankChange> changes = mp.RankChanges();
+            if (!client.ServerAtLeast(RankChange.SinceServer))
+            {
+                if (changes.Count > 0) mp.RankSent(changes.Select(x => x.Id));
+                _ = UploadLicense(client, LicenseJson(mp.License));
+                return;
+            }
+            _ = UploadLicense(client, LicenseJson(mp.License), changes, changes.Count > 0 ? () => Post(() => mp.RankSent(changes.Select(x => x.Id))) : null);
+        }
+
+        // a fresh login to a server that owns this player's rank: its card's online numbers here (HunterLicense.ServerRank.cs).
+        // A match's returned connection keeps its old welcome card: not then. `sent` = the changes this login's upload carried
+        private void TakeServerRank(OnlineClient client, IReadOnlyCollection<RankChange>? sent)
+        {
+            if (!client.RankOwned || Multiplayer is not MultiplayerMenu mp || ParseLicense(client.Me.License) is not HunterLicense card) return;
+            mp.TakeServerRank(card, sent);
         }
 
         // ---- head to head ----

@@ -26,6 +26,8 @@ namespace MphRecomp.Multiplayer.Net
         public int OwnerSlot { get; set; } = -1;
         // client: this player owns the lobby of a served game (its menus show the host's controls)
         public bool IsOwner { get; set; }
+        // 9.3 S1, a served match host: the owner may pick a custom map (SecondHunt.MatchHost ServedMaps sets it)
+        public static bool CustomMaps { get; set; }
         // this device runs the lobby: the host's or the owner's controls
         public bool RunsLobby => IsHost || IsOwner;
 
@@ -160,8 +162,11 @@ namespace MphRecomp.Multiplayer.Net
             MatchSettings want = LanSession.ReadSettings(r);
             lock (_lock)
             {
-                if (_hostStarted || _template == null || !Enum.IsDefined(want.Mode) || MatchArenas.Find(want.Arena) == null
-                    || !ExtraArenas.Have(want.Arena)) // (an imported arena the server doesn't have: the lobby stays as it is)
+                // (9.3 S1: a custom map's SHMAP_ token, on a match host that serves them: it fetches the map from the owner)
+                bool customMap = CustomMaps && MphRecomp.Arenas.Editor.MapShare.IsToken(want.Arena);
+                if (_hostStarted || _template == null || !Enum.IsDefined(want.Mode)
+                    || (!customMap && (MatchArenas.Find(want.Arena) == null
+                    || !ExtraArenas.Have(want.Arena)))) // (an imported arena the server doesn't have: the lobby stays as it is)
                 {
                     return;
                 }
@@ -173,7 +178,7 @@ namespace MphRecomp.Multiplayer.Net
                     _template.Players.Add(new MatchPlayer
                     {
                         Hunter = Enum.IsDefined(p.Hunter) ? p.Hunter : Hunter.Samus, Bot = true,
-                        BotLevel = Math.Clamp(p.BotLevel, 0, 2), Team = p.Team is 0 or 1 ? p.Team : -1,
+                        BotLevel = Math.Clamp(p.BotLevel, 0, 2), Team = p.Team is >= 0 and < MatchSettings.MaxTeams ? p.Team : -1, // (4 teams, 2026-12-03)
                         Nickname = p.Nickname is { Length: > 0 and <= 16 } n ? n : p.Hunter.ToString().ToUpperInvariant(),
                         RankLevel = -1, Character = p.Character, Skin = p.Skin, ColourPick = p.ColourPick,
                     });
@@ -181,7 +186,7 @@ namespace MphRecomp.Multiplayer.Net
                 foreach (Joiner j in _joiners.Where(j => !j.Left && j.Seat < want.Players.Count && !want.Players[j.Seat].Bot))
                 {
                     int team = want.Players[j.Seat].Team;
-                    j.Player.Team = team is 0 or 1 ? team : -1;
+                    j.Player.Team = team is >= 0 and < MatchSettings.MaxTeams ? team : -1;
                 }
                 _seatLimit = Math.Max(_seatLimit, _template.Players.Count + humans);
                 Settings = Build();

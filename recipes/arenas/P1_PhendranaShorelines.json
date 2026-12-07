@@ -1,9 +1,12 @@
 {
+  "placements": "2026-12-03: the owner's placement file baked into the app (Odin files/placements); the bots' graph rides its jump pads and spawns, re-import to get it",
   "game": "mp1",
   "discId": "GM8E01",
   "pak": "Metroid3.pak",
-  "nav": "2026-11-21: the bots' graph is built with ArenaNav's human scan (fine floor scan, footing, long on-foot jumps); re-import to get it",
+  "nav": "2026-11-21: the bots' graph is built with ArenaNav's human scan (fine floor scan, footing, long on-foot jumps); re-import to get it. 2026-12-05: no route node within 0.8 m of a deadly drop (no floor under that spot above the kill height), and no link for a walk that falls far and ends under a floor it would land on first (anywhere over the hunter's body, 0.5 m); the bot route graph matches the shipped bot move table",
   "pakSha1": "9981f8273bd1cd0b71789419850889560d0a3ceb",
+  "locks": "2026-12-02: Prime's own door lock (model 6e5d6796, Prime1DoorLock) drawn on every sealed door; re-import to get it",
+  "floor": "2026-12-02: the out-of-bounds snow's floor collision matches the drawn snow (the Cloak ledge, the slopes over the north ledge: Prime1Room.DrawnFloor); re-import to get it",
   "audioPak": "AudioGrp.pak",
   "audioPakSha1": "157e0841155cc7b699176dd7afc746c7048dbc28",
   "miscPak": "MiscData.pak",

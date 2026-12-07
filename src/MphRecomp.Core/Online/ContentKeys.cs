@@ -48,13 +48,14 @@ namespace MphRecomp.Online
         };
 
         // a hunter key's alt form (its alt-form kills' weapon key): Samus's suits and characters roll the Morph Ball, the
-        // Trooper flies Weavel's split as the Scout Drone (Characters.cs); a hunter without one (Guardian) keeps "alt_form"
+        // Trooper flies Weavel's split as the Scout Drone (Characters.cs); a hunter without one keeps "alt_form"
         private static readonly Dictionary<string, string> AltForms = new()
         {
             ["samus"] = "morph_ball", ["dark_samus"] = "morph_ball", ["zero_suit_samus"] = "morph_ball",
             ["phazon_suit"] = "morph_ball", ["beta_phazon_suit"] = "morph_ball", ["kanden"] = "stinglarva",
             ["trace"] = "triskelion", ["sylux"] = "lockjaw", ["noxus"] = "vhoscythe", ["spire"] = "dialanche",
             ["weavel"] = "halfturret", ["trooper"] = "scout_drone",
+            ["guardian"] = "morph_ball", // (a match's Guardian morphs, issue 16, 2026-12-03)
         };
 
         public static string AltFormKey(string hunterKey) => AltForms.GetValueOrDefault(hunterKey, AltForm);

@@ -94,6 +94,20 @@ namespace MphRead.Entities
 
         // ProcessCollision, a beam's hit on a player or their Halfturret: the host notes it on the shot (a claim on that player
         // for that shot then adds nothing); the guest logs its claim (not a Halfturret's: claims are on the player)
+        // recomp (11-25): the beam's damage as the target's TakeDamage will take it (its effectiveness against that hunter or
+        // form, then the match's damage level), so the predicted health bar shows what the host's hit will (was the raw
+        // beam damage: 80% of the hit on HIGH, 133% on LOW)
+        public static bool NetPredictScaled { get; set; } = true; // (false: the raw beam damage, A/B: -onlinetest predictscale=0)
+
+        private static uint NetPredictedAmount(BeamProjectileEntity beam, PlayerEntity target, uint damage)
+        {
+            if (damage == 0 || !NetPredictScaled) return damage;
+            Effectiveness effectiveness = target.BeamEffectiveness[PirateBlaster.BaseIndex(beam.Beam)];
+            if (effectiveness == Effectiveness.Zero) return 0;
+            damage = Math.Max(1, (uint)(damage * Metadata.DamageMultipliers[(int)effectiveness]));
+            return Math.Max(1, (uint)(damage * Metadata.DamageLevels[GameState.DamageLevel]));
+        }
+
         public static void HitClaimBeamHit(BeamProjectileEntity beam, PlayerEntity target, Vector3 point, bool head, bool halfturret,
             uint damage = 0)
         {
@@ -102,7 +116,7 @@ namespace MphRead.Entities
             bool shownHead = head && MathF.Abs(beam.Damage - beam.HeadshotDamage) > 1 / 4096f;
             HitNote?.Invoke(beam, target, point, head);
             int predicted = NetClient && beam.Owner == Main && !halfturret
-                ? target.NetPredictHit(damage, shownHead) // (instant hit feedback, any of its own beams: PlayerNetPredict.cs)
+                ? target.NetPredictHit(NetPredictedAmount(beam, target, damage), shownHead) // (instant hit feedback, any of its own beams: PlayerNetPredict.cs)
                 : 0;
             if (beam.HostShotNumber == 0 || beam.Owner is not PlayerEntity p || p == target)
             {

@@ -94,6 +94,20 @@ namespace MphRead
                 Arm(Humans(), wifi: false);
                 Check(Disk().RankPoints == 143 && Disk().PendingLosses.Length == 0, $"an internet match left, then LAN: 150 -> {Disk().RankPoints} (want 143)");
 
+                // 9. rank audit 2026-12-03: an opponent who dropped out (LoadFlags.Active cleared) isn't counted, as vanilla
+                // (0x02056958); its RESULTS place is only the game's default 3. Elite (2) beats a master (3): +8; the elite
+                // who left (place 3) would have given +4 more
+                new HunterLicense { Name = "TEST", RankPoints = 150, RankLevel = 2 }.Save(dir);
+                mp.ProfileDir = dir;
+                Arm(Humans());
+                MatchResults.Last = Results(place: 0, leftSeat: 3);
+                count.Invoke(mp, null);
+                Check(Disk().RankPoints == 158, $"a leaver isn't counted: 150 -> {Disk().RankPoints} (want 158, not 162)");
+                Arm(Humans());
+                MatchResults.Last = Results(place: 0);
+                count.Invoke(mp, null);
+                Check(Disk().RankPoints == 170, $"nobody left: both count: 158 -> {Disk().RankPoints} (want 170)");
+
                 // 8. an old license file (no marks) loads with none; a bad one is cleaned
                 File.Delete(Path.Combine(dir, HunterLicense.FileName + ".bak")); // (signed .bak = this install: an unsigned file is an edit)
                 File.WriteAllText(Path.Combine(dir, HunterLicense.FileName), "{\"RankPoints\":50,\"RankLevel\":1,\"PendingLosses\":[1,9,-1,3]}");
@@ -115,14 +129,14 @@ namespace MphRead
             return s;
         }
 
-        private static MatchResults Results(int place)
+        private static MatchResults Results(int place, int leftSeat = -1)
         {
-            static MatchResults.Player Row(int seat, bool bot, int place) => new(seat, Hunter.Samus, $"P{seat}", bot, -1, place,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, MatchResults.None);
+            MatchResults.Player Row(int seat, bool bot, int place) => new(seat, Hunter.Samus, $"P{seat}", bot, -1, place,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, MatchResults.None, Left: seat == leftSeat);
             return new MatchResults
             {
                 Mode = GameMode.Battle, LocalSeat = 0,
-                Rows = new[] { Row(0, false, place), Row(1, false, 0), Row(2, true, 2), Row(3, false, 3) },
+                Rows = new[] { Row(0, false, place), Row(1, false, place == 0 ? 1 : 0), Row(2, true, 2), Row(3, false, 3) },
             };
         }
     }

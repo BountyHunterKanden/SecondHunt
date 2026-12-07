@@ -51,6 +51,9 @@ namespace MphRecomp.Holiday
             public short[] Top = Array.Empty<short>();
             public bool[] Open = Array.Empty<bool>();
             public int OpenCells;
+            // the lava and acid the ground snow keeps off (HolidayGround.Hazards): their tops, and how far under each a
+            // floor is still in it
+            public List<(Vector3 A, Vector3 B, Vector3 C, float Deep)> Hazards = new();
 
             // some of the room is open to the sky (none: an indoor room, no snow anywhere)
             public bool AnyOpen => OpenCells > 0;
@@ -68,6 +71,49 @@ namespace MphRecomp.Holiday
                 return i >= 0 && Open[i] && at.Y * 8 >= Top[i];
             }
 
+            // the edge of the room's solid middle: the outermost ring (a unit wide, round the map's middle) with something
+            // drawn over every cell, a cell and a unit past it. Head Shot: its cone roof's rim (~57), not its arms' ends
+            // (~115) nor the gaps by its tower (30-40)
+            public float FarRadius
+            {
+                get
+                {
+                    if (_far < 0)
+                    {
+                        float cx = X0 + W * Cell / 2, cz = Z0 + H * Cell / 2;
+                        int rings = (int)(MathF.Sqrt(W * W + H * H) * Cell / 2) + 2;
+                        var drawn = new int[rings];
+                        var voids = new int[rings];
+                        for (int z = 0; z < H; z++)
+                        {
+                            for (int x = 0; x < W; x++)
+                            {
+                                float dx = X0 + (x + 0.5f) * Cell - cx, dz = Z0 + (z + 0.5f) * Cell - cz;
+                                int r = Math.Min(rings - 1, (int)MathF.Sqrt(dx * dx + dz * dz));
+                                if (Top[z * W + x] == NoRoof) voids[r]++; else drawn[r]++;
+                            }
+                        }
+                        int solid = 0;
+                        for (int r = 0; r < rings; r++)
+                        {
+                            if (drawn[r] > 0 && voids[r] == 0) solid = r;
+                        }
+                        _far = solid + 1 + Cell + 1;
+                    }
+                    return _far;
+                }
+            }
+            float _far = -1;
+
+            // far out in space: nothing drawn over or under here, past the room's solid middle (FarRadius)
+            public bool FarOut(Vector3 at)
+            {
+                int i = CellAt(at);
+                if (i >= 0 && Top[i] != NoRoof) return false;
+                float dx = at.X - (X0 + W * Cell / 2), dz = at.Z - (Z0 + H * Cell / 2);
+                return dx * dx + dz * dz > FarRadius * FarRadius;
+            }
+
             // the column here is open to the sky (its top seen from above), at whatever height
             public bool OpenAt(Vector3 at)
             {
@@ -78,7 +124,59 @@ namespace MphRecomp.Holiday
 
         public static bool Enabled { get; private set; }
         // the current room's map (null: none yet, or holiday mode off); swapped whole, read by the app's draw
-        public static RoofMap? Map { get; private set; }
+        // (kept in _map while holiday mode is off, so switching it back on in the same room finds it: Main Quarry, owner 2026-12-04)
+        public static RoofMap? Map => Enabled ? _map : null;
+        static RoofMap? _map;
+        // the arenas no flakes fall in, their ground snow kept (owner 2026-12-01, Head Shot: "there is still snowfall
+        // seemingly exactly where there was before and shouldnt be": out in space, its only open sky is a thin ring round
+        // the tower's top and slits by its arms, where nothing is drawn over). Only these
+        static readonly HashSet<string> NoFall = new() { "Head Shot" };
+        // of those, the ones that snow far out in space instead, past everything drawn (owner 2026-12-05, walk #11, Head
+        // Shot: "i wonder if we can have snow in the distance where the 'roof' of that round cone shape that arcs above the
+        // map is not", then "Add it"): never inside the arena or its tower's gap. Only these
+        static readonly HashSet<string> FarOnly = new() { "Head Shot" };
+        // the rooms the owner calls indoors though a drawn sky shows through a gap in them: no snow at all, falling or on the
+        // ground, as a room that sees no sky (owner 2026-12-07, Helm Room: "just git rid of it all in helm room", after the
+        // light well was roofed and patches by its window and jump pads stayed; owner 2026-12-07 in the Oubliette landing,
+        // relayed by: "lets do no snow at all in oubliette": the campaign's Oubliette rooms 89-92). Only these, by
+        // in-game name or internal name; owner 2026-12-07 "yes" to the multiplayer Oubliette too: "Gorea Prison" (room 118, by
+        // its internal name, as its in-game name "Oubliette" is the campaign's too)
+        static readonly HashSet<string> Indoors = new() { "Helm Room", "Gorea_Land", "Gorea_Peek", "Gorea_b1", "Gorea_b2", "Gorea Prison" };
+        static bool OwnerIndoors(int roomId)
+        {
+            try
+            {
+                RoomMetadata? meta = Metadata.GetRoomById(roomId, noThrow: true);
+                return meta != null && (meta.InGameName is string name && Indoors.Contains(name) || Indoors.Contains(meta.Name));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        public static bool FallsFarOnly(int roomId)
+        {
+            try
+            {
+                return Metadata.GetRoomById(roomId, noThrow: true)?.InGameName is string arena && FarOnly.Contains(arena);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+        }
+
+        public static bool FallsIn(int roomId)
+        {
+            try
+            {
+                return !(Metadata.GetRoomById(roomId, noThrow: true)?.InGameName is string arena && NoFall.Contains(arena));
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return true; // an imported arena or a made map: not a room of the game's own
+            }
+        }
 
         const float CellXZ = 2f; // the drawn roofs' buckets (ground snow, breath)
         const float SkyRay = 300f; // how far up a ray looks for a roof
@@ -89,6 +187,7 @@ namespace MphRecomp.Holiday
         static readonly List<(Vector3, Vector3, Vector3)> _drawn = new();
         static readonly List<sbyte> _drawnFacing = new(); // _drawn's: 1 seen from above, -1 only from below, 0 both
         static readonly List<Vector3> _drawnSky = new(); // the corners of the room's sky shapes (DrawnTris)
+        static readonly List<(Vector3 Lo, Vector3 Hi)> _drawnWalls = new(); // the drawn walls' boxes (DrawnTris; CloseWells)
         static bool _roofsBuilt;
         const float SkyTriangle = 60f; // a triangle wider than this is the sky dome
         const float SkyReach = 30f; // how far past the room's collision a sky shape reaches
@@ -96,22 +195,46 @@ namespace MphRecomp.Holiday
         // HOLIDAY MODE: "on", "off" or "auto" (December 1 to January 6)
         public static void Apply(string? mode)
         {
+            Enabled = IsOn(mode);
+            Scene.HostCosmeticFrame = Frame;
+            Scene.HostCosmeticAfter = HolidayBreath.After;
+            RoomEntity.HostTransitionLoadStart = PrepareCrossing; // a door's room load: its snow made beside it
+            RoomEntity.HostTransitionLoadWait = WaitCrossing; // and done before the room swaps in
+        }
+
+        // what Apply would set, without setting it (the menus' backdrop picks its arena before it applies the settings)
+        public static bool IsOn(string? mode)
+        {
             DateTime now = DateTime.Now;
             bool season = now.Month == 12 || (now.Month == 1 && now.Day <= 6);
             bool on = mode == "on" || (mode == "auto" && season);
-            Enabled = on;
-            Scene.HostCosmeticFrame = Frame;
+            return on;
         }
 
 
         static void Frame(Scene scene)
         {
+            // a door crossing under way: the room already has the incoming room's id and model (SetUpRoom on the load's
+            // worker) though the swap hasn't drawn it yet. Its snow is made beside the load (PrepareCrossing, from the load's
+            // start) and taken in the swap's frame, never made here: Ready built the sky map on this thread mid-crossing, or
+            // Prepare waited here for the worker, a hitch on each snowy room's entry (owner 2026-12-07: "we need to make sure
+            // all rooms load smoothly and instantly with snow like the menu maps")
+            if (GameState.TransitionState != TransitionState.None && scene.Room is RoomEntity { LoaderDoor: not null }
+                && scene.RoomId != _roomId)
+            {
+                return;
+            }
+            if ((scene != _scene || scene.RoomId != _roomId) && _early != null && _earlyRoom == scene.RoomId)
+            {
+                Prepare(scene); // a crossing's sky map and ground snow, made beside its load (PrepareCrossing)
+            }
             if (!Ready(scene))
             {
                 return;
             }
             HolidayGround.Frame(scene);
-            HolidayBreath.Frame(scene, RoofAbove);
+            // (breath anywhere on a map with open sky somewhere, indoor parts too; none on a fully indoor map: owner 2026-11-30)
+            HolidayBreath.Frame(scene, Map?.AnyOpen == true);
         }
 
         // a room's snow made ready before its first frame, off the GL thread (the menus' arena backdrop, built on a worker:
@@ -159,7 +282,7 @@ namespace MphRecomp.Holiday
 
         sealed record Early(int RoomId, RoofMap Map, List<(Vector3 A, Vector3 B, Vector3 C)> Tris, List<sbyte> Facing,
             List<Vector3> Sky, List<(Vector3 A, Vector3 B, Vector3 C)> Ceiling, HolidayGround.Early? Ground, long MapMs, long GroundMs);
-        static System.Threading.Tasks.Task<Early?>? _early;
+        static volatile System.Threading.Tasks.Task<Early?>? _early; // (a door crossing's is started on its load's worker)
 
         // before the backdrop's worker loads meta's room (Battle, 4 players: StartMenuBackdrop's layers)
         public static void PrepareEarly(RoomMetadata? meta)
@@ -173,6 +296,47 @@ namespace MphRecomp.Holiday
             // its ground snow's cache file read meanwhile, by the background build's index (MakeEarly takes it when it's
             // the file its own key names)
             HolidayGround.ReadAheadOnce(meta);
+            StartEarly(meta, mask);
+        }
+
+        // ---- a campaign door crossing: the same, beside the incoming room's load ----
+        // Ready built the sky map on the game thread in the crossing's last frame: Helm Room's was 115 ms of a 162 ms frame on
+        // the Odin (owner 2026-12-03: "just had a hitch and frame drop when loading helm room"). Started when the crossing
+        // has put the incoming room in (CampaignRenderer.PredecodeIncomingRoom, ~150 ms before that frame), in the layers the
+        // crossing loads it in (RoomEntity's SetUpRoom call: nodeLayerMask 0), and Frame takes it as Prepare does
+        public static void PrepareCrossing(RoomMetadata? meta)
+        {
+            if (!Enabled || meta == null || (_early != null && _earlyRoom == meta.Id)
+                || Environment.GetEnvironmentVariable("MPH_HOLIDAY_EARLY") == "0")
+            {
+                return;
+            }
+            int mask = SceneSetup.GetNodeLayer(GameState.Mode, meta.NodeLayer, Features.MaxRoomDetail ? 2 : 0);
+            StartEarly(meta, mask);
+        }
+
+        static volatile int _earlyRoom = -1;
+
+        // the door's room load, on its worker before the room swaps in: the snow PrepareCrossing started is done first, so
+        // the swap's frame only takes it (the door stays shut that much longer, as for the room's own load)
+        static void WaitCrossing(System.Threading.CancellationToken token)
+        {
+            var task = _early;
+            if (task == null || task.IsCompleted)
+            {
+                return;
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (!task.IsCompleted && !token.IsCancellationRequested)
+            {
+                task.Wait(10);
+            }
+            Console.WriteLine($"Holiday snow: the door's room load waited {sw.ElapsedMilliseconds} ms more for room {_earlyRoom}'s snow");
+        }
+
+        static void StartEarly(RoomMetadata meta, int mask)
+        {
+            _earlyRoom = meta.Id;
             _early = System.Threading.Tasks.Task.Run(() =>
             {
                 try
@@ -201,13 +365,14 @@ namespace MphRecomp.Holiday
             _drawn.Clear();
             _drawnFacing.Clear();
             _drawnSky.Clear();
+            _drawnWalls.Clear();
             _drawn.AddRange(early.Tris);
             _drawnFacing.AddRange(early.Facing);
             _drawnSky.AddRange(early.Sky);
             AddRoofs();
             CeilingFill.Clear();
             CeilingFill.AddRange(early.Ceiling);
-            Map = early.Map;
+            _map = early.Map;
             _roofsBuilt = true;
         }
 
@@ -220,6 +385,7 @@ namespace MphRecomp.Holiday
             _drawn.Clear();
             _drawnFacing.Clear();
             _drawnSky.Clear();
+            _drawnWalls.Clear();
             BuildRoofs(scene);
             RoofMap theirs = BuildMap(scene);
             bool same = mine.X0 == theirs.X0 && mine.Z0 == theirs.Z0 && mine.W == theirs.W && mine.H == theirs.H
@@ -227,7 +393,7 @@ namespace MphRecomp.Holiday
                 && _drawn.Count == keep.Item1.Count && CeilingFill.Count == keep.Item2.Count;
             Console.WriteLine($"Holiday snow early check: room {scene.RoomId} sky map {(same ? "MATCHES" : "DIFFERS FROM")} the loaded room's"
                 + $" ({_drawn.Count} / {keep.Item1.Count} drawn triangles, {CeilingFill.Count} / {keep.Item2.Count} ceiling)");
-            Map = mine; // (the early one stays in use)
+            _map = mine; // (the early one stays in use)
         }
 
         // the room's roofs and sky map, once per room; false while holiday mode is off
@@ -241,19 +407,19 @@ namespace MphRecomp.Holiday
                 _drawn.Clear();
                 _drawnFacing.Clear();
                 _drawnSky.Clear();
+                _drawnWalls.Clear();
                 _roofsBuilt = false;
-                Map = null;
+                _map = null;
             }
             if (!Enabled)
             {
-                Map = null;
                 return false;
             }
             if (!_roofsBuilt)
             {
                 _roofsBuilt = true;
                 BuildRoofs(scene);
-                Map = BuildMap(scene);
+                _map = BuildMap(scene);
             }
             return true;
         }
@@ -279,8 +445,10 @@ namespace MphRecomp.Holiday
             }
             CeilingFill.Clear();
             RoomMetadata? meta = (scene.Room as RoomEntity)?.Meta;
-            return BuildMap(scene.RoomId, _drawn, _drawnFacing, DrawsSky(meta, _drawnSky, info, shift), CeilingSource(meta, info), shift,
-                CeilingFill);
+            RoofMap map = BuildMap(scene.RoomId, _drawn, _drawnFacing, DrawsSky(meta, _drawnSky, info, shift), CeilingSource(meta, info), shift,
+                CeilingFill, _drawnWalls);
+            map.Hazards = HolidayGround.Hazards(scene.RoomId, info, shift);
+            return map;
         }
 
         // the collision FillCeilings may close undrawn ceilings from: an MPH room's (its glass panes aren't drawn, Incubation
@@ -294,6 +462,15 @@ namespace MphRecomp.Holiday
             return meta != null && EchoesArena.IsEchoesRoom(meta.Name) ? null : info;
         }
 
+        // whether the room draws a sky of its own to see: a node with sky-sized triangles (wider than SkyTriangle) reaching
+        // more than SkyReach past the room's collision, as every MPH arena's sky does (MapSkies lists them by name; this
+        // goes by shape, so it needs no list). A room without one shows black void past its undrawn ceilings, not sky, and
+        // gets no snow at all (owner 2026-11-21: "maps that are fully inside and dont have sky visible SHOULD NEVER have
+        // snow"; Sanctorus's open patches were void). An imported arena's stand-in carries no sky: its HD mesh draws its
+        // own, so that decides (HdDrawsSky; Main Gyro Chamber and Pipeline draw none, and their stand-ins' small ceiling
+        // holes read as open sky once imported arenas lost the collision ceiling fill, CeilingSource). A map maker map's
+        // sky is another room's (HostSkyRoom): it goes by the sky map alone. sky: the corners of the room's sky shapes
+        // (DrawnTris)
         internal static bool DrawsSky(RoomMetadata? meta, List<Vector3> sky, MphCollisionInfo? info, Vector3 shift)
         {
             if (meta != null && EchoesArena.IsEchoesRoom(meta.Name))
@@ -301,6 +478,7 @@ namespace MphRecomp.Holiday
                 return HdDrawsSky(meta.Name);
             }
             bool borrowedSky = false;
+            borrowedSky = meta != null && meta.HostSkyRoom != null;
             if (info == null || info.Points.Count == 0 || borrowedSky)
             {
                 return true;
@@ -326,7 +504,8 @@ namespace MphRecomp.Holiday
         // which way each is seen (DrawnTris), whether the room draws a sky (DrawsSky) and its collision; the ceiling cells
         // it closes go in fill
         internal static RoofMap BuildMap(int roomId, List<(Vector3 A, Vector3 B, Vector3 C)> tris, List<sbyte> facing,
-            bool drawsSky, MphCollisionInfo? info, Vector3 shift, List<(Vector3 A, Vector3 B, Vector3 C)> fill)
+            bool drawsSky, MphCollisionInfo? info, Vector3 shift, List<(Vector3 A, Vector3 B, Vector3 C)> fill,
+            List<(Vector3 Lo, Vector3 Hi)>? walls = null)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var map = new RoofMap { RoomId = roomId };
@@ -368,15 +547,17 @@ namespace MphRecomp.Holiday
                 map.Top[i] = (short)Math.Clamp(MathF.Ceiling(top[i] * 8), short.MinValue + 1, short.MaxValue);
                 covered++;
             }
-            int filled = 0;
-            if (drawsSky)
+            int filled = 0, wells = 0;
+            bool ownerIndoors = OwnerIndoors(roomId);
+            if (drawsSky && !ownerIndoors)
             {
-                filled = info == null ? 0 : FillCeilings(info, shift, map, fill);
+                filled = info == null ? 0 : FillCeilings(info, shift, map, fill, tris, facing);
                 stray += DropStrays(map); // the panes' own slivers
+                wells = walls == null ? 0 : CloseWells(map, walls, fill);
             }
             else
             {
-                Array.Clear(map.Open); // no sky to see: every hole in its roof is void
+                Array.Clear(map.Open); // no sky to see (or indoors per the owner): every hole in its roof is void
             }
             for (int i = 0; i < w * h; i++)
             {
@@ -384,7 +565,8 @@ namespace MphRecomp.Holiday
             }
             Console.WriteLine($"Holiday snow sky map: room {roomId}, {w}x{h} cells of {cell:0.00} from ({lo.X:0.0}, {lo.Z:0.0}), "
                 + $"{covered} with a surface, {map.OpenCells} open to the sky ({map.OpenCells * cell * cell:0} sq units)"
-                + $"{(drawsSky ? "" : ", draws no sky")}{(map.AnyOpen ? "" : ", none: indoors, no snow")}, {stray} stray, {filled} closed by the ceiling, {tris.Count} triangles, "
+                + $"{(ownerIndoors ? ", indoors per the owner" : drawsSky ? "" : ", draws no sky")}{(map.AnyOpen ? "" : ", none: indoors, no snow")}, {stray} stray, {filled} closed by the ceiling, "
+                + $"{(wells > 0 ? $"{wells} in light wells, " : "")}{tris.Count} triangles, "
                 + $"{sw.ElapsedMilliseconds} ms");
             return map;
         }
@@ -566,7 +748,15 @@ namespace MphRecomp.Holiday
         // Line's invisible cap over its open play area meets the room's edge, not a drawn roof, and stays open. The panes
         // are glass to the sky: snow falls onto them, not past them. Their triangles also shelter the ground snow
         // (CeilingFill)
-        static int FillCeilings(MphCollisionInfo info, Vector3 shift, RoofMap map, List<(Vector3 A, Vector3 B, Vector3 C)> fill)
+        // A pane also needs drawn see-through glass round it at the ceiling's height (a translucent room mesh, facing +-2 from
+        // DrawnTris). Incubation Vault's panes are framed by _mpu_s02TopGlass (translucent, at the ceiling's 16.9), so they
+        // read as glass. Weapons Complex's four shafts (room 101/68, lid at y 19.1, x +-34 z +-2) are framed by plain
+        // ceiling with the shaft walls going on up past the lid, and nothing drawn over them in any layer (no hidden mesh,
+        // no object): the game shows open space there, and snow must fall down them (owner 2026-12-01: "the gap in weapons
+        // complex just visually appears as space and not glass"). The same holds for Celestial Gateway's skylight and Elder
+        // Passage's shafts. tris, facing: the drawn triangles and which way each is seen (DrawnTris)
+        static int FillCeilings(MphCollisionInfo info, Vector3 shift, RoofMap map, List<(Vector3 A, Vector3 B, Vector3 C)> fill,
+            List<(Vector3 A, Vector3 B, Vector3 C)> tris, List<sbyte> facing)
         {
             var col = new List<(Vector3 A, Vector3 B, Vector3 C)>();
             foreach (CollisionData data in info.Data)
@@ -591,6 +781,15 @@ namespace MphRecomp.Holiday
             var ceiling = new float[w * h];
             Array.Fill(ceiling, float.NegativeInfinity);
             Raster(col, null, map, ceiling, new bool[w * h]);
+            // where the room draws see-through glass, and its height there
+            var glassTris = new List<(Vector3 A, Vector3 B, Vector3 C)>();
+            for (int t = 0; t < tris.Count && t < facing.Count; t++)
+            {
+                if (facing[t] == 2 || facing[t] == -2) glassTris.Add(tris[t]);
+            }
+            var glassTop = new float[w * h];
+            Array.Fill(glassTop, float.NegativeInfinity);
+            if (glassTris.Count > 0) Raster(glassTris, null, map, glassTop, new bool[w * h]);
             var hole = new bool[w * h];
             for (int i = 0; i < w * h; i++)
             {
@@ -613,7 +812,7 @@ namespace MphRecomp.Holiday
                 patch.Clear();
                 seen[start] = true;
                 stack.Push(start);
-                int match = 0, edge = 0, matchOpen = 0;
+                int match = 0, edge = 0, matchOpen = 0, framed = 0;
                 bool open = false;
                 while (stack.Count > 0)
                 {
@@ -645,14 +844,18 @@ namespace MphRecomp.Holiday
                             match++;
                             if (map.Open[n]) matchOpen++;
                         }
+                        if (!float.IsNegativeInfinity(glassTop[n]) && MathF.Abs(glassTop[n] - ceiling[i]) <= CeilingMatch)
+                        {
+                            framed++;
+                        }
                     }
                 }
                 // and the roof round it at that height is a ceiling (seen from below): a pane's frame. Where it is mostly the
                 // top of a wall or a floor (seen from above), the patch is open air under an invisible lid at the rim's
                 // height: the campaign Weapons Complex courtyard (lid at y 31, rim 154 of 154 seen from above) and every
-                // imported arena's lid. The panes this is for (Incubation Vault, Celestial Gateway, Weapons Complex's
+                // imported arena's lid. The panes this is for (Incubation Vault; once also Celestial Gateway, Weapons Complex's
                 // shafts, Elder Passage) have none of their rim seen from above (owner 2026-11-21, Shooting Gallery)
-                if (open || match * 2 < edge || matchOpen * 4 >= match)
+                if (open || match * 2 < edge || matchOpen * 4 >= match || framed == 0)
                 {
                     continue;
                 }
@@ -700,6 +903,152 @@ namespace MphRecomp.Holiday
             }
         }
 
+        const float WellRim = 0.9f;  // how much of a light well's rim must be ceiling
+        const float WellDeep = 1f;   // how far its walls rise past the ceiling, in widths of the hole (its narrow side)
+
+        // light wells: an open patch that is a hole in the drawn ceiling (WellRim of its rim is ceiling seen from below, over
+        // the patch's own top, and it doesn't reach the map's edge) whose drawn walls rise on from that ceiling, unbroken, on
+        // every side by at least WellDeep times its narrow width is roofed: its cells close at the walls' top and shelter the
+        // ground under them (fill). Looking up such a shaft shows its walls and only a sliver of sky straight up, and the
+        // owner looked up Helm Room's (6 over a 5-wide hole, lit at its top) and saw "solid ceiling" (2026-12-03). Weapons
+        // Complex's shaft halves rise 2.2 over 3 (0.74) and read as open space (owner 2026-12-01), so they stay open, and so
+        // does every other room's hole (Compression Chamber 0.74, Alimbic Gardens 0.72, Subterranean 0.66, Council Chamber
+        // 0.60, Echo Hall 0.51; Fuel Stack's small holes beside a tall wall have no walls round them). The walls are the
+        // drawn upright triangles' boxes (DrawnTris); the cells it closed are returned
+        static int CloseWells(RoofMap map, List<(Vector3 Lo, Vector3 Hi)> walls, List<(Vector3 A, Vector3 B, Vector3 C)> fill)
+        {
+            int w = map.W, h = map.H;
+            float cell = map.Cell;
+            var seen = new bool[w * h];
+            var patch = new List<int>();
+            var stack = new Stack<int>();
+            var rimY = new List<float>();
+            var near = new List<(Vector3 Lo, Vector3 Hi)>();
+            int closed = 0;
+            for (int start = 0; start < w * h; start++)
+            {
+                if (!map.Open[start] || seen[start])
+                {
+                    continue;
+                }
+                patch.Clear();
+                rimY.Clear();
+                seen[start] = true;
+                stack.Push(start);
+                bool edge = false;
+                int rim = 0;
+                float top = float.MinValue;
+                int x0 = w, x1 = 0, z0 = h, z1 = 0;
+                var rimCells = new List<int>();
+                while (stack.Count > 0)
+                {
+                    int i = stack.Pop();
+                    patch.Add(i);
+                    int x = i % w, z = i / w;
+                    x0 = Math.Min(x0, x);
+                    x1 = Math.Max(x1, x);
+                    z0 = Math.Min(z0, z);
+                    z1 = Math.Max(z1, z);
+                    top = MathF.Max(top, map.Top[i] / 8f);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), nz = z + (d == 2 ? 1 : d == 3 ? -1 : 0);
+                        if (nx < 0 || nz < 0 || nx >= w || nz >= h)
+                        {
+                            edge = true;
+                            continue;
+                        }
+                        int n = nz * w + nx;
+                        if (map.Open[n])
+                        {
+                            if (!seen[n])
+                            {
+                                seen[n] = true;
+                                stack.Push(n);
+                            }
+                            continue;
+                        }
+                        rim++;
+                        rimCells.Add(n);
+                    }
+                }
+                if (edge || rim == 0)
+                {
+                    continue;
+                }
+                foreach (int n in rimCells)
+                {
+                    if (map.Top[n] != NoRoof && map.Top[n] / 8f > top + 1)
+                    {
+                        rimY.Add(map.Top[n] / 8f);
+                    }
+                }
+                if (rimY.Count < rim * WellRim)
+                {
+                    continue; // not a hole in a ceiling
+                }
+                rimY.Sort();
+                float ceiling = rimY[rimY.Count / 2];
+                float bx0 = map.X0 + x0 * cell, bx1 = map.X0 + (x1 + 1) * cell;
+                float bz0 = map.Z0 + z0 * cell, bz1 = map.Z0 + (z1 + 1) * cell;
+                float narrow = MathF.Min(bx1 - bx0, bz1 - bz0);
+                // each side's walls, risen on from the ceiling without a gap: the lowest side is the well's top
+                float wellTop = float.MaxValue;
+                for (int side = 0; side < 4 && wellTop - ceiling >= WellDeep * narrow; side++)
+                {
+                    bool alongZ = side < 2; // the x = bx0 / bx1 sides run along z
+                    float at = side switch { 0 => bx0, 1 => bx1, 2 => bz0, _ => bz1 };
+                    near.Clear();
+                    foreach ((Vector3 lo, Vector3 hi) in walls)
+                    {
+                        float a0 = alongZ ? lo.X : lo.Z, a1 = alongZ ? hi.X : hi.Z; // across the side
+                        float s0 = alongZ ? lo.Z : lo.X, s1 = alongZ ? hi.Z : hi.X; // along it
+                        float span0 = alongZ ? bz0 : bx0, span1 = alongZ ? bz1 : bx1;
+                        if (a1 < at - cell || a0 > at + cell || s1 < span0 || s0 > span1 || hi.Y <= ceiling)
+                        {
+                            continue;
+                        }
+                        near.Add((lo, hi));
+                    }
+                    float reach = ceiling;
+                    for (bool grew = true; grew;)
+                    {
+                        grew = false;
+                        foreach ((Vector3 lo, Vector3 hi) in near)
+                        {
+                            if (lo.Y <= reach + 0.3f && hi.Y > reach)
+                            {
+                                reach = hi.Y;
+                                grew = true;
+                            }
+                        }
+                    }
+                    wellTop = MathF.Min(wellTop, reach);
+                }
+                if (wellTop - ceiling < WellDeep * narrow)
+                {
+                    continue;
+                }
+                short shut = (short)Math.Clamp(MathF.Ceiling(wellTop * 8), short.MinValue + 1, short.MaxValue);
+                foreach (int i in patch)
+                {
+                    map.Top[i] = Math.Max(map.Top[i], shut);
+                    map.Open[i] = false;
+                    float cx = map.X0 + i % w * cell, cz = map.Z0 + i / w * cell;
+                    var a = new Vector3(cx, wellTop, cz);
+                    var b = new Vector3(cx + cell, wellTop, cz);
+                    var c = new Vector3(cx + cell, wellTop, cz + cell);
+                    var e = new Vector3(cx, wellTop, cz + cell);
+                    fill.Add((a, b, c));
+                    fill.Add((a, c, e));
+                    closed++;
+                }
+                Console.WriteLine(FormattableString.Invariant(
+                    $"Holiday snow sky map: room {map.RoomId} light well at ({(bx0 + bx1) / 2:0.0}, {(bz0 + bz1) / 2:0.0}), {patch.Count * cell * cell:0.0} sq, ceiling {ceiling:0.0}, walls to {wellTop:0.0} over a {narrow:0.0} hole: roofed"));
+            }
+            return closed;
+        }
+
         // the current room's ceiling cells FillCeilings closed, as triangles (two a cell): cover for the ground snow
         internal static readonly List<(Vector3 A, Vector3 B, Vector3 C)> CeilingFill = new();
 
@@ -709,7 +1058,7 @@ namespace MphRecomp.Holiday
             {
                 return;
             }
-            _drawn.AddRange(DrawnTris(scene.Room.GetModels()[0].Model, HdGlass(scene), _drawnFacing, _drawnSky));
+            _drawn.AddRange(DrawnTris(scene.Room.GetModels()[0].Model, HdGlass(scene), _drawnFacing, _drawnSky, _drawnWalls));
             AddRoofs();
         }
 
@@ -740,29 +1089,35 @@ namespace MphRecomp.Holiday
         // A double-sided surface goes by its winding: Data Shrine's tube and room ceilings are double-sided but wound to
         // face down into the room, and counting them open let snow fall inside (owner 2026-11-21). With sky, the corners of
         // every node on (its sky nodes too) with a triangle wider than SkyTriangle on some axis: the room's sky shapes
-        // (DrawsSky)
+        // (DrawsSky). With walls, the box of every drawn upright triangle (no sky): the light wells' sides (CloseWells)
         internal static List<(Vector3 A, Vector3 B, Vector3 C)> DrawnTris(Model model, List<(Vector3 A, Vector3 B, Vector3 C)> glass,
-            List<sbyte>? facing = null, List<Vector3>? sky = null)
+            List<sbyte>? facing = null, List<Vector3>? sky = null, List<(Vector3 Lo, Vector3 Hi)>? walls = null)
         {
             var drawn = new List<(Vector3 A, Vector3 B, Vector3 C)>();
             // room space times the model's scale (what AnimateNodes puts in node.Animation, room nodes untransformed). Not
             // node.Animation itself: that is only set when the room draws, and an imported arena hides its stand-in room
             // behind the HD mesh, so it stayed unscaled (Main Quarry's roof map came out 2x2 cells, owner 2026-11-20)
             Matrix4 toWorld = Matrix4.CreateScale(model.Scale);
-            void Add(Vector3 a, Vector3 b, Vector3 c, CullingMode cull, bool isGlass = false)
+            // (seeThrough: a room mesh in a translucent material, Incubation Vault's _mpu_s02TopGlass; its facing is 2 or -2,
+            // read by FillCeilings: only a gap that drawn glass frames is a pane)
+            void Add(Vector3 a, Vector3 b, Vector3 c, CullingMode cull, bool isGlass = false, bool seeThrough = false)
             {
                 Vector3 min = Vector3.ComponentMin(a, Vector3.ComponentMin(b, c));
                 Vector3 max = Vector3.ComponentMax(a, Vector3.ComponentMax(b, c));
                 Vector3 n = Vector3.Cross(b - a, c - a);
-                if (n.LengthSquared < 1e-8f || MathF.Abs(n.Normalized().Y) < 0.2f
-                    || max.X - min.X > SkyTriangle || max.Z - min.Z > SkyTriangle)
+                if (n.LengthSquared < 1e-8f || max.X - min.X > SkyTriangle || max.Z - min.Z > SkyTriangle)
                 {
-                    return; // a wall, a sliver or the sky
+                    return; // a sliver or the sky
+                }
+                if (MathF.Abs(n.Normalized().Y) < 0.2f)
+                {
+                    if (!isGlass && max.Y - min.Y <= SkyTriangle) walls?.Add((min, max)); // a wall
+                    return;
                 }
                 drawn.Add((a, b, c));
                 // the front face is seen when the back is culled (Back), the back when the front is (Front)
                 facing?.Add(isGlass ? (sbyte)0
-                    : (n.Y > 0) == (cull != CullingMode.Front) ? (sbyte)1 : (sbyte)-1);
+                    : (sbyte)(((n.Y > 0) == (cull != CullingMode.Front) ? 1 : -1) * (seeThrough ? 2 : 1)));
             }
             foreach (Node node in model.Nodes)
             {
@@ -782,6 +1137,7 @@ namespace MphRecomp.Holiday
                         continue;
                     }
                     CullingMode cull = model.Materials[mesh.MaterialId].Culling;
+                    bool seeThrough = model.Materials[mesh.MaterialId].RenderMode == RenderMode.Translucent;
                     float[] v = DsDisplayList.Decode(model, mesh, isRoom: true);
                     int stride = DsDisplayList.Stride;
                     for (int o = 0; o + 3 * stride <= v.Length; o += 3 * stride)
@@ -801,7 +1157,7 @@ namespace MphRecomp.Holiday
                         }
                         if (isDrawn)
                         {
-                            Add(a, b, c, cull);
+                            Add(a, b, c, cull, seeThrough: seeThrough);
                         }
                     }
                 }
@@ -941,7 +1297,7 @@ namespace MphRecomp.Holiday
             return draws;
         }
 
-        // a drawn roof anywhere above p (the falling snow's test, for the ground snow and breath)
+        // a drawn roof anywhere above p (the falling snow's old test; unused since the breath went by the whole map)
         static bool RoofAbove(Vector3 p)
         {
             if (_roofs.TryGetValue(((int)MathF.Floor(p.X / CellXZ), (int)MathF.Floor(p.Z / CellXZ)), out var roofs))

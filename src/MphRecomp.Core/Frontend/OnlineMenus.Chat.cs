@@ -418,7 +418,7 @@ namespace MphRecomp.Frontend
         private void AskMute(string code, string display)
         {
             PlayerMutes mutes = PlayerMutes.Use(ProfileDir);
-            string name = display.ToLowerInvariant();
+            string name = display;
             if (mutes.Any(code))
             {
                 mutes.Set(code, false, false);
@@ -443,7 +443,7 @@ namespace MphRecomp.Frontend
         // a chat line's REPORT: their typed chat, after a yes
         private void AskReportChat(string code, string display)
         {
-            string name = display.ToLowerInvariant();
+            string name = display;
             Import.Popup?.Ask($"report what {name} typed?\n\ntheir last chat lines go with the report, for review.", yes =>
             {
                 if (yes) SendReport(code, name, ReportReason.Chat);
@@ -452,7 +452,7 @@ namespace MphRecomp.Frontend
 
         private void AskReport(string code, string display, string reason)
         {
-            string name = display.ToLowerInvariant();
+            string name = display;
             string what = ReportReasons.First(r => r.Reason == reason).Label;
             Import.Popup?.Ask($"report {name} for {what}?\n\nthe report is kept for review.", yes =>
             {
@@ -511,7 +511,7 @@ namespace MphRecomp.Frontend
         private void ChatLine(ChatLog.Line l, float x, float top, float width, int tag)
         {
             bool mine = l.Code == ChatMatch?.Client.Me?.Code;
-            string name = StreamerPrivacy.Name(l.Name, mine).ToLowerInvariant() + ": ";
+            string name = StreamerPrivacy.Name(l.Name, mine) + ": ";
             float nw = _drawMenu!.Font.Measure(name) * SizeX;
             TextS(name, x, top, 0, mine ? Cyan : Orange, tag, SizeX);
             TextS(FitWidth(l.Shown, width - nw, SizeX), x + nw, top, 0, l.IsPreset ? Pale : White, tag, SizeX);
@@ -557,7 +557,7 @@ namespace MphRecomp.Frontend
                 Fill(Mx(100), My(y), Mx(ChRowX1), My(y + 96), 0, 0, 0, 0.35f, tag);
                 Box(Mx(100), My(y), Mx(ChRowX1), My(y + 96), tag);
                 bool mine = l.Code == me;
-                TextS(StreamerPrivacy.Name(l.Name, mine).ToLowerInvariant() + (mine ? "  (you)" : ""), Mx(124), My(y + 10), 0, mine ? Cyan : Orange, tag, SizeX);
+                TextS(StreamerPrivacy.Name(l.Name, mine) + (mine ? "  (you)" : ""), Mx(124), My(y + 10), 0, mine ? Cyan : Orange, tag, SizeX);
                 List<string> words = Wrap(l.Shown, Mw(mine ? ChRowX1 - 150 : ChMuteX - 150), SizeX, 2);
                 for (int i = 0; i < words.Count; i++) TextS(words[i], Mx(124), My(y + 42 + 28 * i), 0, l.IsPreset ? Pale : White, tag, SizeX);
                 if (mine) continue;
@@ -626,7 +626,7 @@ namespace MphRecomp.Frontend
             PlayerCard? c = _reportCard;
             if (c == null) return;
             int tag = _rpTitle;
-            TextS("report " + StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant() + " for:", Mx(130), My(250), 0, White, tag, SizeS);
+            TextS("report " + StreamerPrivacy.Display(c.Name, c.Tag) + " for:", Mx(130), My(250), 0, White, tag, SizeS);
             for (int r = 0; r < ReportReasons.Length; r++)
             {
                 (float x0, float top, float x1, float bottom) = SettingsRowRect(r + 1);

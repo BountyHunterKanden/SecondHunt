@@ -22,7 +22,11 @@ namespace MphRecomp.App;
 internal sealed partial class CampaignRenderer
 {
     const double RoomWarmMs = 2;
+    // a match's PRESS FIRE screen holds still: the warm-up there takes what it needs, so it's all up (and its garbage
+    // collected, CampaignRenderer.GcPoints.cs) before the first spawn (Odin 12-04: 57 frames at 2 ms, done 0.1 s before it)
+    const double RoomWarmStillMs = 30;
     bool _roomWarmOff;
+    bool RoomWarmIdle => _rwNext >= _rwMeshQueue.Count && _rwTexQueue.Count == 0;
     Scene? _rwScene;
     int _rwMeshSeen, _rwTexSeen, _rwRoom = -1, _rwNext, _rwMeshN, _rwTexN, _rwFrames, _rwTaken;
     readonly List<int> _rwMeshQueue = new();
@@ -84,7 +88,8 @@ internal sealed partial class CampaignRenderer
             // the frame pays anyway, so timing it would leave one item a frame
             long budgetStart = 0;
             int frameStartN = _rwMeshN + _rwTexN;
-            while (budgetStart == 0 || Stopwatch.GetElapsedTime(budgetStart).TotalMilliseconds < RoomWarmMs)
+            double budget = MainWaitsToSpawn() ? RoomWarmStillMs : RoomWarmMs;
+            while (budgetStart == 0 || Stopwatch.GetElapsedTime(budgetStart).TotalMilliseconds < budget)
             {
                 if (budgetStart == 0 && _rwMeshN + _rwTexN > frameStartN)
                 {
@@ -201,6 +206,9 @@ internal sealed partial class CampaignRenderer
             return; // still the old room's (registered), or this one's already done
         }
         _rwDecodeModel = model;
+        // holiday mode's sky map and ground snow for it, on another worker (HolidaySnow.PrepareCrossing): built in the
+        // crossing's last frame they were Helm Room's 162 ms hitch on the Odin (2026-12-03)
+        MphRecomp.Holiday.HolidaySnow.PrepareCrossing((scene.Room as RoomEntity)?.Meta);
         _rwDecoded.Clear();
         int gen = ++_rwDecodeGen;
         Task.Run(() =>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MphRead;
 
 namespace MphRecomp.Multiplayer
@@ -10,7 +11,7 @@ namespace MphRecomp.Multiplayer
     {
         public Hunter Hunter { get; set; } = Hunter.Samus;
         public int Recolor { get; set; } // the hunter's palette (team modes override it with the team colour)
-        public int Team { get; set; } = -1; // 0 = orange, 1 = green; -1 = assign automatically in team modes
+        public int Team { get; set; } = -1; // 0 = orange, 1 = green, 2 = blue, 3 = purple; -1 = assign automatically in team modes
         public bool Bot { get; set; }
         public bool Remote { get; set; } // a human on another device
         public int BotLevel { get; set; } // 0-2, MphRead's PlayerAi skill tiers
@@ -121,6 +122,10 @@ namespace MphRecomp.Multiplayer
         // the drone's burst and laser waits count down while the Trooper is on foot too (PlayerEntity.HostDroneWaitsOnFoot,
         // 2026-10-19: they froze until he split again): null = on; replays recorded before it (format < 49) read as off
         public bool? DroneWaitsOnFoot { get; set; }
+        // ...and a new life starts with both waits clear (PlayerEntity.HostDroneWaitsResetOnSpawn, 2026-11-27: they froze
+        // while he was dead and carried into the next life): null = on (not on the wire: a match client's own seat takes the
+        // host's waits when it respawns, PlayerScoutDrone.NetApplyDrone); replays recorded before it (format < 99) read as off
+        public bool? DroneWaitsResetOnSpawn { get; set; }
         // an online host takes its guests' hit claims (PlayerEntity.HostHitClaims, MphRecomp Net/HitClaims.cs,
         // 2026-10-19): a hit a guest's screen saw that the host's copy of the shot missed is applied once the host checked it
         // against its own history; null = on; replays recorded before it (format < 50) read as off
@@ -314,6 +319,30 @@ namespace MphRecomp.Multiplayer
         // a bot beside an item it has got no nearer for a second skips it (Mining Plaza's stairs missile;
         // PlayerEntity.HostBotItemNoGain): null = on (not on the wire); replays before format 84 read as off
         public bool? BotItemNoGain { get; set; }
+        // a bot standing on a floor that hurts it (lava, acid, Dark Water) gets off it, and a node on one is reached from beside it
+        // (owner 12-01: Trace in Monitor Station's lava and Shooting Gallery's Dark Water; PlayerEntity.HostBotHazardEscape):
+        // null = on (not on the wire); replays before format 101 read as off
+        public bool? BotHazardEscape { get; set; }
+        // a bot rolling out of a morph node stays rolled while a standing hunter wouldn't fit there or just ahead (owner 12-01:
+        // Head Shot's tunnels; PlayerEntity.HostBotTunnelRoll): null = on (not on the wire); replays before format 101 read as
+        // off (it goes with BotHazardEscape: the same formats)
+        public bool? BotTunnelRoll { get; set; }
+        // a bot thrown by a jump pad doesn't jump while the throw rises faster than a jump, nor steer into the ledge's face
+        // under her (owner report 2026-11-10, Oubliette pads; owner 12-03 "i want the 11-16 fix to continue"; PlayerEntity.
+        // HostBotPadThrow): null = on (not on the wire); replays before format 105 read as off
+        public bool? BotPadThrow { get; set; }
+        // bot move solver step 2 (docs/BOT_MOVE_SOLVER.md): on an arena with a stored move table (bot_moves.tsv, made from the
+        // player's own import), a bot plays the solver's move along each link it follows (PlayerEntity.HostBotMovePlay,
+        // PlayerAiMovePlay.cs): null = off for now (no measured gain yet, 12-03; not on the wire); replays before format 107
+        // read as off; off in the campaign
+        public bool? BotMovePlay { get; set; }
+        // on an imported arena a bot never picks a goal its route table can't take it to: a pickup with no route from
+        // where it stands or more than 3 above or below its route point is passed over, any other goal with no route is
+        // swapped for a spot to roam to (owner 12-06 "make sure a bot never even tries to do something it cant";
+        // PlayerEntity.HostBotGoalReach, PlayerAiGoalReach.cs): null = OFF (owner 12-06 "Off for now", until the links
+        // bots can't cross are dealt with; not on the wire); replays before format 111 read as off; off in the campaign
+        // and First Hunt
+        public bool? BotGoalReach { get; set; }
         // Nodes bots' "our node is occupied" checks read the node's seats (owner's Nodes replay, Mining Plaza, 11-06: bots
         // stood beside enemy nodes; PlayerEntity.HostBotNodeOccupied): null = on (not on the wire); replays before format 85
         // read as off
@@ -342,8 +371,23 @@ namespace MphRecomp.Multiplayer
         public bool? ZeroSuitCrawl { get; set; }
         // a Mining Plaza / Main Quarry crate's drop counts the health crates dropped for that player that is still lying there
         // (owner 2026-11-20: at low health every crate broken without picking up gave a 100 health;
-        // MiningPlazaCrates.PendingHealth): null = on (not on the wire); replays before format 98 read as off
+        // MiningPlazaCrates.PendingHealth): null = on (not on the wire); replays before format 98, and format 99, read as off
         public bool? CrateHealthPending { get; set; }
+        // Main Quarry's exploding crate hurts the players near it as it breaks (owner 12-01; MiningPlazaCrates.Blast): null =
+        // on (not on the wire); replays before format 103 read as off
+        public bool? CrateBlast { get; set; }
+        // Main Quarry's two tall crates with blue lights hurt the players near them as they break, as Prime's do (owner 12-05;
+        // MiningPlazaCrates.TallBlast): null = on (not on the wire); replays before format 109 read as off
+        public bool? TallCrateBlast { get; set; }
+        // Main Quarry's crane magnet is solid to stand on and its jump pad 3 lands on it in both crane positions (owner 12-07;
+        // MainQuarryCrane.Magnet): null = on (not on the wire); replays before format 113 read as off
+        public bool? QuarryMagnet { get; set; }
+        // Monitor Station's round platform sinks under a player (Arenas/Prime1Platform.cs, owner 12-01; not written: null = on,
+        // replays before format 103 read it as off: the platform stays still, as it was)
+        public bool? SinkPlatform { get; set; }
+        // ... and sinks only while someone is on it, rising the moment nobody is (owner 12-07; Prime1Platform.Rise):
+        // null = on (not on the wire); replays before format 117 read as off (Prime's whole sink)
+        public bool? PlatformRise { get; set; }
         // the zoom (Imperialist) as the game does it (2026-10-16, owner: the zoom felt bad; PlayerEntity.HostVanillaZoom):
         // the zoomed aim speed, the zoom's step in and ease out, the facing's catch-up. null = on (not on the wire: each
         // device plays its own seat's aim); replays recorded before it (format < 39) read as off, so they play exactly
@@ -452,10 +496,10 @@ namespace MphRecomp.Multiplayer
             }
             if (IsTeamMode(Mode))
             {
-                int[] teams = TeamAssignment();
-                if (Array.IndexOf(teams, 0) < 0 || Array.IndexOf(teams, 1) < 0)
+                // (any split, any two or more teams: 2026-12-03)
+                if (TeamsUsed() < 2)
                 {
-                    throw new ArgumentException($"{Mode} needs players on both teams");
+                    throw new ArgumentException($"{Mode} needs players on at least two teams");
                 }
             }
         }
@@ -476,22 +520,29 @@ namespace MphRecomp.Multiplayer
         }
 
         // the palette slot a seat's body ends up in once the match starts: its team's (4 orange / 5 green, MphRead
-        // GameState) in a team mode, else AssignRecolors' (worked out here without changing the seats)
+        // GameState) in a team mode, else AssignRecolors' (worked out here without changing the seats). The 3rd/4th team
+        // (blue / purple, 2026-12-03): LookAlikes.Variant 10 / 11, drawing only (their MPH Recolor is 5 / 4)
         public int RecolorSlot(int seat)
         {
             if (seat < 0 || seat >= Players.Count) return 0;
-            if (IsTeamMode(Mode)) return TeamAssignment()[seat] == 0 ? 4 : 5;
+            if (IsTeamMode(Mode)) return (int)LookAlikes.TeamVariant(TeamAssignment()[seat]);
             return LookAlikes.CopyIndex(Players, seat, RecolorPerSkin != false) % 4;
         }
 
-        // Each seat's team in a team mode: explicit teams are kept, the rest fill whichever team is smaller.
+        // the teams a mode can have: four (SecondHunt issue 18, owner 2026-12-03 "4 teams of 2": 0 orange, 1 green, 2 blue,
+        // 3 purple), Capture two (its arenas have two bases)
+        public const int MaxTeams = 4;
+        public static int TeamsFor(GameMode mode) => mode == GameMode.Capture ? 2 : MaxTeams;
+
+        // Each seat's team in a team mode: explicit teams are kept, the rest fill whichever of orange / green is smaller.
+        // Any split is fine (owner 2026-12-03 "I want all kind of unbalanced teams allowed"): 1 v 3, 1 v 7, 2 v 5
         public int[] TeamAssignment()
         {
             int[] teams = new int[Players.Count];
-            int[] counts = new int[2];
+            int[] counts = new int[MaxTeams];
             for (int i = 0; i < Players.Count; i++)
             {
-                teams[i] = Players[i].Team is 0 or 1 ? Players[i].Team : -1;
+                teams[i] = Players[i].Team >= 0 && Players[i].Team < TeamsFor(Mode) ? Players[i].Team : -1;
                 if (teams[i] >= 0)
                 {
                     counts[teams[i]]++;
@@ -507,5 +558,8 @@ namespace MphRecomp.Multiplayer
             }
             return teams;
         }
+
+        // how many teams have a seat (TeamAssignment's); a team game needs two or more
+        public int TeamsUsed() => TeamAssignment().Distinct().Count();
     }
 }

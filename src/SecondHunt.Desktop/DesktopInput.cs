@@ -28,6 +28,11 @@ internal sealed class DesktopInput
     // gyro aim from the pad's gyroscope (D6b, DesktopGyro.cs; SDL3 only): the game reads it through CampaignRenderer.Gyro
     public readonly DesktopGyro Gyro = new();
     bool _captured;
+    // where the grabbed cursor last was (GLFW's own unbounded position while captured). Mouse aim is each move from here,
+    // not OpenTK's e.Delta: that is from the last move the window saw, and a cursor that left the window (another monitor,
+    // the taskbar) before the grab made the first move after it one big jump (owner 11-27 [20691a0e]: right after a LAN
+    // match started the view shot up to the sky)
+    OpenTK.Mathematics.Vector2 _aimFrom;
     // the gamepad's previous buttons / pushes, for presses and once-per-push moves
     readonly bool[] _padPrev = new bool[15];
     int _hatX, _hatY, _stickX, _stickY;
@@ -82,6 +87,14 @@ internal sealed class DesktopInput
         if (on == _captured) return;
         _captured = on;
         _w.CursorState = on ? CursorState.Grabbed : CursorState.Normal;
+        if (on)
+        {
+            unsafe
+            {
+                GLFW.GetCursorPos(_w.WindowPtr, out double x, out double y); // grabbed: where GLFW's moves now start from
+                _aimFrom = new OpenTK.Mathematics.Vector2((float)x, (float)y);
+            }
+        }
         _app.Game?.Pad.TakeAim(); // nothing banked from before
     }
 
@@ -198,6 +211,7 @@ internal sealed class DesktopInput
         else if (_app.TopScreen is FrontendRenderer rules && c is >= '0' and <= '9') rules.Post(s => s.TypeChar(c)); // a digit on a rules page: its value keypad
         else if (_app.TopScreen is PageScreen page) page.Text(c);
         else if (_app.TopScreen is CampaignRenderer game && game.ChatLineOpen) game.ChatLineChar(c); // MatchChat.cs
+        else if (_app.TopScreen is MapEditorScreen editor && editor.Typing != null) editor.TypeChar(c); // MAP SETTINGS name / author
     }
 
     void ScriptClick(float x, float y)
@@ -269,6 +283,12 @@ internal sealed class DesktopInput
         case FrontendRenderer front:
             if (front.Typing && TypingKey(front, e)) break;
             if (!e.IsRepeat) LobbyTalk(front, true, e.Key.ToString(), true);
+            if (e.Key == Keys.Escape)
+            {
+                // (B, except on the title, where it asks to quit to the desktop: FrontendSession.PressEscape)
+                if (!e.IsRepeat) front.Post(s => s.PressEscape());
+                break;
+            }
             MenuKey(e, key => front.Post(s => s.Press(key)), (dx, dy) => front.Post(s => s.Navigate(dx, dy)));
             break;
         case CampaignRenderer game:
@@ -324,7 +344,7 @@ internal sealed class DesktopInput
     });
 
     // a replay's bar (MatchReplay.cs) from the keyboard: Enter A (press the picked button), Space X (pause / play),
-    // Q / E L1 / R1 (10 s back / forward), Z / C L2 / R2 (slower / faster), Y the camera, H B (hide the bar and HUD);
+    // Q / E L1 / R1 (10 s back / forward), Z / C L2 / R2 (slower / faster), Y the camera, H B (hide the bar and HUD), M Select (CLIP);
     // the arrows are the D-pad
     static PadButton? ReplayKey(CampaignRenderer game, Keys key) => !game.ReplayPlaying ? null : key switch
     {
@@ -336,6 +356,7 @@ internal sealed class DesktopInput
         Keys.C => PadButton.R2,
         Keys.Y => PadButton.Y,
         Keys.H => PadButton.B,
+        Keys.M => PadButton.Select, // CLIP / SAVE CLIP (replay clipping, SecondHunt issue 18)
         _ => null,
     };
 
@@ -428,6 +449,12 @@ internal sealed class DesktopInput
             if (!e.IsRepeat) game.OpenMatchChat();
             return;
         }
+        // a replay's theater director (MatchReplay.Director.cs): T its row of the bar, K a camera key from the view as it is
+        if (e.Key is Keys.T or Keys.K && game.ReplayPlaying && !game.PauseMenuOpen)
+        {
+            if (!e.IsRepeat) game.ReplayHotkeyPress(e.Key == Keys.T ? CampaignRenderer.ReplayHotkey.DirectorRow : CampaignRenderer.ReplayHotkey.AddKey);
+            return;
+        }
         if (e.Key == Keys.Escape)
         {
             if (!e.IsRepeat) game.BackPressed(); // Android's Back: B on the game's screens, else the pause menu
@@ -454,7 +481,7 @@ internal sealed class DesktopInput
             return;
         }
         // Tab is the keyboard SCOREBOARD key since 2026-10-11 (KeyboardMouseInput); Esc opens the pause menu
-        if (e.Key == Keys.M && !game.PauseMenuOpen)
+        if (e.Key == Keys.M && !game.PauseMenuOpen && !game.ReplayPlaying) // (a replay: M is CLIP, ReplayKey)
         {
             if (!e.IsRepeat) game.SelectPressed(); // the map (Select)
             return;
@@ -582,7 +609,13 @@ internal sealed class DesktopInput
         case CampaignRenderer game:
             if (_captured)
             {
-                game.Pad.AddAim(e.DeltaX, e.DeltaY); // MphRead's mouse units: one per pixel
+                OpenTK.Mathematics.Vector2 d = e.Position - _aimFrom; // (see _aimFrom: the same as e.Delta but right after a grab)
+                _aimFrom = e.Position;
+                if ((d - e.Delta).LengthSquared > 4)
+                {
+                    Log.Info("MPHDesktop", $"mouse: a {e.DeltaX:0},{e.DeltaY:0} px jump from before the grab left out (aim moved {d.X:0},{d.Y:0})");
+                }
+                game.Pad.AddAim(d.X, d.Y); // MphRead's mouse units: one per pixel
             }
             else if (_w.MouseState.IsButtonDown(MouseButton.Left))
             {
@@ -656,15 +689,22 @@ internal sealed class DesktopInput
     readonly Sdl3Pads? _sdl = Sdl3Pads.Open(Environment.GetCommandLineArgs());
     // CONTROLS > NINTENDO LAYOUT (D6c): the setting, re-read when the settings file changes (checked twice a second)
     string _padLayout = "auto";
+    // CONTROLS > CONTROLLER IN BACKGROUND (support 2026-11-19): off (the default) = the pad reads as let go while the window
+    // isn't focused, so another game's or app's presses don't drive this one; same re-read as the layout
+    bool _padInBackground;
+    // local play (issue 9): a window with its own assigned pad keeps reading it while unfocused; the one override of the gate below
+    public static bool PadWhileUnfocused;
     DateTime _layoutStamp;
     long _layoutCheckAt;
 
     unsafe bool ReadGamepad()
     {
         bool seen = false, nintendo = false;
+        ReadPadSettings();
+        bool muted = !_w.IsFocused && !_padInBackground && !PadWhileUnfocused;
         if (_sdl != null)
         {
-            _sdl.Motion = Gyro.Wanted ? Gyro : null;
+            _sdl.Motion = Gyro.Wanted && !muted ? Gyro : null; // (unfocused: the pad's gyro doesn't aim either)
             seen = _sdl.Read(_now, _axes);
             nintendo = _sdl.NintendoLabels;
             if (seen && _sdl.HasGyro) PadGyroSeen = true;
@@ -690,10 +730,19 @@ internal sealed class DesktopInput
             (_now[(int)GamepadButton.A], _now[(int)GamepadButton.B]) = (_now[(int)GamepadButton.B], _now[(int)GamepadButton.A]);
             (_now[(int)GamepadButton.X], _now[(int)GamepadButton.Y]) = (_now[(int)GamepadButton.Y], _now[(int)GamepadButton.X]);
         }
+        if (seen && muted)
+        {
+            // as if let go: held buttons and sticks release on the next poll (PollGamepad's edges), nothing new presses
+            Array.Clear(_now);
+            Array.Clear(_axes);
+            _axes[(int)GamepadAxis.LeftTrigger] = _axes[(int)GamepadAxis.RightTrigger] = -1; // (a trigger at rest reads -1)
+        }
         return PadSeen = seen;
     }
 
-    bool PadLayoutOn(bool nintendo)
+    bool PadLayoutOn(bool nintendo) => _padLayout switch { "on" => true, "off" => false, _ => nintendo };
+
+    void ReadPadSettings()
     {
         long now = Environment.TickCount64;
         if (now >= _layoutCheckAt)
@@ -705,7 +754,9 @@ internal sealed class DesktopInput
                 if (stamp != _layoutStamp)
                 {
                     _layoutStamp = stamp;
-                    _padLayout = MphRecomp.Config.RecompSettings.Load(DesktopPaths.Settings).PadLayout;
+                    MphRecomp.Config.RecompSettings s = MphRecomp.Config.RecompSettings.Load(DesktopPaths.Settings);
+                    _padLayout = s.PadLayout;
+                    _padInBackground = s.PadInBackground;
                 }
             }
             catch (IOException)
@@ -713,7 +764,6 @@ internal sealed class DesktopInput
                 // being saved: next time
             }
         }
-        return _padLayout switch { "on" => true, "off" => false, _ => nintendo };
     }
 
     void PollGamepad()

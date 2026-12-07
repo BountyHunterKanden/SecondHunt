@@ -47,24 +47,35 @@ internal sealed partial class CampaignRenderer
         {
             if (e is not EchoesSplinter s || RetroBodyOf(s) is not CampaignRetroBody b) continue;
             b.TickEnemy(s);
+            TickEnemyFx(s, b); // its clip effects and sounds (CampaignRenderer.EnemyFx.cs)
             _retroLive.Add(s);
         }
-        // the gone ones' clocks
+        // the gone ones' clocks and effects
         foreach (EchoesSplinter s in _retroSeen)
         {
-            if (!_retroLive.Contains(s)) RetroBodyOf(s)?.ForgetEnemy(s);
+            if (_retroLive.Contains(s)) continue;
+            RetroBodyOf(s)?.ForgetEnemy(s);
+            ForgetEnemyFx(s);
         }
         _retroSeen.Clear();
         _retroSeen.UnionWith(_retroLive);
     }
 
-    // DrawSkins
-    void DrawRetroEnemies(Scene scene, SuitPass pass)
+    // DrawSkins; true when a body was drawn, so DrawSkins puts MphRead's GL program back after it (without that, the
+    // room's decal and translucent items drew through the enemy's skinned program: the room's glows vanished and
+    // smeared round the enemy, owner 2026-11-28)
+    bool DrawRetroEnemies(Scene scene, SuitPass pass)
     {
-        if (_host == null || scene != _host.Scene || _retroLive.Count == 0) return;
+        if (_host == null || scene != _host.Scene || _retroLive.Count == 0) return false;
+        bool drew = false;
         foreach (EchoesSplinter s in _retroLive)
         {
-            if (RetroBodyOf(s) is CampaignRetroBody b) b.DrawEnemy(s, SmoothView(s, scene), scene.PerspectiveMatrix, pass, s.HitFlash);
+            if (RetroBodyOf(s) is CampaignRetroBody b)
+            {
+                b.DrawEnemy(s, SmoothView(s, scene), scene.PerspectiveMatrix, pass, s.HitFlash);
+                drew = true;
+            }
         }
+        return drew;
     }
 }

@@ -19,6 +19,10 @@ IDEAS_SURVEY §6 and ONLINE_PLAY §8b.
 Paths are under `src/` unless they start with `docs/`. `Core/` is `MphRecomp.Core`, `App/` is `MphRecomp.App`.
 Line numbers are from 2026-10-30, so check them before editing.
 
+**Broadened 2026-12-03 (owner):** section 3.1 (safety: protecting the player's device), 4.16 (player control and
+world queries), 4.17 (fully custom hunters: alt form, ability, affinity beam, morph), 4.18 (props, triggers,
+enemies), 4.19 (world and rules), new tooling rows in 4.15, and phases 2.5 / 3.5 in section 9.
+
 **Phase 1 built 2026-10-30:** manifest v2, load order, `require`, on-screen errors, crash-safe
 data, typed settings, `mod.config`, `mod_api.lua`, PC hot reload, the gameplay kind with DetMath / mod RNG, seven
 filters, `HostEnemyDamage`, and replay format 75. Rows marked **built** below are done; section 9 has the limits.
@@ -139,6 +143,55 @@ game_start 1, match_end 1. Capture and Bounty add `octolith_pickup`, and the Ech
   light entities, and anything GL. Lua never calls GL: presentation calls write into a double-buffered state that the
   GL thread reads (section 4.6).
 
+### 3.1 Safety: protecting the player's device (owner 2026-12-03)
+
+Owner rule: mods may do "anything they can think of" **without breaking any systems, making anything unsafe or risky,
+or exposing users' devices**. Every API in section 4 is held to the rules below, and the gaps marked **open** must be
+closed before MODS comes back in public builds (it is hidden there since 2026-11-07).
+
+What already protects the device (checked in the code 2026-12-03):
+
+| Guard | Where |
+|---|---|
+| No file, OS, network or code-loading access from Lua: `CoreModules.Preset_HardSandbox` (no `io`, `os`, `load`, `loadstring`, `dofile`, `require` of system modules, metatables or coroutines) | `ModHost.cs:370` |
+| No CLR objects reach Lua (no `UserData` registration anywhere in `Core/Mods`), so there is no reflection escape | grep of `Core/Mods` |
+| `require` loads only `<name>.lua` inside the mod's own folder (no `..`, slashes, drive letters or dot names) | `ModHost.cs:686` |
+| Mod ids can't hold path characters or `..` | `ModHost.cs:63` |
+| A mod's `files/` and `mod.asset` reads stay inside the game's file tree or the mod folder (`GetFullPath` + `IsUnder`) | `ModContent.cs:71/102/131`, `ModManager.cs:37-39` |
+| Runaway loops: 200k steps per hook, 2M at load; the mod is turned off, the game carries on (the count is deterministic, so a replay turns it off at the same step) | `ModHost.cs:398-410` |
+| Saved data capped at 1 MB per mod | `ModHost.cs:311/747` |
+| Kind enforced by the engine (cosmetic mods can't touch the sim); the never-writable list above | section 3 |
+| No mods online or on LAN (decision 10) | `LiveMods.cs:68-69`, `CampaignLaunch` |
+
+**Open gaps (found 2026-12-03, fix before public MODS):**
+
+| Gap | Risk | Fix | Size |
+|---|---|---|---|
+| **No memory cap.** `s = s .. s` thirty times, or `string.rep`, allocates gigabytes inside the step limit; a table can also grow a little every frame without end | The app runs out of memory and closes (a crash, not a data leak) | Vendor MoonSharp 2.0.0 (BSD-3) with a string size cap (1 MB) on concat, `rep`, `format`, `gsub`, and a per-mod allocation counter checked after each call; over budget = the mod is turned off | M |
+| **`mod.log` has no cap.** A mod can write ~200k lines a frame to `mods/mod_log.txt` and the app log | Fills the device's storage | Per-mod rate cap (e.g. 20 lines a frame) and 1 MB per mod per game, then one "log muted" line | S |
+| **Cosmetic mods read the whole settings object** (`mod.config('Settings.X')` serializes all of `RecompSettings`) | Nothing secret is in it today, but any future field (a token, a path with the user's name) would leak automatically | An allowlist of readable settings | S |
+| **Links in a hand-copied mod folder** (symlinks, junctions) pass the `GetFullPath` check | A mod could read a file outside its folder (it still can't send it anywhere) | Refuse files and folders with `ReparsePoint` / `LinkTarget` in mod folders, `files/` and `user/` | S |
+| **Slow built-ins.** The step count doesn't bound the time of one `string.find`/`gsub` on a big string | Frame hitches, a hang | Comes with the string cap; plus a per-mod time meter on screen (4.15) | S |
+| **A mod that crashes the app keeps crashing it** | The player is stuck | Safe mode: if the app closed during a modded game, the next start asks "start with mods off?" | S |
+
+Rules for everything added from here on:
+
+- **No new capability.** No API ever gives Lua files outside its own folder, the network, the clock, other apps,
+  device sensors beyond what the game already reads, or Android permissions. Links in `mod.json` open only when the
+  player taps them, after a prompt that shows the domain.
+- **Writes are clamped and counted.** Every write API (positions, speeds, health, spawns, projectiles, hitboxes) is
+  gameplay-only, clamped to sane ranges (inside the room's bounds, speeds and sizes within set limits), and capped
+  per mod per frame like `entity.*` (16).
+- **Untrusted files are parsed by managed code with size caps.** New decoders for mod files (PNG, OGG/WAV, glTF,
+  `.shmap`, `.shmod` zips) cap dimensions, sample counts, vertex counts, file counts and unpacked size (zip bombs),
+  refuse `..`, absolute paths and link entries (zip slip), and get a fuzz test in Tools (`-modfuzz`). No native
+  library ever parses a mod's file.
+- **Hashes are SHA-256** for anything new (user files, packages). Section 5.3's SHA-1 moves to SHA-256.
+- **Determinism stays.** Anything that turns a gameplay mod off must do it the same way on every machine and in its
+  replay (the step count, the allocation counter). A wall-clock limit may only warn, or end the match with an error;
+  it never silently turns off a gameplay mod mid-match.
+- **Online stays gated** by the Online column and decision 10. A gameplay mod never runs with strangers.
+
 ## 4. The coverage map
 
 This is the "anything a modder can think of" list. Each area gives what a modder wants, where it lives, what exists
@@ -179,7 +232,7 @@ What's in the way:
 | Own animations | `BodyClips.Register` already takes clip sets. Expose it as `character.clips(id, {idle=..., run=...})` over the 26 `PlayerAnimation` slots (`PlayerEntity.cs:76-105`). | M | C | ok | 3 |
 | Alt form model | `HostAltModel` per seat | S | C | clamped | 3 |
 | Arm cannon / first-person gun | `GunViewmodel.cs`, `MatchSkinGun.cs:31`; the gun importer (`GunImporter`/`GunWriter`) drops `gun.bin` today. Keep it and expose `character.gun`. | M | C | ok | 3 |
-| A new character with its own abilities | `Characters.All` becomes a registry. Abilities pick from the existing hunter kits (`base`), or are built from filters and spawns. Hitbox and height stay the base hunter's (bodies are scaled to 1.7). | L | G | off until phase 6 | 3 + 1 |
+| A new character with its own abilities | **Replaced 2026-12-03 by section 4.17 (fully custom hunters):** own alt form, unique ability, affinity beam, morph, hitbox and bots. | L | G | off until phase 6 | 3.5 |
 | Peers see my model | Only the Character and Skin ids travel over the network. A peer without the mod sees the base hunter's look (`LookAlikes`). Keep that: a missing cosmetic never blocks a game. | S | C | ok | 6 |
 
 Engine work this needs: route every raw `File.ReadAllBytes` through `Read.ReadBytes` and mount `AssetVfs` there
@@ -236,6 +289,7 @@ entities (4.4), the mod RNG (phase 1) and the replay fingerprint. Score text and
 | Entity hooks | `EntityBase.Process`, `Destroy`, `HandleMessage` | Before and after hooks filtered by entity type | M | G | 2 |
 | Per-room scripts and waves | `EnemyPlacement.cs` (per-room JSON, waves, buffs, door gates; `Tick` :453 called from `CampaignHost.cs:199`); `Rooms.cs:4091` RoomMetadata | Expose waves and gates; `room.on_enter` filter | M | G | 2 |
 | Campaign progress and save data | `Core/Save/RecompSave.cs` (`SaveManager.GetModData/SetModData`); `StorySave` | **Built (phase 2):** `mod.campaign.get(key, default?)` (any mod) and `mod.campaign.set(key, value)` (gameplay mods; numbers, strings, booleans, tables; 64 KB per mod; returns false with no campaign file loaded). Kept per mod id in `campaign<slot>.json` as a `Mods` object (`CampaignSaveFile.Mods`, older builds skip the field). `CampaignShip.AdoptSave` hands the file's values to `LiveMods.AdoptCampaign`; `SaveShip` writes `LiveMods.CampaignDataForSave()` (values of mods not loaded this run are kept). They reach disk only at the game's own ship saves, so loading an older save brings back its values. Matches have no campaign file (get gives the default). | M | G | 2 |
+| New arenas and rooms | The map maker (`project_map_maker`, `.shmap`, `docs/MAP_EDITOR.md`) and the Echoes arena importer | `.shmap` files inside a mod package; imported arenas through section 5 recipes | L | G | 3 |
 | Scan text, strings | `Strings.cs:38/238` (`Read.ReadFileBytes`, routed 10-30) | A cosmetic mod's `files/stringTables*/...` (`ModContent`) | S | C | 3 (built) |
 
 ### 4.5 Bots
@@ -283,7 +337,7 @@ writes into a presentation state that is double-buffered and swapped once a fram
 | Draw in the game's own HUD style | `Renderer.cs:204` `HostHudQuad` (as `FirstHuntHud.cs:218-233` uses it) | A `HostHudExtra` callback for mod quads | S | ok | 4 |
 | Hide parts of the HUD | `PlayerHud.cs:21-22` HostHideReticle/HostHideScore, `PlayerServedHost.cs:18` HostHudShown, `PlayerPrimeHud.cs:28-32` | `hud.hide("reticle")` etc. | S | ok | 4 |
 | Replace the whole HUD | Prime HUD painters (`PlayerPrimeHud.cs:67-81`), DrawHudLayer :3913, DrawHudObject :3986 | `hud.painter(fn)` with read-only player state (health, ammo, beam, radar dots the HUD already shows) | M | clamped (only what the vanilla HUD shows: no extra radar, no enemy positions) | 4 |
-| Read HUD state | Player health, ammo, weapon, score | `player.get(slot)` read-only | S | ok (own slot only online) | 4 |
+| Read HUD state | Player health, ammo, weapon, score | `player.get(slot)` read-only (widened in 4.16) | S | ok (own slot only online) | 2.5 |
 
 ### 4.8 Camera
 
@@ -320,8 +374,8 @@ writes into a presentation state that is double-buffered and swapped once a fram
 
 | Want | Where | API | Size | Kind | Phase |
 |---|---|---|---|---|---|
-| Read buttons | `Core/Input/InputMap.cs:16-40` | `input.down(action)`, `input.pressed(action)`. A gameplay mod reads the recorded sim input so replays stay exact. | S-M | C/G | 1 |
-| A bindable mod action | `Core/Config/ControlBinds.cs:36` Function, PadFunctions :66, KeyFunctions :102, groups :41, Allowed :335; UI in `RecompMenus.Controls.cs` | `mod.bind(id, label, desc, defaults)` adds a MODS group and an `action` event; read in `App/Campaign/PadBindings.cs` and `KeyboardMouseInput.cs`. A gameplay action is recorded like any input. | M | C/G | 2 |
+| Read buttons | `Core/Input/InputMap.cs:16-40` | `input.down(action)`, `input.pressed(action)`. A gameplay mod reads the recorded sim input so replays stay exact. **Not built** (moved to 2.5, 4.16). | S-M | C/G | 2.5 |
+| A bindable mod action | `Core/Config/ControlBinds.cs:36` Function, PadFunctions :66, KeyFunctions :102, groups :41, Allowed :335; UI in `RecompMenus.Controls.cs` | `mod.bind(id, label, desc, defaults)` adds a MODS group and an `action` event; read in `App/Campaign/PadBindings.cs` and `KeyboardMouseInput.cs`. A gameplay action is recorded like any input. Also a button in the touch layout editor (`project_touch_layout_editor`) so touch players can use it. **Not built** (moved to 2.5, 4.16). | M | C/G | 2.5 |
 | Gyro and touch values | `GyroAim.cs`, `StylusAim.cs`, `CampaignGyroAim.cs` | Read-only | S | C | 4 |
 
 ### 4.12 Saves
@@ -370,6 +424,124 @@ never fill them.
 | Menus and First Hunt have no host | A front-end ModHost (cosmetic only) and a First Hunt attach | M | 4 |
 | Hard to add mods on Android | `.shmod` import from a file picker, and the browser (section 7) | M | 5 |
 | C# plugins (MODDING tier 4) | Not planned. Lua plus the hooks above covers the list; compiled code can't be sandboxed or checked for IP. | - | - |
+| No way to test a mod without playing it | `-modrun <mod> [mode] [arena] [bots] [seconds]`: a headless bot match with the mod, prints its log, errors, per-mod time and event counts (the PC Tools runner, like `-replaygolden`) | S | 2.5 |
+| No idea what a mod costs | Per-mod time per frame (ms, average and worst) on the MODS page and an optional on-screen meter; a warning past 1 ms on the Odin (rule 11) | S | 2.5 |
+| Debugging is print-only | PC only: a Lua console in the dev overlay (run a line in a mod's sandbox, list its hooks and filters) | M | 4 |
+| Mods can't share code | `mod.export(name, table)` / `mod.import(id, name)`: a library mod's functions callable by mods that `Requires` it, same kind only (a cosmetic mod can't call into a gameplay mod, so it still can't reach the sim) | S-M | 2.5 |
+| A sample for every area | Example mods kept green by `-exampletest`: lock-on (4.16), a custom hunter (4.17), a scripted prop (4.18), a texture pack, a HUD painter | M | with each phase |
+
+### 4.16 Player control and world queries (added 2026-12-03)
+
+Until now a mod could listen, change numbers and spawn things, but it couldn't touch how a player moves or aims, or
+ask the 3D world a question. These rows close that. They're what a lock-on mod needs (GitHub #8, the owner's demo
+mod), and also aim-assist options, custom controls, special moves for custom hunters (4.17), smarter mode rules and
+scripted bots. All writes are gameplay-only, run inside the sim step (so replays stay exact) and are clamped and
+counted (section 3.1).
+
+| Want | Where | API | Size | Kind | Online | Phase |
+|---|---|---|---|---|---|---|
+| Read any player's state | `PlayerEntity` (position, velocity, facing, health, ammo, weapon, alt form, alive, invisible, frozen) | `player.get(slot)` -> table. Replaces the HUD-only row in 4.7 | S | C/G | own slot + what the HUD shows (cosmetic); all (gameplay) | 2.5 |
+| Read buttons and bind a mod action | 4.11 rows (planned for phases 1-2, **not built**) | `input.down/pressed(action)`, `mod.bind(id, label, desc, defaults)` + `action` event. A gameplay mod reads the recorded sim input | S-M | C/G | ok | 2.5 |
+| Change a player's controls this frame | `PlayerInput.cs:27` ProcessInput, aim at `UpdateAimX/Y` :502/:538, `HostAimX` :2863; controls struct `PlayerControls` | `mod.filter("player_input", t)` per player per frame: `t.aim_x/aim_y` (deltas), `t.move_x/move_y`, `t.buttons` (press/hold/release by action), `t.strafe`, `t.look`. Clamped to what a pad could send | M | G | off (strangers) | 2.5 |
+| Turn a player to face a point | Same site; the aim maths `UpdateAimFacing` :319 | `player.face(slot, x, y, z, frames)`: eases the aim onto a point over N frames (First Hunt's lock-on swing is 5) | S | G | off | 2.5 |
+| Move a player | Velocity and position in `PlayerEntity` | `player.impulse(slot, dx, dy, dz)`, `player.set_velocity`, `player.teleport(slot, x, y, z)` (a free, in-bounds spot only) | S-M | G | off | 2.5 |
+| Health, ammo, items, weapons | `PlayerProcess.cs` PickUpItems; `PlayerEntity` TakeDamage / health | `player.give(slot, item)`, `player.heal/damage(slot, n, attacker?)`, `player.set_ammo`, `player.set_weapon`, `player.unlock_weapon` | S-M | G | off | 2.5 |
+| Status effects | Existing states: frozen (Magmaul/ice), burn, Shock Coil, cloak, double damage, death-alt | `player.status(slot, name, frames)` for the game's own effects; `player.tint(slot, color, frames)` cosmetic | M | G (tint C) | off | 2.5 |
+| Line of sight and ray tests | `Formats/CollisionDetection.cs:78` CheckBetweenPoints (scene ray), :560 CheckCylinderBetweenPoints | `world.ray(x1, y1, z1, x2, y2, z2)` -> hit, point, normal; `world.can_see(slotA, slotB)`. Capped at 64 rays per mod per frame | S | C/G | ok (read-only; own view only online) | 2.5 |
+| Who's near | Scene entity lists | `world.players_near(x, y, z, r)`, `world.nearest(slot, kind, cone_deg)`: First Hunt's lock pick (`project_lockon_rom_research`: 2-100 units, 30° cone, nearest wins) as one call | S | G | off | 2.5 |
+| Where a shot homes | `BeamProjectileEntity.cs:2067` CheckHomingTargets | `mod.filter("homing_target", t)`: `t.target` (slot or entity id), `t.tolerance` | S | G | off | 2.5 |
+| Fire a projectile from anywhere | Beam spawning in `BeamProjectileEntity` (Spawn) | `projectile.spawn{weapon, owner, x, y, z, dx, dy, dz, charged}` for any game weapon or a mod weapon (4.17); 8 per mod per frame | M | G | off | 2.5 |
+| Hits and splash | `BeamProjectileEntity` hit handling, splash damage | `mod.filter("projectile_hit", t)` (target, damage, knockback, effect, `t.cancel`) | M | G | off | 2.5 |
+| Draw at a 3D point | View matrix after the camera update | `cam.project(x, y, z)` -> screen x, y, on-screen (for lock reticles, name tags, markers) | S | C | clamped (only what the vanilla HUD could show) | 4 |
+
+The lock-on mod is then about 150 lines of Lua: `mod.bind("lock", ...)`, `world.nearest` + `world.can_see` each frame,
+`player.face` while held, `homing_target` filter, a `hud.image` at `cam.project(target)`, `sound.play` on lock, and a
+`hud.message` to the target. It's a gameplay mod, so it never runs with strangers (decision 10), which fits the
+owner's balance worry on #8.
+
+### 4.17 Fully custom hunters (added 2026-12-03)
+
+Owner 2026-12-03: the API must **fully** cover custom hunters: their own alt form, unique ability, affinity beam and
+morph, not just a new model on an existing hunter (4.1) or a mix of existing kits.
+
+**How the game is built today** (code map 2026-12-03, `src/MphRead` unless noted):
+
+- There's no hunter or alt-form abstraction. The 8 vanilla hunters are picked by about 300 `Hunter.X` checks in 32
+  files, and several tables are sized for exactly 8: `PlayerVolumes[8,3]` (`PlayerEntity.cs:2793`), `PlayerValues`
+  (`Metadata/Player.cs:206`), `HunterSfx[(int)Hunter, sfx]` (`PlayerSound.cs:10-50`), the HUD health and ammo bars
+  (`PlayerHud.cs:239-288`) and `Weapons.AffinityWeapons` (`Metadata/Weapons.cs:356-371`).
+- Alt forms are if-chains: movement in `ProcessAlt` (`PlayerInput.cs:1451`, about 30 hunter branches), alt attacks
+  (`PlayerInput.cs:2005-2110`), pose and segments (`PlayerProcess.cs:1788-1904`), alt collision
+  (`PlayerCollision.cs:79-258`), drawing (`PlayerDraw.cs:404-434`), and per-hunter fields (`_kandenSeg*`,
+  `_spireAltVecs`, `_halfturret`).
+- The morph: `TrySwitchForms` (`PlayerProcess.cs:1697`), `EnterAltForm` :1975, `ExitAltForm` :2045, `UpdateForm`
+  :2080 (swaps the collision volume, raises `alt_form`), with the biped's Morph/Unmorph clips and
+  `HunterSfx.Morph/Unmorph`.
+- Weapons: `WeaponInfo` holds the numbers. Behaviour is coded per `BeamType` in `BeamProjectileEntity.cs` (Imperialist
+  :597/:1752/:2355, Shock Coil :691/:2018, Magmaul :893, Judicator :902), and the bots hold about 100 `BeamType`
+  checks. A new weapon is a new enum value with a `BaseBeam` for the ROM tables (`Metadata/PirateBlaster.cs:37-75`).
+  The Pirate Blaster touched about 25 files.
+- **The precedent we already use:** our own extra characters (Trooper, Dark Samus, Zero Suit) borrow a base hunter
+  and turn on `Host*` flags per seat at match start (`Core/Multiplayer/MatchStart.cs:131-161`,
+  `Characters.cs:105-158`). Each sim site does `if (HostX) Ability(); else vanilla`: `HostWallCling` (10 sites),
+  `HostScoutDrone` (~30), `HostHyperBall`, `HostCrawl`, `HostHoverWalk`, `HostAffinityBeam`
+  (`PlayerPirateBlaster.cs:20`). Patched values come from a copy of `PlayerValues` (`PlayerCrawl.cs:62`
+  `CrawlValues`). The seat's `Character` string already travels online (`NetMatchSession.cs:1086/1480`) and in
+  replays (`ReplayFile.cs:75`).
+
+**The design:** a custom hunter borrows a base hunter for anything sized for 8, then overrides each branch through
+per-seat host hooks, exactly like the extra characters. Every MphRead change is additive and does nothing when the
+hook is null, so vanilla play and the 10 goldens stay byte-exact (section 3).
+
+| Part | API | Engine work (MphRead, host-guarded) | Size | Kind |
+|---|---|---|---|---|
+| Register the hunter | `character.register{id, name, base, body, ...}` (extends 4.1) with every part below optional. It shows in SELECT HUNTER, the lobby and the bot list; the seat records `Character = "<mod>:<id>"` | `Characters.All` (`Characters.cs:89`) becomes a registry; the picker, the lobby picture and the EXTRA CHARACTERS gate read it | M | C if looks only, else G |
+| Body and looks | 4.1 rows: body, clips, alt model, gun, colours, portrait (`PortraitOf`, `PlayerHud.cs:1802`) | Phase 3 | L | C |
+| Size and hitbox | `size = {radius, height, head, alt_radius, alt_y, pickup_min/max}`, clamped (0.6x-1.4x of the vanilla range, never smaller than the smallest hunter) | A per-seat volume override in place of `PlayerVolumes[(int)Hunter, ...]`; values through the `CrawlValues` pattern | M | G |
+| Movement numbers | `values = {...}` over `PlayerValues` (the built `player_values` filter, per character) | Built | S | G |
+| **Alt form, level 1: any game alt form** | `alt = "Lockjaw"` (or Morph Ball, Dialanche, Stinglarva, Triskelion, Halfturret, Vhoscythe, Victor; also none, like Guardian's `GuardianNoAlt`) | An `AltHunter` field the alt branches test in place of `Hunter` (defaults to `Hunter`, so nothing changes); about 40 sites in `PlayerInput`, `PlayerProcess`, `PlayerCollision`, `PlayerDraw` and the bots | M-L | G |
+| **Alt form, level 2: tuned** | `alt_values = {speed, gravity, boost, attack damage, ...}` | Alt fields in the values copy | S | G |
+| **Alt form, level 3: fully new** | `alt.define{id, collision = {radius, y}, base = "roll"/"hover"/"walk"/"fly"/"turret", on_enter, on_tick(self, input), on_attack, on_hit, on_exit, draw = {model, spin, tilt, segments}}`. `on_tick` drives the form with a movement kit: `self:move(dx, dy, dz)` (collide-and-slide through the game's collision), `self.velocity`, `self.grounded`, `self:attack_volume{shape, damage, knockback}`, `self:spawn_projectile{...}` (4.16) | A per-seat `HostAlt` interface (init, tick, attack, collide, draw) checked once at each entry point (`ProcessAlt`, the alt attack, `UpdateAltTransform`, alt collision, alt draw); null = vanilla | L | G |
+| **Morph** | `morph = {frames, clip_in, clip_out, sound_in, sound_out, effect, on_start, on_done}`, plus `mod.filter("can_morph", t)` | A `HostMorph` hook at `TrySwitchForms` / `EnterAltForm` / `ExitAltForm` / `UpdateForm`, which swaps to the custom alt volume. Effects: the game's own effect ids spawned where vanilla spawns its morph effect (deterministic), or app-side `fx.emit` for new looks | M | G (looks C) |
+| **Unique ability** | `ability.register{id, button = mod.bind(...), cooldown, cost, on_press, on_hold, on_release, on_tick, on_hit}`, built on 4.16 (player control, `projectile.spawn`, `player.status`, props). Or pick our built-in ones: `abilities = {"wall_cling", "scout_drone", "hover_walk", "hyper_ball", "crawl", "ball_jump", "alt_hop"}` | A `HostAbility` per seat beside the existing `Host*` flags; the built-in list just sets those flags (`MatchStart.cs:131-161`) | M (pick) / L (scripted) | G |
+| **Affinity beam: an existing weapon** | `affinity = "ShockCoil"` (or any game or mod weapon) | Built: `HostAffinityBeam` | S | G |
+| **Affinity beam: a new weapon** | `weapon.register{id, name, base = "Judicator", info = {WeaponInfo fields}, on_spawn, on_tick, on_hit, on_bounce, looks = fx.beam, sounds, hud_icon, pickup_model}`. The `base` gives the coded behaviour and the ROM-table lookups (the Pirate Blaster's `BaseBeam` pattern); the hooks change it | Mod weapons get ids after the built-in ones (13); `BaseBeam` maps them for tables and bots; hooks in `BeamProjectileEntity` at the per-weapon branches; HUD icon and name strings by id | L | G |
+| Sounds and voice | `sounds = {jump = asset, morph = asset, hurt = ..., death = ...}` | A per-seat map in front of `HunterSfx[(int)Hunter, ...]` | S-M | C |
+| HUD | Health and ammo bar art, reticle, portrait | A per-seat override where `PlayerHud.cs:239-288` indexes by hunter; or the mod's HUD painter (4.7) | S-M | C |
+| Bots play it | `bot = {base = "Sylux", use_alt = fn, use_ability = fn}`; default = the base hunter's behaviour, a mod weapon counts as its `base` weapon | A decision hook at the bot tree's hunter tests (`PlayerAi.cs:5062-5093`, :5767-5832) | M | G |
+| Online and replays | The `Character` id already travels; the mod's id, version and sha go in the replay header (built). Online with friends needs a mod ability-state block (today `SeatAbilities.cs:14` is a fixed 17 bytes per seat) and Lua state snapshots for rollback and replay keyframes | Phase 6 | L | G |
+
+Safety: every size, speed and damage value is clamped; `on_tick` hooks run under the step and allocation budgets
+(3.1); a custom alt form's Lua cost is measured per player on the Odin (target under 0.2 ms each) and shown in the
+MODS page meter (4.15). A hunter whose parts are all cosmetic (looks, sounds, HUD) stays cosmetic, so a peer
+without the mod sees the base hunter (owner 10-30: other-game characters keeping the base abilities are cosmetic).
+Anything else makes it a gameplay mod: offline and, after phase 6, friends only.
+
+### 4.18 Scripted props, triggers and enemies (added 2026-12-03)
+
+Today a mod can only spawn catalogue enemies, and only in campaign rooms. Map and mode makers need more.
+
+| Want | Where | API | Size | Kind | Phase |
+|---|---|---|---|---|---|
+| Place the game's own world pieces | `JumpPadEntity`, `TeleporterEntity`, `ForceFieldEntity`, `PlatformEntity`, `AreaVolumeEntity`, `TriggerVolumeEntity`, `ObjectEntity`, `ItemSpawnEntity`, `LightSourceEntity`, `PointModuleEntity` (all in `MphRead/Entities`) | `r.add_entity(type, {fields})` in `room.on_load`: jump pads, teleporters, force fields, moving platforms, trigger and area volumes, props, lights; in any room, matches too. Field sets are the game's own entity data, validated | M | G | 3 |
+| A trigger zone | `TriggerVolumeEntity`, `AreaVolumeEntity` | `r.add_trigger{box or cylinder, on_enter, on_leave, on_inside}` (the `r.add_trigger` noted in 4.4) | S | G | 2.5 |
+| A scripted prop | New `ModPropEntity` (a model, a collision box, health) | `prop.define{id, model, collision, health, on_touch, on_shot, on_tick}` + `prop.spawn(id, x, y, z)`: capture points, destructible crates, bouncy walls, coins | M-L | G | 3 |
+| Enemies in arenas | `EnemyPlacement` (campaign only today) | `r.add_enemy` / `entity.spawn_enemy` in match rooms (the Echoes arenas already host enemies) | S | G | 3 |
+| A scripted enemy | `EnemyInstanceEntity` + a catalogue model | `enemy.define{id, model, health, ai = "scripted", on_tick(self), on_hit}` with move/aim/fire helpers from 4.16 (a boss is one of these) | L | G | 3 |
+| Moving things smoothly | `PlatformEntity` paths | `prop.move(h, path, speed)` | S | G | 3 |
+
+### 4.19 World and rules, broader (added 2026-12-03)
+
+| Want | Where | API | Size | Kind | Online | Phase |
+|---|---|---|---|---|---|---|
+| Gravity, speed, jump for everyone or one player | `PlayerValues` (built filter) + `BipedGravity`/`AltAirGravity` (`PlayerEntity.cs:2946-2947`) | `world.gravity(scale)` and per-zone gravity through a trigger; `player_values` already covers per-player | S | G | off | 2.5 |
+| Lives and stock rules, rounds, sudden death | `GameState` (mode tick built) | `match.set_lives(slot, n)`, `match.round_end()`, `match.respawn(slot)` | M | G | off | 2.5 |
+| Teams by script | `GameState` teams (not writable today) | `match.set_team(slot, team)` before the match starts | S-M | G | off | 2.5 |
+| New items and upgrades | `ItemType`, `PlayerProcess` PickUpItems | `item.register{id, model, on_pickup(slot)}` built on `player.give/status` | M | G | off | 3 |
+| Mod achievements and stats | Mod data (built) | `stats.add(key, n)`, `achievement.unlock(id)` shown on the mod's MODS page entry; local only, never RetroAchievements | S | C | ok | 4 |
+| Cutscenes and scripted cameras | `cam.view` (4.8) + `screen.fade` + `hud.message` | `scene.play{steps}`: a timeline helper over those calls; input locked while it plays | M | C/G | off | 4 |
+| Arenas inside a mod with logic | `.shmap` (map maker) + `room.on_load` | A `.shmap` in the package plus a Lua file bound to it (its own triggers, props, rules) | M | G | 3 |
+| Cosmetic mods in replays | `LiveMods.StartMatch` skips cosmetic mods in playback | Let cosmetic presentation run during playback (HUD painters, filters) with a toggle; they don't change the sim, so replays stay exact | S | C | ok | 4 |
 
 ## 5. Content from other games without shipping it (the import system)
 
@@ -460,6 +632,14 @@ Existing fields stay (`Id`, `Name`, `Version`, `Description`, `Entry`, `Settings
 | `Imports`, `Recipes`, `UserFiles` | Section 5 |
 | `Settings[].Type` | `list`, `bool`, `int`, `range` (with `Min`, `Max`, `Step`) |
 | `Links` | Homepage, source, issues |
+
+### 6.2 The `.shmod` file
+
+A zip with `mod.json` at its root, like the map maker's `.shmap` (`Core/Arenas/Editor/MapDocument.cs:41-73`). It
+can hold Lua, recipes, transforms, the modder's own art and sounds, `.shmap` arenas, and `thumb.png`. It can't hold
+precompiled Lua, absolute paths or `..`, or anything over the size cap (start at 64 MB). The app writes every file
+itself when it installs, because Android can't read files another app made once "install unknown apps" is allowed
+(note from the updater work).
 
 ### 6.3 The packer (`modkit`)
 
@@ -567,6 +747,12 @@ Each phase is its own piece of work for the owner to schedule. The owner put pha
      `finish`), `room.on_load` (pickups anywhere, enemies in campaign rooms), runtime `entity.*` (read, spawn, remove), the message bus (`mod.on_message`, `msg.send`), campaign data (`mod.campaign`), `mode.setup/tick/vanilla`,
      `bot.set_objective/objective`, `mode.register` runtime (mod.json `Modes`, `$mode` in the replay row,
      `mode.current`). `MatchSetupText` `mm=`. GAME MODE list row (end of the list) built 10-30.
+2.5. **Player control, world queries and safety (added 2026-12-03).** Section 4.16 (`player.*`, `player_input`,
+   `player.face`, `world.ray/nearest`, `homing_target`, `projectile.spawn/projectile_hit`, `input.*`, `mod.bind`),
+   the 4.18 trigger row, the 4.19 rule rows (gravity, lives, teams), the 4.15 tooling rows (`-modrun`, the per-mod
+   meter, `mod.export`) and **all section 3.1 open gaps** (memory cap, log cap, settings allowlist, links, slow built-ins, safe mode).
+   Demo: the lock-on mod (GitHub #8). The owner's order 12-03: finish the mod API, then the lock-on mod; the lock-on
+   mod is the check for this phase.
 3. **Content: assets, data tables and imports.** Route the raw reads through `Read.ReadBytes` and mount the VFS;
    texture packs, sound and music overrides; `weapons.patch`; `character.register` and skins; mod recipes, user files,
    transforms and the derived cache (4.1, 4.3, 4.9, section 5).
@@ -578,12 +764,20 @@ Each phase is its own piece of work for the owner to schedule. The owner put pha
      from the next room or match); sound tables (`Sound.cs:239-419`) and other start-up loads don't follow yet; the
      app's GPU caches may keep a replaced model's old textures until restart. Next: sounds and music, texture packs,
      `weapons.patch`, `character.register`, recipes.
+3.5. **Fully custom hunters (added 2026-12-03).** Section 4.17: the registry, size and hitbox, alt forms levels 1-3,
+   the morph, unique abilities, affinity beams including `weapon.register`, sounds, HUD and bots. Needs 2.5 (player
+   control) and 3 (bodies, assets). Demo: a sample custom hunter with its own alt form, ability and beam.
 4. **Presentation.** `gfx`, `fx`, `hud`, `cam`, `sound`, `menu`, the front-end and First Hunt hosts, and the Online
-   column's clamps (4.6-4.10). Cosmetic mods become allowed in online games here.
+   column's clamps (4.6-4.10), `cam.project`, scripted cameras and cutscenes, mod stats (4.19). Cosmetic mods become
+   allowed in online games here.
 5. **Distribution.** `.shmod`, `modkit`, the browser, the index repo, the submission portal, CI and the signed catalog (sections 6-8). The
    browser and packer can start alongside phase 3, since they don't depend on the sim.
 6. **Gameplay mods online with friends.** Fingerprint, mod list, ALLOW MODS filter, can't-join icon and popup, host
-   MODS setting, mode state replication (4.14). Strangers never run gameplay mods.
+   MODS setting, mode state replication (4.14), a versioned per-seat block for mod ability state (4.17) and Lua
+   state snapshots so gameplay mods work with rollback and replay keyframes. Strangers never run gameplay mods.
+
+**Gate before MODS returns in public builds** (hidden since 2026-11-07): every section 3.1 open gap closed, `-modfuzz`
+green for each file type a mod can carry, and the safe-mode start checked on the Odin.
 
 ## 10. Testing
 
@@ -607,6 +801,13 @@ Each phase is its own piece of work for the owner to schedule. The owner put pha
   - Phase 2: a test mode (e.g. "first to 3 headshots") played by bots headless to the end.
   - Phase 3: `-modcontenttest` (slice 1, done); a recipe test against a fixture source file, and a `modkit` test that refuses a copied import.
   - Phase 4: every `off` and `clamped` API checked in an online-flagged session.
+  - Phase 2.5: the lock-on mod end to end in a bot match (lock, swing, homing hits, release on death), replay exact;
+    the 3.1 gaps each with a check (a mod that doubles a string 30 times is turned off with no crash; a log flood stops
+    at the cap; a symlinked file is refused; `Settings.X` outside the allowlist is nil).
+  - Phase 3.5: a sample custom hunter played by bots headless (alt form level 3, morph, ability, mod beam), goldens
+    10/10 exact with the mod off, its replay exact with it on, and per-player Lua cost on the Odin.
+  - `-modfuzz`: random and truncated files for every decoder a mod can reach (PNG, OGG/WAV, glTF, `.shmap`,
+    `.shmod`), no crash and no write outside the mod's folders.
   - Phase 5: catalog signature tests in the ReleaseTool selftest style, and a `file://` feed for the browser.
 
 ## 11. Owner decisions (2026-10-30)
@@ -629,3 +830,11 @@ Each phase is its own piece of work for the owner to schedule. The owner put pha
    - A character from another game that keeps the base hunter's abilities is **cosmetic**.
    - Submissions: a website portal for approval like gen1recomp's (section 8.2), with hand-made pull requests as the
      fallback lane.
+
+8. **2026-12-03 (session):** "yes add both but i want the api to FULLY cover custom hunters, alt form,
+   unique ability, beam affinity, and alt form morph. i also want to reanalyze the API plan and look for any more room
+   to broaden things and make it more possible for players to do "anything they can think of" without breaking any
+   systems, making anything unsafe or risky, or exposing users devices". Added: section 3.1 (safety), 4.15 tooling
+   rows, 4.16 (player control), 4.17 (fully custom hunters), 4.18 (props, triggers, enemies), 4.19 (world and
+   rules), phases 2.5 and 3.5, the public gate. Earlier the same day: "maybe we should totally finish mod API and
+   then tackle this" (the lock-on mod, GitHub #8, which the owner's #8 reply calls a demo mod rather than a feature).

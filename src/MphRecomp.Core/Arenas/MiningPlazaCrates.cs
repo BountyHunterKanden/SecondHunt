@@ -58,6 +58,40 @@ namespace MphRecomp.Arenas
         }
 
         public const int Health = 6 * EchoesBreakables.Unit;
+
+        // Main Quarry's EXPLODING CRATE (Platform 000202c9, the small 1.5 m one with the symbol; its health is the other crates' 6).
+        // Its Dead also fires RadialDamage 000202cf (Plasma, damage 10, radius 10 m, knockback 5) and CameraShaker 000202cb
+        // (0.3 for 0.65 s), as no other crate's does (Prime's SCLY, Metroid5.pak MREA 643d038f). Here: 10 damage to each
+        // living player within the radius (Prime's 10 m at the room's scale) with a clear line from the crate's middle,
+        // credited to the player who broke it, and the shake on the viewer's camera near it (as the crane's wall:
+        // MainQuarryCraneEntity). Its look and sounds are the app's (CampaignRenderer.Prime1Fx.cs). Picked at load time by
+        // its id (old imports have it): Main Quarry's crates are the metal ones. Blast: MatchSettings.CrateBlast, set per
+        // match by MatchStart; replays before it play without it (owner 12-01: "the explosion should damage nearby players")
+        public const uint ExplodingCrate = 0x000202c9;
+        public const int BlastDamage = 10, BlastShakeFrames = 39;
+        public const float BlastRadius = 10 * EchoesArena.DefaultScale, BlastShake = 0.3f;
+        public static bool Blast { get; set; }
+        // Main Quarry's two tall crates with blue lights (Platform "Platform Small Crate" 000201b6, model 9670888b, and 00020215,
+        // model 4a06ab37: an 8.33 m cube at scale (0.5, 0.5, 0.75) = 4.2 x 4.2 x 6.2 m; owner 12-05, checked in Prime:
+        // "the taller crates with blue lights have bigger explosion and hurt"). Prime's SCLY (Metroid5.pak MREA 643d038f): 000201b6's
+        // Dead fires RadialDamage 00020212 (Plasma, 20, radius 10 m, knockback 8) and 000202c5 (AI, 15, 10 m, knockback 5), so 35;
+        // 00020215's fires 000202c6 (AI, 15, 10 m, knockback 5). Each also starts Effect_Explosion (PART 63fea929 at scale 3, about
+        // the crate's middle: MainQuarryCrane.Fx "tall_blast") beside every crate's Effect Explode; no shaker, no flash. Hurts as
+        // the exploding crate's (flat within the radius, clear line; knockback not ported, as its). TallBlast: MatchSettings.
+        // TallCrateBlast, set per match by MatchStart; replays before format 109 play without it
+        public static readonly IReadOnlyDictionary<uint, int> TallCrates = new Dictionary<uint, int> { [0x000201b6] = 35, [0x00020215] = 15 };
+        public static bool TallBlast { get; set; }
+        // each one's Effect_Explosion (00020211, 00020213) from the crate's origin, Prime metres in MPH axes (x, z, -y); 00020215
+        // stands upside down (rotation -179.5 about x), so its effect is under its origin
+        public static readonly IReadOnlyDictionary<uint, Vector3> TallFxOffset = new Dictionary<uint, Vector3>
+        {
+            [0x000201b6] = new Vector3(-0.236f, 2.830f, -0.190f), [0x00020215] = new Vector3(-0.300f, -4.265f, -2.727f),
+        };
+        public const float TallFxScale = 3;
+        // the blast damage a Main Quarry crate does as it breaks (0: none)
+        public static int BlastDamageOf(CrateSpot spot) => !spot.Metal ? 0
+            : spot.Id == ExplodingCrate ? (Blast ? BlastDamage : 0)
+            : TallBlast && TallCrates.TryGetValue(spot.Id, out int d) ? d : 0;
         public const int RegrowFrames = 30 * 60, GrowFrames = 60, FlashFrames = 10;
 
         // the regrow's look (owner: "build both a grow-up-from-the-ground look and a fade-in look, switchable live")
@@ -220,6 +254,9 @@ namespace MphRecomp.Arenas
         // the crates resting on this one and the ones it rests on (CrateSpot.Above)
         internal readonly List<MiningPlazaCrateEntity> AboveMe = new(), UnderMe = new();
         public bool Flash => Up && _sinceHit < MiningPlazaCrates.FlashFrames;
+        // Main Quarry's exploding crate or a tall one, with its blast rule on (MiningPlazaCrates.BlastDamageOf)
+        public bool Exploding => MiningPlazaCrates.BlastDamageOf(Spot) > 0;
+        int _shake;
         public bool Hit => _sinceHit == 0;
 
         public MiningPlazaCrateEntity(int id, MiningPlazaCrates.CrateSpot spot, CrateLight? light, Scene scene)
@@ -256,6 +293,16 @@ namespace MphRecomp.Arenas
             if (_sinceHit < 1000) _sinceHit++;
             if (_flinch >= 0 && ++_flinch >= Spot.Flinch.Length * 60 / Math.Max(1, Spot.Fps)) _flinch = -1;
             if (_grow < MiningPlazaCrates.GrowFrames) _grow++;
+            if (_shake > 0)
+            {
+                // the blast's shake on the viewer's camera, full within the blast's reach (a guest's too: its own camera)
+                _shake--;
+                if (PlayerEntity.Main is { } me)
+                {
+                    float d2 = (me.Position - Mid).LengthSquared, near = MiningPlazaCrates.BlastRadius * MiningPlazaCrates.BlastRadius;
+                    me.CameraInfo.SetShake(MiningPlazaCrates.BlastShake * MathF.Min(1, near / MathF.Max(d2, 1)));
+                }
+            }
             if (EchoesBreakables.Mirror)
             {
                 _bombs.Clear();
@@ -310,13 +357,16 @@ namespace MphRecomp.Arenas
             if (_hp <= 0) Break(by);
         }
 
-        void Break(PlayerEntity? by)
+        // live: seen breaking (a guest's first snapshot of a crate already down isn't: no shake)
+        void Break(PlayerEntity? by, bool live = true)
         {
             Up = false;
             Breaks++;
             _timer = MiningPlazaCrates.RegrowFrames;
             if (EntityCollision[0]?.Collision is { } c) c.Active = false;
+            if (Exploding && live && Spot.Id == MiningPlazaCrates.ExplodingCrate) _shake = MiningPlazaCrates.BlastShakeFrames; // (only its CameraShaker)
             if (EchoesBreakables.Mirror) return;
+            if (Exploding) Blast(by);
             // the drops: on the attacker's needs, else the nearest living player's
             PlayerEntity? need = by;
             if (need == null || need.Health == 0)
@@ -353,6 +403,23 @@ namespace MphRecomp.Arenas
             }
         }
 
+        // the exploding crate's or a tall crate's RadialDamage (MiningPlazaCrates.BlastDamageOf): host only, its own collision already off
+        void Blast(PlayerEntity? by)
+        {
+            int damage = MiningPlazaCrates.BlastDamageOf(Spot);
+            Vector3 at = Mid;
+            foreach (PlayerEntity p in _scene.GetPlayerEntities())
+            {
+                if (p.Health == 0) continue;
+                Vector3 to = p.Volume.SpherePosition;
+                Vector3 dir = to - at;
+                if (dir.Length >= MiningPlazaCrates.BlastRadius) continue;
+                CollisionResult discard = default;
+                if (CollisionDetection.CheckBetweenPoints(at, to, TestFlags.Beams, _scene, ref discard)) continue;
+                p.TakeDamage(damage, DamageFlags.NoDmgInvuln, dir.LengthSquared > 1e-6f ? dir.Normalized() : null, by);
+            }
+        }
+
         void Restore()
         {
             Up = true;
@@ -376,13 +443,14 @@ namespace MphRecomp.Arenas
         int _netBreaks = -1;
         public void NetApply(bool up, bool hit, int breaks)
         {
+            bool first = _netBreaks < 0;
             if (_netBreaks >= 0 && breaks != _netBreaks && Up) Break(null);
             _netBreaks = breaks;
             Breaks = breaks;
             if (up && !Up) Restore();
             else if (!up && Up)
             {
-                Break(null);
+                Break(null, live: !first);
                 Breaks = breaks;
             }
             // (the host sends its flash, several frames long: a new hit is its rising edge)

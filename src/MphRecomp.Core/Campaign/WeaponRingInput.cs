@@ -32,6 +32,32 @@ namespace MphRecomp.Campaign
         // DS's touch icon equips it). BeamType.None otherwise
         public BeamType CentrePick { get; private set; } = BeamType.None;
 
+        // POWER BEAM IN RING CENTRE (owner 2026-11-30; RecompSettings.RingPowerCentre, set by the app): the middle is the
+        // Power Beam, the default pick (let go with nothing picked = the Power Beam), and a held Omega Cannon (the
+        // Oubliette's pickup) has its own sector straight up (MphRead PlayerWeaponRing.RingDrawAngle draws the same layout).
+        // Input-side only: the sim gets the usual slot directions, and the Power Beam / Omega Cannon as SelectWeapon
+        public bool PowerCentre { get; set; }
+
+        // the Omega Cannon's top sector (a pick, and the touch tap on it)
+        public const int OmegaSector = -3;
+
+        // the ring's pick right now is the Omega Cannon's top sector (MphRead lights it: PlayerEntity.HostRingOmegaPicked)
+        public bool OmegaPicked => _open && _sector == OmegaSector;
+
+        // the ring has the Omega Cannon at its top for this player
+        public bool OmegaTop(PlayerEntity player) => PowerCentre && player.HostRingOmegaShown;
+
+        // a direction's slot on the Omega Cannon's layout: slots + 1 even sectors clockwise from straight up, the Omega
+        // Cannon's first (OmegaSector), then the slots in their usual clockwise order
+        public static int LayoutSector(Vector2 dir)
+        {
+            int slots = PlayerEntity.WeaponSlotCount;
+            float clockwiseFromUp = MphRead.DetMathF.Atan2(dir.X, dir.Y) * 180 / System.MathF.PI;
+            float width = 360f / (slots + 1);
+            int k = System.Math.Min(slots, (int)(((clockwiseFromUp + 360 + width / 2) % 360) / width));
+            return k == 0 ? OmegaSector : PlayerEntity.RingOrder(slots)[k - 1];
+        }
+
         // one sim step of the button itself (before Step): true while the ring is open (held HoldFrames or longer).
         // `zoom` is true on the step a tap is let go with a weapon that zooms equipped: send CampaignButtons.Zoom for that
         // one step (MphRead toggles the zoom on its press). `tapZooms` = this press shares its button with zoom (the
@@ -62,7 +88,8 @@ namespace MphRecomp.Campaign
         }
 
         // one sim step: `open` = the weapon menu button is held, `stick` = the right stick (+X right, +Y up), `tap` = a slot
-        // tapped on the ring this step (the touch controls; -1 = its middle, which drops the pick; -2 = none). Returns the
+        // tapped on the ring this step (the touch controls; -1 = its middle, which drops the pick; -2 = none; OmegaSector = the
+        // Omega Cannon's top sector). Returns the
         // direction to send as CampaignInput.WeaponWheel (zero = nothing picked).
         public Vector2 Step(bool open, Vector2 stick, PlayerEntity player, int tap = -2)
         {
@@ -76,11 +103,12 @@ namespace MphRecomp.Campaign
                 }
                 _open = true;
                 StickAimHeld = false;
+                bool omegaTop = OmegaTop(player);
                 if (stick.LengthSquared() > PickRadius * PickRadius)
                 {
-                    int sector = CampaignHost.WheelSector(stick);
+                    int sector = omegaTop ? LayoutSector(stick) : CampaignHost.WheelSector(stick);
                     // a slot you have no weapon for (MphRead greys it) doesn't take the pick away from one you have
-                    if (player.AvailableWeapons[CampaignHost.WheelWeapon(sector)])
+                    if (sector == OmegaSector || player.AvailableWeapons[CampaignHost.WheelWeapon(sector)])
                     {
                         _sector = sector;
                     }
@@ -89,9 +117,17 @@ namespace MphRecomp.Campaign
                 {
                     _sector = -1;
                 }
+                else if (tap == OmegaSector && omegaTop)
+                {
+                    _sector = OmegaSector;
+                }
                 else if (tap >= 0 && player.AvailableWeapons[CampaignHost.WheelWeapon(tap)])
                 {
                     _sector = tap;
+                }
+                if (_sector == OmegaSector && !omegaTop)
+                {
+                    _sector = -1; // (the Omega Cannon went: its sector with it)
                 }
                 return _sector < 0 ? Vector2.Zero : CampaignHost.WheelDirection(_sector);
             }
@@ -99,7 +135,19 @@ namespace MphRecomp.Campaign
             {
                 _open = false;
                 StickAimHeld = leaning;
-                if (_sector < 0 && player.HostRingOmegaShown && player.CurrentWeapon != BeamType.OmegaCannon)
+                if (PowerCentre)
+                {
+                    if (_sector == OmegaSector && player.CurrentWeapon != BeamType.OmegaCannon)
+                    {
+                        CentrePick = BeamType.OmegaCannon;
+                    }
+                    else if (_sector == -1 && player.CurrentWeapon != BeamType.PowerBeam
+                        && player.AvailableWeapons[BeamType.PowerBeam])
+                    {
+                        CentrePick = BeamType.PowerBeam;
+                    }
+                }
+                else if (_sector < 0 && player.HostRingOmegaShown && player.CurrentWeapon != BeamType.OmegaCannon)
                 {
                     CentrePick = BeamType.OmegaCannon;
                 }

@@ -17,12 +17,17 @@ namespace MphRecomp.Arenas
     // map tintUnit reads; the colour stays the uTint uniform) and normalMaps: a normal-mapped material then gets
     // GxShader.Frag's per-pixel bend (channel 0 and the reflection texcoords from the bent normal, GxShader's own
     // uniforms) instead of null. The defaults write exactly the arenas' programs.
+    // suitTint (2026-12-03, the campaign's suit colours): Samus's HD suit in seat colours, GxShader.Frag's uTint.w 11+ path
+    // (its suitc and helpers copied out of GxShader's own text, the colour-group maps, uBaked, the face behind the visor)
+    // with this material's stages written in, so a coloured suit no longer runs the interpreter (+0.8 ms GPU on the PC).
+    // Correct only for uTint.w > 10.5 and no double damage: CampaignSuit picks it only then.
     public static class ArenaGxSpec
     {
-        public static string? Frag(GxShader.Params p, int tintMode = 0, int tintUnit = -1, bool normalMaps = false)
+        public static string? Frag(GxShader.Params p, int tintMode = 0, int tintUnit = -1, bool normalMaps = false, bool suitTint = false)
         {
             bool nmap = p.NmapUnit >= 0;
             if (nmap && !normalMaps || p.NumStages <= 0 || p.NumStages > 8) return null;
+            if (suitTint && (tintMode != 0 || SuitHelpers == null)) return null;
             var sb = new StringBuilder();
             sb.Append("#version 300 es\nprecision highp float;\nprecision highp int;\n");
             sb.Append("in vec4 vChan0; in vec4 vChan1;\nin vec2 vTc0, vTc1, vTc2, vTc3, vTc4, vTc5, vTc6, vTc7;\nout vec4 o;\n");
@@ -31,14 +36,26 @@ namespace MphRecomp.Arenas
             foreach (int u in units) sb.Append($"uniform sampler2D uTex{u};\n");
             sb.Append("uniform vec4 uReg[4]; uniform vec4 uKonst[4]; uniform float uExposure;\n");
             if (tintMode != 0) sb.Append("uniform vec4 uTint;\n");
+            if (suitTint)
+            {
+                sb.Append("uniform vec4 uTint; uniform vec4 uTint2; uniform vec4 uTint3; uniform vec4 uTintHue; uniform vec4 uTintRef; uniform vec4 uTint4;\n");
+                sb.Append("uniform int uClsMask; uniform int uBaked;\n");
+                for (int s = 0; s < p.NumStages; s++)
+                {
+                    int tm = p.Dst[s * 4 + 2];
+                    if (tm >= 0 && tm < 8 && !sb.ToString().Contains($"uniform sampler2D uCls{tm};")) sb.Append($"uniform sampler2D uCls{tm};\n");
+                }
+            }
             // GxShader.Frag's chanPix: only a lit channel 0 with register material and ambient is lit again per pixel
             bool pixChan = nmap && p.ColCtrl[0] == 1 && p.ColCtrl[1] != 1 && p.ColCtrl[2] != 1;
             if (nmap) sb.Append(NmapUniforms(p, pixChan));
+            if (suitTint) sb.Append(SuitHelpers);
             sb.Append("void main(){\n");
             sb.Append("  vec3 c0 = uReg[0].rgb, c1 = uReg[1].rgb, c2 = uReg[2].rgb, c3 = uReg[3].rgb;\n");
             sb.Append("  float a0 = uReg[0].a, a1 = uReg[1].a, a2 = uReg[2].a, a3 = uReg[3].a;\n");
             sb.Append("  vec4 t, r; vec3 xc; float xa;\n");
             if (nmap) sb.Append(Bend(p, pixChan));
+            if (suitTint) sb.Append("  bool anyFs = false, fs = false;\n");
             for (int s = 0; s < p.NumStages; s++)
             {
                 int tm = p.Dst[s * 4 + 2], tc = p.Dst[s * 4 + 3];
@@ -47,8 +64,16 @@ namespace MphRecomp.Arenas
                     ? $"(gPix ? (uTexMtx[{tc}] * vec3(0.5 + 0.5 * gNe.x, 0.5 - 0.5 * gNe.y, 1.0)).xy : vTc{tc})" : $"vTc{tc}";
                 sb.Append(tm >= 0 ? $"  t = texture(uTex{Unit(tm)}, {uv}){Swz(p, ts)};\n" : "  t = vec4(0.0);\n");
                 if (tintMode == 2 && tm >= 0 && tm == tintUnit) sb.Append("  t.rgb = uTint.rgb * max(t.r, max(t.g, t.b));\n");
+                bool suitStage = suitTint && tm >= 0;
+                if (suitStage) sb.Append(SuitStage(p, s, tm, tc, uv));
                 string ras = p.RasChan[s] switch { 0 => nmap ? "ch0" : "vChan0", 1 => "vChan1", _ => "vec4(0.0)" };
-                sb.Append($"  r = {ras}{Swz(p, rs)};\n");
+                if (suitStage)
+                {
+                    // (GxShader: the face's raster colour one flat grey, before the swap)
+                    sb.Append($"  r = {ras};\n  if (fs) r.rgb = mix(r.rgb, vec3(0.6), uTint.w - 11.0);\n  anyFs = anyFs || fs;\n");
+                    if (Swz(p, rs) != "") sb.Append($"  r = r{Swz(p, rs)};\n");
+                }
+                else sb.Append($"  r = {ras}{Swz(p, rs)};\n");
                 string Ci(int k) => k switch
                 {
                     0 => "c0", 1 => "vec3(a0)", 2 => "c1", 3 => "vec3(a1)", 4 => "c2", 5 => "vec3(a2)", 6 => "c3", 7 => "vec3(a3)",
@@ -65,6 +90,8 @@ namespace MphRecomp.Arenas
                 sb.Append($"  c{p.Dst[o] & 3} = xc; a{p.Dst[o + 1] & 3} = xa;\n");
             }
             sb.Append("  float outa = clamp(a0, 0.0, 1.0);\n");
+            // (GxShader: a blended face overlay dropped under a full recolour)
+            if (suitTint && p.Blend) sb.Append("  if (anyFs && uTint.w > 11.5) discard;\n");
             if (p.AlphaTest[3] == 1)
             {
                 string p0 = Cmp(p.AlphaTest[0], p.AlphaRef[0]), p1 = Cmp(p.AlphaTest[1], p.AlphaRef[1]);
@@ -77,8 +104,56 @@ namespace MphRecomp.Arenas
                 sb.Append("  vec3 fc = clamp(c0, 0.0, 1.0);\n  fc = uTint.w < -0.5 ? fc * uTint.rgb : uTint.rgb * max(fc.r, max(fc.g, fc.b));\n");
                 sb.Append($"  o = vec4(fc * uExposure, {(p.Blend ? "outa" : "1.0")});\n}}\n");
             }
+            else if (suitTint)
+            {
+                // (GxShader: under a full recolour a face pixel is the glass's colour, flat and dark)
+                sb.Append("  vec3 fc = clamp(c0, 0.0, 1.0);\n");
+                sb.Append("  if (anyFs && uTint.w > 11.5) { float mf = max(uTint3.r, max(uTint3.g, uTint3.b)); fc = min(uTint3.rgb * (0.2 / max(mf, 0.01)), vec3(1.0)); }\n");
+                sb.Append($"  o = vec4(fc * uExposure, {(p.Blend ? "outa" : "1.0")});\n}}\n");
+            }
             else sb.Append($"  o = vec4(clamp(c0, 0.0, 1.0) * uExposure, {(p.Blend ? "outa" : "1.0")});\n}}\n");
             return sb.ToString();
+        }
+
+        // GxShader.Frag's per-stage suit recolour (uTint.w > 10.5 && tm >= 0) for stage s: its colour-group map texel, the
+        // env-map rule, ro from this stage's inputs, the texel recoloured unless its texture is baked (CampaignSuit.Bake)
+        static string SuitStage(GxShader.Params p, int s, int tm, int tc, string uv)
+        {
+            int o = s * 4;
+            bool ras = false, reg = p.Dst[o] != 0;
+            for (int k = 0; k < 4; k++)
+            {
+                int c = p.Cabcd[o + k];
+                ras |= c == 10;
+                reg |= c >= 2 && c <= 7;
+            }
+            int ro = ras ? 0 : reg ? 1 : 2;
+            string kk = tm < 8 ? $"((uClsMask >> {tm}) & 1) == 0 ? vec4(-1.0) : texture(uCls{tm}, {uv})" : "vec4(-1.0)";
+            var sb = new StringBuilder();
+            sb.Append("  fs = false;\n");
+            sb.Append($"  if (uTint.w > 10.5) {{ vec4 kk = {kk};\n");
+            // (an env-mapped stage only when its texture is shifted whole: the Dark Suit visor)
+            if (p.TgMode[tc] != 0) sb.Append("    if (kk.a > 0.5 && kk.b > 0.5 && kk.r > 0.008 && kk.r < 0.016 && kk.g < 0.002) {\n");
+            sb.Append("    fs = kk.r > kk.a + 0.5;\n");
+            sb.Append($"    if (((uBaked >> {tm}) & 1) == 0) t.rgb = mix(t.rgb, suitc(t.rgb, smpB(uTex{Unit(tm)}, {uv}).rgb, kk, {ro}), uTint.w - 11.0);\n");
+            if (p.TgMode[tc] != 0) sb.Append("    }\n");
+            sb.Append("  }\n");
+            return sb.ToString();
+        }
+
+        // GxShader.Frag's tHue, tHd, smpB and suitc, as its text has them (null: not found, no suit programs)
+        static readonly string? SuitHelpers = CutSuitHelpers();
+        static string? CutSuitHelpers()
+        {
+            string f = GxShader.Frag;
+            string? Cut(string from, string to)
+            {
+                int a = f.IndexOf(from, System.StringComparison.Ordinal);
+                int b = a < 0 ? -1 : f.IndexOf(to, a, System.StringComparison.Ordinal);
+                return b < 0 ? null : f[a..b];
+            }
+            string? hue = Cut("float tHue(", "vec3 tSyl("), blur = Cut("vec4 smpB(", "vec4 smpL("), suitc = Cut("vec3 suitc(", "void main(){");
+            return hue == null || blur == null || suitc == null ? null : hue + blur + suitc;
         }
 
         // a normal-mapped material's extra inputs, declared as GxShader declares them (shared with its Vert)

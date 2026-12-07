@@ -271,7 +271,9 @@ namespace MphRead
     {
         None,
         Orange,
-        Green
+        Green,
+        Blue,  // recomp: 3rd and 4th teams (SecondHunt issue 18, owner 2026-12-03: 4 teams of 2)
+        Purple
     }
 
     public enum BillboardMode : byte

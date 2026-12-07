@@ -1,0 +1,10 @@
+# Daily at 12:00 UTC (6 am US Central): outside the busy hours (about 21:00-03:00 UTC).
+[Unit]
+Description=Daily Second Hunt capacity watch
+
+[Timer]
+OnCalendar=*-*-* 12:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -147,7 +147,16 @@ namespace MphRecomp.Campaign
             RetroParticleSystem? parent)
         {
             _lib = lib; _part = part; Id = id; Transform = transform; Follow = follow; _rand = rand; _parent = parent;
+            // the elements read each frame or each particle, looked up once (a part's properties are set at load; string
+            // lookups per particle were a share of the Splinter's effects cost on the Odin, 2026-11-28)
+            _psts = part["PSTS"]; _pslt = part["PSLT"]; _grte = part["GRTE"]; _maxp = part["MAXP"];
+            _size = part["SIZE"]; _colr = part["COLR"]; _rota = part["ROTA"]; _leng = part["LENG"]; _widt = part["WIDT"];
+            _mods = new Part.Elem?[ModTags.Length];
+            for (int i = 0; i < ModTags.Length; i++) _mods[i] = part[ModTags[i]];
         }
+
+        readonly Part.Elem? _psts, _pslt, _grte, _maxp, _size, _colr, _rota, _leng, _widt;
+        readonly Part.Elem?[] _mods;
 
         // the owner stops emission (the event's frames are up); children stop with it
         public bool Emitting
@@ -183,7 +192,7 @@ namespace MphRecomp.Campaign
                 {
                     if (s.Frame >= _frame) return false;
                 }
-                int pslt = SysInt("PSLT", Int32.MaxValue);
+                int pslt = SysInt(_pslt, Int32.MaxValue);
                 // Prime 1: the IDTS children start on frame PSLT
                 if (P1 && _part["IDTS"] is Part.Elem idts && idts.Id != 0 && _frame <= pslt) return false;
                 return _frame >= pslt;
@@ -194,12 +203,13 @@ namespace MphRecomp.Campaign
         // these frames and scale by their own PSTS)
         public void Step()
         {
-            if (_part["PSTS"] == null)
+            _version++;
+            if (_psts == null)
             {
                 StepFrame();
                 return;
             }
-            _timeAcc += Math.Max(0, SysReal("PSTS", 1));
+            _timeAcc += Math.Max(0, SysReal(_psts, 1));
             while (_timeAcc > 0.9999f)
             {
                 _timeAcc -= 1;
@@ -243,12 +253,12 @@ namespace MphRecomp.Campaign
                 p.PrevPos = p.Pos;
                 p.Pos += p.Vel;
             }
-            if (Emitting && _frame < SysInt("PSLT", Int32.MaxValue))
+            if (Emitting && _frame < SysInt(_pslt, Int32.MaxValue))
             {
-                _remainder += SysReal("GRTE", 1);
+                _remainder += SysReal(_grte, 1);
                 int n = (int)MathF.Floor(_remainder);
                 _remainder -= n;
-                int max = SysInt("MAXP", 256);
+                int max = SysInt(_maxp, 256);
                 for (int i = 0; i < n && _live.Count < max; i++) Emit();
             }
             foreach (RetroParticleSystem k in _kids) k.Step();
@@ -349,7 +359,8 @@ namespace MphRecomp.Campaign
         // places itself (Corruption's PhazonBallContactPoints has no rate of its own and takes its life from code)
         public void EmitAt(Vector3 at, int life)
         {
-            if (_live.Count >= SysInt("MAXP", 256)) return;
+            _version++;
+            if (_live.Count >= SysInt(_maxp, 256)) return;
             Particle p = NewParticle();
             p.Pos = p.PrevPos = at;
             p.Life = Math.Max(1, life);
@@ -388,9 +399,9 @@ namespace MphRecomp.Campaign
             Vector3 d = Vector3.Zero;
             Ctx c = Of(p);
             Matrix4? inv = null;
-            foreach (string tag in ModTags)
+            foreach (Part.Elem? mod in _mods)
             {
-                Part.Elem? m = _part[tag];
+                Part.Elem? m = mod;
                 if (m == null) continue;
                 // CHAN (CMVETimeChain): the first until the switch frame, then the second
                 for (int n = 0; Retro && m != null && m.Kind == "CHAN" && n < 8; n++) m = c.Frame < EvalInt(m.Kid(2), c, 0) ? m.Kid(0) : m.Kid(1);
@@ -469,6 +480,33 @@ namespace MphRecomp.Campaign
             return false;
         }
 
+        // Collect, or what the last one gave when nothing could change it: no Step or EmitAt since, the same Transform,
+        // and that Collect drew no random number (its value of a RAND would be drawn again). So a second draw between two
+        // steps (the Odin draws 120 Hz, the effects step at 60) adds exactly what Collect would, without working each
+        // particle out again (the Splinter's effects, 2026-11-28: half their draw cost there)
+        public void CollectAgain(List<RetroBillboard> into)
+        {
+            if (_againOk && _againVersion == _version && _againTransform == Transform)
+            {
+                into.AddRange(_again);
+                return;
+            }
+            int from = into.Count;
+            long rolls = t_rolls;
+            Collect(into);
+            _againOk = t_rolls == rolls;
+            _again.Clear();
+            if (!_againOk) return;
+            for (int i = from; i < into.Count; i++) _again.Add(into[i]);
+            _againVersion = _version;
+            _againTransform = Transform;
+        }
+
+        readonly List<RetroBillboard> _again = new();
+        bool _againOk;
+        int _version, _againVersion;
+        Matrix4 _againTransform;
+
         // the billboards to draw this frame (children included)
         public void Collect(List<RetroBillboard> into)
         {
@@ -495,9 +533,9 @@ namespace MphRecomp.Campaign
                 foreach (Particle p in _live)
                 {
                     var c = Of(p);
-                    float size = line ? 0 : EvalReal(_part["SIZE"], c, 0.1f);
+                    float size = line ? 0 : EvalReal(_size, c, 0.1f);
                     if (!line && size <= 0.0005f) continue;
-                    Vector4 col = EvalColor(_part["COLR"], c);
+                    Vector4 col = EvalColor(_colr, c);
                     if (col.W <= 0.002f) continue;
                     Vector3 pos = Follow ? Vector3.TransformPosition(p.Pos, Transform) : p.Pos;
                     if (pofsE != null) pos += Vector3.TransformVector(EvalVec(pofsE, c), Transform);
@@ -505,12 +543,12 @@ namespace MphRecomp.Campaign
                     {
                         Vector3 d = p.Pos - p.PrevPos;
                         if (_part.Flag("FXLL") && d.LengthSquared > 1e-12f) d.Normalize();
-                        d *= EvalReal(_part["LENG"], c, 1);
+                        d *= EvalReal(_leng, c, 1);
                         into.Add(new RetroBillboard
                         {
                             Position = pos,
                             LineEnd = pos + (Follow ? Vector3.TransformVector(d, Transform) : d),
-                            LineWidthPx = MathF.Max(0.01f, EvalReal(_part["WIDT"], c, 1)),
+                            LineWidthPx = MathF.Max(0.01f, EvalReal(_widt, c, 1)),
                             Color = col,
                             Texture = tex.Id,
                             Uv = tiles > 0 ? Flipbook(p.Age, tilesX, tiles, tileSize, stride, Cycle(tex, c, cycle), loop)
@@ -535,10 +573,10 @@ namespace MphRecomp.Campaign
                     into.Add(new RetroBillboard
                     {
                         Fore = fore,
-                        Width = oriented && _part["ROTA"] != null ? EvalReal(_part["ROTA"], c, 1) : 1,
+                        Width = oriented && _rota != null ? EvalReal(_rota, c, 1) : 1,
                         Position = pos,
                         Size = size * scale,
-                        Rotation = EvalReal(_part["ROTA"], c, 0),
+                        Rotation = EvalReal(_rota, c, 0),
                         Color = col,
                         Texture = tex.Id,
                         Uv = tiles > 0 ? Flipbook(p.Age, tilesX, tiles, tileSize, stride, Cycle(tex, c, cycle), loop)
@@ -745,10 +783,27 @@ namespace MphRecomp.Campaign
         // Prime 1 effects in a library that asks for Retro's rules (RetroParticles.Prime1Rules)
         bool P1 => !_part.Echoes && !_part.Mp3 && _lib.Prime1Rules;
 
-        float Rnd() => (float)_rand.NextDouble();
+        float Rnd()
+        {
+            t_rolls++;
+            return (float)_rand.NextDouble();
+        }
+
+        // IRND's draw, kept by the particle for its life (KeepInitial): not drawn again by the next Collect, so it doesn't
+        // count against CollectAgain (a system-level one isn't kept: it does)
+        float RndKept(Ctx c)
+        {
+            if (c.P == null) t_rolls++;
+            return (float)_rand.NextDouble();
+        }
+
+        // the random draws on this thread that a Collect would make again (CollectAgain: one that made none can be reused)
+        [ThreadStatic] static long t_rolls;
 
         int SysInt(string tag, int dflt) => EvalInt(_part[tag], new Ctx(null, _frame, 1), dflt);
         float SysReal(string tag, float dflt) => EvalReal(_part[tag], new Ctx(null, _frame, 1), dflt);
+        int SysInt(Part.Elem? e, int dflt) => EvalInt(e, new Ctx(null, _frame, 1), dflt);
+        float SysReal(Part.Elem? e, float dflt) => EvalReal(e, new Ctx(null, _frame, 1), dflt);
 
         static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
@@ -801,6 +856,7 @@ namespace MphRecomp.Campaign
         int EvalInt(Part.Elem? e, Ctx c, int dflt)
         {
             if (e == null) return dflt;
+            if (e.Kind == "CNST") return e.I; // (the commonest kind ahead of the switch's string hash; the same as its case)
             switch (e.Kind)
             {
                 case "CNST": return e.I;
@@ -809,7 +865,7 @@ namespace MphRecomp.Campaign
                 case "IRND":
                 {
                     int a = EvalInt(e.Kid(0), c, 0), b = EvalInt(e.Kid(1), c, 0);
-                    return (int)(HasInitial(e, c, out float iv) ? iv : KeepInitial(e, c, a + (int)(Rnd() * (b - a + 1))));
+                    return (int)(HasInitial(e, c, out float iv) ? iv : KeepInitial(e, c, a + (int)(RndKept(c) * (b - a + 1))));
                 }
                 case "ADD_": return EvalInt(e.Kid(0), c, 0) + EvalInt(e.Kid(1), c, 0);
                 case "SUB_": return EvalInt(e.Kid(0), c, 0) - EvalInt(e.Kid(1), c, 0);
@@ -831,6 +887,7 @@ namespace MphRecomp.Campaign
         float EvalReal(Part.Elem? e, Ctx c, float dflt)
         {
             if (e == null) return dflt;
+            if (e.Kind == "CNST") return e.F; // (as EvalInt's)
             switch (e.Kind)
             {
                 case "CNST": return e.F;
@@ -839,7 +896,7 @@ namespace MphRecomp.Campaign
                 case "IRND":
                 {
                     float a = EvalReal(e.Kid(0), c, 0), b = EvalReal(e.Kid(1), c, 0);
-                    return HasInitial(e, c, out float iv) ? iv : KeepInitial(e, c, Lerp(a, b, Rnd()));
+                    return HasInitial(e, c, out float iv) ? iv : KeepInitial(e, c, Lerp(a, b, RndKept(c)));
                 }
                 case "LFTW": case "ISWT":
                     return Lerp(EvalReal(e.Kid(0), c, 0), EvalReal(e.Kid(1), c, 0), Math.Min(1f, c.Frame / (float)Math.Max(1, c.Life)));
@@ -879,6 +936,7 @@ namespace MphRecomp.Campaign
         Vector3 EvalVec(Part.Elem? e, Ctx c)
         {
             if (e == null) return Vector3.Zero;
+            if (e.Kind == "CNST") return new Vector3(EvalReal(e.Kid(0), c, 0), EvalReal(e.Kid(1), c, 0), EvalReal(e.Kid(2), c, 0)); // (as EvalInt's)
             switch (e.Kind)
             {
                 case "CNST": return new Vector3(EvalReal(e.Kid(0), c, 0), EvalReal(e.Kid(1), c, 0), EvalReal(e.Kid(2), c, 0));
@@ -933,6 +991,8 @@ namespace MphRecomp.Campaign
         Vector4 EvalColor(Part.Elem? e, Ctx c)
         {
             if (e == null) return Vector4.One;
+            if (e.Kind == "CNST") // (as EvalInt's)
+                return new Vector4(EvalReal(e.Kid(0), c, 0), EvalReal(e.Kid(1), c, 0), EvalReal(e.Kid(2), c, 0), EvalReal(e.Kid(3), c, 0));
             switch (e.Kind)
             {
                 case "CNST":

@@ -528,11 +528,20 @@ namespace MphRead
         public static readonly Vector3 EmissionOrange = GetColor(0x14F0);
         public static readonly Vector3 EmissionGreen = GetColor(0x1565);
         public static readonly Vector3 EmissionGray = GetColor(0x35AD);
-        public static readonly ColorRgb[] TeamColors = new ColorRgb[2]
+        // recomp: the 3rd/4th teams (SecondHunt issue 18, 2026-12-03): ours, made like MPH's orange/green ones
+        public static readonly Vector3 EmissionBlue = GetColor(0x40E5); // (5, 7, 16)
+        public static readonly Vector3 EmissionPurple = GetColor(0x2C90); // (16, 4, 11): the 4th team, now pink (owner 2026-12-05; was purple 0x40AC)
+        public static readonly ColorRgb[] TeamColors = new ColorRgb[4]
         {
             new ColorRgb(31, 19, 0), // orange
-            new ColorRgb(0, 31, 0)   // green
+            new ColorRgb(0, 31, 0),  // green
+            new ColorRgb(4, 14, 31), // recomp: blue
+            new ColorRgb(31, 8, 22)  // recomp: pink (2026-12-05, was purple 24,6,31)
         };
+
+        // the HUD's team colour (GAME OVER scoreboard team lines): MPH's orange 0x23F / green 0x2BEA, then ours
+        public static readonly ushort[] TeamHudColors = { 0x23F, 0x2BEA, 0x7E4A, 0x595F }; // (4th: pink 2026-12-05, was purple 0x7D58)
+        public static uint TeamHudColor(int team) => TeamHudColors[team is >= 0 and < 4 ? team : 1];
 
         public static readonly Vector3 OctolithLight1Vector = new Vector3(0, 0.3005371f, -0.5f);
         public static readonly Vector3 OctolithLight2Vector = new Vector3(0, 0, -0.5f);

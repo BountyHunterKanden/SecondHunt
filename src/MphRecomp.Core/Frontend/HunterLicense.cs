@@ -222,6 +222,14 @@ namespace MphRecomp.Frontend
         // from what's left. The name stays. Returns a log line (null: no import to undo).
         public string? UndoImport()
         {
+            ServerNumbers before = OnlineNumbers();
+            string? undone = UndoImportCore();
+            AddRankChange(before); // (server 0.13.1: the change goes to the server's copy too, HunterLicense.ServerRank.cs)
+            return undone;
+        }
+
+        private string? UndoImportCore()
+        {
             if (Imported is not LicenseImport r) return null;
             static int Sub(int v, int n) => Math.Max(0, v - n);
             WifiWins = Sub(WifiWins, r.WifiWins);
@@ -271,7 +279,8 @@ namespace MphRecomp.Frontend
 
         public string ImportCart(MphRecomp.Campaign.CartUnlocks cart, bool name, bool merge, string save = "")
         {
-            string? undone = UndoImport();
+            ServerNumbers onlineBefore = OnlineNumbers(); // (server 0.13.1: the import's change goes to the server's copy too)
+            string? undone = UndoImportCore();
             MphRecomp.Campaign.CartLicense c = cart.License ?? new();
             static int Add(int v, int n) => (int)Math.Min((long)v + n, Int32.MaxValue - 1);
             int pointsBefore = merge ? RankPoints : 0;
@@ -362,6 +371,7 @@ namespace MphRecomp.Frontend
                 AddedBeat = BeatGame && !beatBefore, AddedCompleted = Completed && !completedBefore,
                 AddedArenas = Arenas & ~arenasBefore, AddedHunters = Hunters & ~huntersBefore,
             };
+            AddRankChange(onlineBefore);
             return (undone != null ? undone + "; " : "") + $"{(merge ? "merged" : "replaced")}{(name ? ", name " + Name : "")}: rank {RankLevel} ({RankPoints} pts), "
                 + $"{Wins}/{Matches} wins/matches, beaten {BeatGame}, 100% {Completed}, arenas 0x{Arenas:X}, hunters 0x{Hunters:X}";
         }
@@ -462,6 +472,7 @@ namespace MphRecomp.Frontend
         {
             static int Add(int v, int n = 1) => (int)Math.Min((long)v + n, Int32.MaxValue - 1);
             bool wifi = m.Wifi;
+            ServerNumbers onlineBefore = OnlineNumbers(); // (server 0.13.1: this match's change goes to the server's copy too)
             if (kills != null)
             {
                 BipedKills = Add(BipedKills, kills.Biped);
@@ -580,7 +591,9 @@ namespace MphRecomp.Frontend
             if (m.Others.Count + 1 >= 4) Open(HeadShotArena); // vanilla: a 4-player match (P8: 5-8 count as the 4-player value)
             if (wifi || LocalMatches >= 40) Open(StasisBunkerArena);
             // ranking points (0x02056928): against every other human not on the local player's team, by both levels; a
-            // better place gains, a worse one loses, the same nothing; then the level from the points
+            // better place gains, a worse one loses, the same nothing; then the level from the points. LAN and online alike,
+            // as vanilla (owner 2026-12-03: "I want to have it be whatever vanilla mph is for now", replacing 11-28's "online
+            // only"); a hub that keeps the rank gets the change (AddRankChange, HunterLicense.ServerRank.cs)
             int level = Math.Clamp(RankLevel, 0, 4), points = RankPoints;
             foreach (Opponent o in m.Others)
             {
@@ -591,6 +604,7 @@ namespace MphRecomp.Frontend
             }
             RankPoints = points;
             RankLevel = RankThresholds.Count(t => points >= t);
+            AddRankChange(onlineBefore);
             for (int b = 0; b < 9; b++)
             {
                 if (WeaponKills[b] > WeaponKills[FavoriteWeapon]) FavoriteWeapon = b;
@@ -612,11 +626,13 @@ namespace MphRecomp.Frontend
         public int ChargeQuitPenalty()
         {
             if (PendingLosses.Length == 0) return 0;
+            ServerNumbers before = OnlineNumbers();
             int level = Math.Clamp(RankLevel, 0, 4), points = RankPoints;
             foreach (int o in PendingLosses) points = Math.Max(points - RankTable[level, Math.Clamp(o, 0, 4)].Loss, 0);
             int lost = RankPoints - points;
             RankPoints = points;
             RankLevel = RankThresholds.Count(t => points >= t);
+            AddRankChange(before); // (server 0.13.1: sent with the next upload, HunterLicense.ServerRank.cs)
             ClearQuitPenalty();
             return lost;
         }
@@ -707,6 +723,9 @@ namespace MphRecomp.Frontend
             license.ArenaWins ??= new();
             license.ArenaMatches ??= new();
             license.PendingLosses = (license.PendingLosses ?? Array.Empty<int>()).Where(l => l is >= 0 and <= 4).Take(7).ToArray();
+            license.UnsentRank = (license.UnsentRank ?? new()).Where(e => e != null && !string.IsNullOrEmpty(e.Id) && e.Id.Length <= 64
+                && double.IsFinite(e.Seconds)).ToList();
+            license.FoldRank();
             license.FavoriteHunter = Math.Clamp(license.FavoriteHunter, 0, 6);
             license.CharacterMatches ??= new();
             // a file from before 2026-11-18 may have a favourite that only led with its characters' matches

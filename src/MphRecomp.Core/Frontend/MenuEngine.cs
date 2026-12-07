@@ -146,6 +146,7 @@ namespace MphRecomp.Frontend
             _exitFrames = 0;
             _focus = -1;
             _transforms.Clear();
+            _hues.Clear();
             _items = new ItemRuntime[Page.Items.Count];
             for (int i = 0; i < _items.Length; i++)
             {
@@ -426,6 +427,81 @@ namespace MphRecomp.Frontend
             => _transforms[item] = (scale, pivotX, pivotY, dx, dy);
 
         public void ClearItemTransform(int item) => _transforms.Remove(item);
+
+        // Ours too (SecondHunt issue 18, 2026-12-03: the lobby's 3rd/4th team pieces, MPH's orange one turned blue / purple):
+        // an item drawn with its colours' hue turned so its own main hue lands on `hue` (degrees), its textures as turned
+        // copies (made once, kept in the texture cache), its vertex colours turned the same. Cleared when a page is entered.
+        private readonly Dictionary<int, float> _hues = new();
+        private readonly Dictionary<(int Texture, int Hue), int> _hueTextures = new();
+
+        public void SetItemHue(int item, float hue) => _hues[item] = hue;
+
+        public void ClearItemHue(int item) => _hues.Remove(item);
+
+        private void HueTris(int item, List<WidgetTri> tris, int start)
+        {
+            if (!_hues.TryGetValue(item, out float hue)) return;
+            for (int t = start; t < tris.Count; t++)
+            {
+                WidgetTri tri = tris[t];
+                if (tri.TextureId >= 0) tri.TextureId = HueTexture(tri.TextureId, (int)hue);
+                tri.A = HueVertex(tri.A, hue); tri.B = HueVertex(tri.B, hue); tri.C = HueVertex(tri.C, hue);
+                tris[t] = tri;
+            }
+        }
+
+        private int HueTexture(int id, int hue)
+        {
+            if (_hueTextures.TryGetValue((id, hue), out int done)) return done;
+            UiTexture src = Widgets.Textures[id];
+            byte[] px = src.Rgba;
+            // the texture's own main hue: the saturation-weighted mean of its coloured texels
+            float x = 0, y = 0;
+            for (int i = 0; i + 3 < px.Length; i += 4)
+            {
+                if (px[i + 3] == 0) continue;
+                (float h, float sat, _) = Hsv(px[i] / 255f, px[i + 1] / 255f, px[i + 2] / 255f);
+                if (sat < 0.2f) continue;
+                x += sat * MathF.Cos(h * MathF.PI / 180);
+                y += sat * MathF.Sin(h * MathF.PI / 180);
+            }
+            float turn = x == 0 && y == 0 ? 0 : hue - MathF.Atan2(y, x) * 180 / MathF.PI;
+            UiTexture made = Widgets.Textures.GetOrAdd($"{src.Key}#hue{hue}", () =>
+            {
+                byte[] o = (byte[])px.Clone();
+                for (int i = 0; i + 3 < o.Length; i += 4)
+                {
+                    (float h, float sat, float v) = Hsv(o[i] / 255f, o[i + 1] / 255f, o[i + 2] / 255f);
+                    (float r, float g, float b) = Rgb((h + turn + 720) % 360, sat, v);
+                    o[i] = (byte)MathF.Round(r * 255); o[i + 1] = (byte)MathF.Round(g * 255); o[i + 2] = (byte)MathF.Round(b * 255);
+                }
+                return (src.Width, src.Height, o);
+            });
+            _hueTextures[(id, hue)] = made.Id;
+            return made.Id;
+        }
+
+        private static UiVertex HueVertex(UiVertex v, float hue)
+        {
+            (float h, float s, float val) = Hsv(v.R, v.G, v.B);
+            if (s < 0.2f) return v; // (white / grey vertex colours: the texture carries the colour)
+            (v.R, v.G, v.B) = Rgb(hue, s, val);
+            return v;
+        }
+
+        private static (float H, float S, float V) Hsv(float r, float g, float b)
+        {
+            float max = MathF.Max(r, MathF.Max(g, b)), min = MathF.Min(r, MathF.Min(g, b)), d = max - min;
+            float h = d == 0 ? 0 : max == r ? 60 * (((g - b) / d + 6) % 6) : max == g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+            return (h, max == 0 ? 0 : d / max, max);
+        }
+
+        private static (float R, float G, float B) Rgb(float h, float s, float v)
+        {
+            float c = v * s, hh = h / 60, x = c * (1 - MathF.Abs(hh % 2 - 1)), m = v - c;
+            (float r, float g, float b) = (int)hh switch { 0 => (c, x, 0f), 1 => (x, c, 0f), 2 => (0f, c, x), 3 => (0f, x, c), 4 => (x, 0f, c), _ => (c, 0f, x) };
+            return (r + m, g + m, b + m);
+        }
 
         // an item's triangles (from `start` on) placed as Collect places them
         public void TransformTris(int item, List<WidgetTri> tris, int start)
@@ -849,6 +925,7 @@ namespace MphRecomp.Frontend
                     }
                 }
                 TransformTris(i, output, first);
+                HueTris(i, output, first);
                 for (int t = first; t < output.Count; t++)
                 {
                     WidgetTri tri = output[t];

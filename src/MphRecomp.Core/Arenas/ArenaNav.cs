@@ -11,7 +11,13 @@ namespace MphRecomp.Arenas
     {
         const float Cell = 4;
         readonly Vector3[] _a, _b, _c, _n;
-        readonly Dictionary<(int, int), List<int>> _grid = new();
+        // (owner 12-03, the Odin's import still 40 s at bot navigation): the grid flat, cell (x, z) at (x - _x0) * _nz +
+        // (z - _z0), its triangles _cellTris[_cellStart[c] .. _cellStart[c + 1]) in the old order (ascending); and each
+        // triangle's box, a hair wider, so a cast skips the ones it can't touch before the full test (same hits, same order)
+        readonly int _x0, _z0, _nx, _nz;
+        readonly int[] _cellStart, _cellTris;
+        readonly float[] _loX, _loY, _loZ, _hiX, _hiY, _hiZ;
+        const float BoxPad = 1e-3f;
 
         public int TriangleCount => _a.Length;
         public Vector3 Min { get; }
@@ -21,6 +27,7 @@ namespace MphRecomp.Arenas
         {
             int n = tris.Count;
             _a = new Vector3[n]; _b = new Vector3[n]; _c = new Vector3[n]; _n = new Vector3[n];
+            _loX = new float[n]; _loY = new float[n]; _loZ = new float[n]; _hiX = new float[n]; _hiY = new float[n]; _hiZ = new float[n];
             var min = new Vector3(float.MaxValue); var max = new Vector3(float.MinValue);
             for (int i = 0; i < n; i++)
             {
@@ -29,19 +36,51 @@ namespace MphRecomp.Arenas
                 _n[i] = Vector3.Cross(b - a, c - a).Normalized();
                 Vector3 lo = Vector3.ComponentMin(a, Vector3.ComponentMin(b, c)), hi = Vector3.ComponentMax(a, Vector3.ComponentMax(b, c));
                 min = Vector3.ComponentMin(min, lo); max = Vector3.ComponentMax(max, hi);
-                for (int x = Key(lo.X); x <= Key(hi.X); x++)
-                {
-                    for (int z = Key(lo.Z); z <= Key(hi.Z); z++)
-                    {
-                        if (!_grid.TryGetValue((x, z), out List<int>? list)) _grid[(x, z)] = list = new List<int>();
-                        list.Add(i);
-                    }
-                }
+                _loX[i] = lo.X - BoxPad; _loY[i] = lo.Y - BoxPad; _loZ[i] = lo.Z - BoxPad;
+                _hiX[i] = hi.X + BoxPad; _hiY[i] = hi.Y + BoxPad; _hiZ[i] = hi.Z + BoxPad;
             }
             Min = min; Max = max;
+            if (n == 0)
+            {
+                _nx = _nz = 0;
+                _cellStart = new int[1];
+                _cellTris = Array.Empty<int>();
+                return;
+            }
+            _x0 = Key(min.X); _z0 = Key(min.Z);
+            _nx = Key(max.X) - _x0 + 1; _nz = Key(max.Z) - _z0 + 1;
+            // each triangle in every cell its box covers, as before: counted, then filled in ascending order
+            var count = new int[_nx * _nz + 1];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 a = _a[i], b = _b[i], c = _c[i];
+                    Vector3 lo = Vector3.ComponentMin(a, Vector3.ComponentMin(b, c)), hi = Vector3.ComponentMax(a, Vector3.ComponentMax(b, c));
+                    for (int x = Key(lo.X); x <= Key(hi.X); x++)
+                    {
+                        for (int z = Key(lo.Z); z <= Key(hi.Z); z++)
+                        {
+                            int cell = (x - _x0) * _nz + (z - _z0);
+                            if (pass == 0) count[cell + 1]++;
+                            else _cellTris![count[cell]++] = i;
+                        }
+                    }
+                }
+                if (pass == 0)
+                {
+                    for (int k = 1; k < count.Length; k++) count[k] += count[k - 1];
+                    _cellStart = (int[])count.Clone();
+                    _cellTris = new int[count[^1]];
+                }
+            }
+            _cellStart ??= new int[1];
+            _cellTris ??= Array.Empty<int>();
         }
 
         static int Key(float v) => (int)MathF.Floor(v / Cell);
+        [ThreadStatic] static int[]? _seen;
+        [ThreadStatic] static int _stamp;
 
         // first hit along from -> to: (t in 0..1, triangle normal), or null
         public (float T, Vector3 Normal)? Cast(Vector3 from, Vector3 to)
@@ -49,18 +88,40 @@ namespace MphRecomp.Arenas
             Vector3 d = to - from;
             Vector3 lo = Vector3.ComponentMin(from, to), hi = Vector3.ComponentMax(from, to);
             float best = float.MaxValue; Vector3 bestN = default;
-            HashSet<int>? seen = null;
             int x0 = Key(lo.X), x1 = Key(hi.X), z0 = Key(lo.Z), z1 = Key(hi.Z);
             bool many = (x1 - x0 + 1) * (z1 - z0 + 1) > 1;
-            if (many) seen = new HashSet<int>();
-            for (int x = x0; x <= x1; x++)
+            // (cells off the grid hold nothing)
+            int cx0 = Math.Max(x0, _x0), cx1 = Math.Min(x1, _x0 + _nx - 1), cz0 = Math.Max(z0, _z0), cz1 = Math.Min(z1, _z0 + _nz - 1);
+            // a triangle in several cells is tested once: marked with this cast's stamp in the thread's own array (was a new
+            // HashSet a cast; owner 12-02, the bot scan's 7 GB of garbage hitched the menu during an import)
+            int[]? seen = null;
+            int stamp = 0;
+            if (many)
             {
-                for (int z = z0; z <= z1; z++)
+                seen = _seen;
+                if (seen == null || seen.Length < _a.Length) _seen = seen = new int[Math.Max(_a.Length, 1024)];
+                if (++_stamp == int.MaxValue)
                 {
-                    if (!_grid.TryGetValue((x, z), out List<int>? list)) continue;
-                    foreach (int i in list)
+                    Array.Clear(seen);
+                    _stamp = 1;
+                }
+                stamp = _stamp;
+            }
+            for (int x = cx0; x <= cx1; x++)
+            {
+                for (int z = cz0; z <= cz1; z++)
+                {
+                    int cell = (x - _x0) * _nz + (z - _z0);
+                    for (int k = _cellStart[cell], end = _cellStart[cell + 1]; k < end; k++)
                     {
-                        if (many && !seen!.Add(i)) continue;
+                        int i = _cellTris[k];
+                        if (many)
+                        {
+                            if (seen![i] == stamp) continue;
+                            seen[i] = stamp;
+                        }
+                        // a hit on [from, to] lies in both boxes; one past `to` can't beat it or make one
+                        if (_hiX[i] < lo.X || _loX[i] > hi.X || _hiY[i] < lo.Y || _loY[i] > hi.Y || _hiZ[i] < lo.Z || _loZ[i] > hi.Z) continue;
                         if (Intersect(from, d, i, out float t) && t < best) { best = t; bestN = _n[i]; }
                     }
                 }
@@ -130,8 +191,9 @@ namespace MphRecomp.Arenas
         // how far back from the foot of a ledge a jump up it may leave (TakeOff)
         const float TakeOffBack = 1.2f;
 
-        // how a link is taken (arena.json NavLinks; walking links aren't listed)
-        public const int LinkJump = 1, LinkDouble = 2, LinkGap = 3, LinkBoost = 4;
+        // how a link is taken (arena.json NavLinks; walking links aren't listed). LinkBridge: a cooked bridge (AddBridges) that
+        // isn't a walk, played by its proven move (PlayerEntity.NavKindBridge, PlayerAiUnstick BotLinkTick; 12-07 [bot-cook-ship])
+        public const int LinkJump = 1, LinkDouble = 2, LinkGap = 3, LinkBoost = 4, LinkBridge = 5;
 
         static readonly Dictionary<int, int> _versions = new();
 
@@ -167,6 +229,14 @@ namespace MphRecomp.Arenas
             // the top set bit is "carrying an octolith" (the second half of Sets avoids the placed pads), not a room state:
             // written flagged in the set index list (0x8000), PlayerAi sets it per bot
             public bool Carrier;
+            // the bot paths plan's cook (docs/BOT_MATCH_BEHAVIOUR_PLAN.md steps 2-3, 12-07 [bot-cook-ship]), when Build had
+            // seeds: the graph before its one part was kept, with every part that holds a seed (the PC cook's bridge search
+            // reads it, ArenaCook.Search), and the check's list: each seed the kept part leaves out (seed index, why)
+            public Graph? Cook;
+            public List<(int Seed, string Why)> Listed = new();
+            // (BuildSets) the seeds the room as a match starts leaves out but a later room state's kept part has (seed, state):
+            // reached once the room changes (Mining Plaza's gate, 12-07 [cook-fixes]), so not on the check list
+            public List<(int Seed, int State)> LaterState = new();
         }
 
         // the bots' link kinds per room (arena.json NavLinks): (from, to) -> kind; null = none listed
@@ -177,26 +247,38 @@ namespace MphRecomp.Arenas
             lock (_versions) return _links.TryGetValue(roomId, out Dictionary<(int, int), int>? l) ? l : null;
         }
 
+        // jumps: one-way flights (jump pads: pad -> landing); the pad's node leaves only by its flight. water: boxes (min,
+        // max) whose floors a bot leaves with the Gravity Boost (Pipeline's flooded cave). heavyFrom: jumps from this index on
+        // are the map editor's placed pads, which an octolith carrier is too heavy to ride (JumpPadEntity.HostHeavyCarry);
+        // carrier: the graph for a bot carrying one, which never steps on those pads nor crosses them (owner 2026-11-01).
+        // noBots: boxes with no floor samples (the map maker's no-bot and kill volumes, Q3), so bots never path into them
+        // human: the scan that offers what a human can do (docs/BOT_MOVE_SOLVER.md step 1, Prime 1 rooms first): floor as
+        // MPH stands on it (normal over 0.5, PlayerCollision's "solid landing", not the 0.7 kept for the tuned arenas), a
+        // ledge jumped onto over floor that runs on under it, climbs up to the measured double jump (4.75, not the 3.6
+        // a bot made from the wall's foot); the move solver decides which are real
         public static Graph Build(ArenaRaycaster ray, IReadOnlyList<Vector3> anchors, float killHeight,
             IReadOnlyList<(Vector3 From, Vector3 To)>? jumps = null, IReadOnlyList<(Vector3 Min, Vector3 Max)>? water = null,
             Vector2? gridOrigin = null, bool echoesMoves = true, float padReach = 0, int heavyFrom = int.MaxValue, bool carrier = false,
-            IReadOnlyList<(Vector3 Min, Vector3 Max)>? noBots = null, float spacing = Spacing, bool keepAll = false, bool human = false)
+            IReadOnlyList<(Vector3 Min, Vector3 Max)>? noBots = null, float spacing = Spacing, bool keepAll = false, bool human = false,
+            IReadOnlyList<Vector3>? stand = null, IReadOnlyList<Vector3>? seeds = null, IReadOnlyList<(Vector3 From, Vector3 To, bool Walk)>? bridges = null)
         {
             bool was = _human;
             _human = human;
+            _times?.Clear();
             try
             {
                 if (!human)
                 {
-                    return BuildScan(ray, anchors, killHeight, jumps, water, gridOrigin, echoesMoves, padReach, heavyFrom, carrier, noBots, spacing, keepAll);
+                    return BuildScan(ray, anchors, killHeight, jumps, water, gridOrigin, echoesMoves, padReach, heavyFrom, carrier, noBots, spacing, keepAll, stand: stand,
+                        seeds: seeds, bridges: bridges);
                 }
                 // the human scan: floor sampled fine (narrow ledges and walkways), then thinned back to about MPH's spacing,
                 // keeping each way between the walk parts (a jump, a drop, a bridge) by its own two ends
                 Graph fine = BuildScan(ray, anchors, killHeight, jumps, water, gridOrigin, echoesMoves, padReach, heavyFrom, carrier, noBots,
-                    MathF.Min(spacing, FineSpacing), keepAll, hops: false);
-                (List<Vector3> nodes, List<(Vector3 A, Vector3 B, int Kind)> ways) = Thin(fine, jumps, spacing / 1.5f);
+                    MathF.Min(spacing, FineSpacing), keepAll, hops: false, stand: stand, seeds: seeds);
+                (List<Vector3> nodes, List<(Vector3 A, Vector3 B, int Kind)> ways) = Thin(fine, jumps, spacing / 1.5f, stand);
                 return BuildScan(ray, anchors, killHeight, jumps, water, gridOrigin, echoesMoves, padReach, heavyFrom, carrier, noBots,
-                    spacing, keepAll, given: nodes, forced: ways);
+                    spacing, keepAll, given: nodes, forced: ways, seeds: seeds, bridges: bridges);
             }
             finally
             {
@@ -205,6 +287,52 @@ namespace MphRecomp.Arenas
         }
 
         [ThreadStatic] static bool _human;
+
+        // recomp (owner 12-02, a Prime room's re-import sat minutes at "bot navigation" on one core): the scan's per-column,
+        // per-node and per-destination work runs on every core; each result is kept in its slot and applied in the old
+        // order, so the graph is the same, byte for byte (Tools -navtime checks it). Off: one thread, as before.
+        public static bool Threads { get; set; } = true;
+        // how many workers at most when on: two cores left free and the workers below normal, for the menu drawn over an
+        // import (owner 12-02, vc 824 on every core hitched the menu and its loading icon; as the snow build, HolidayGround)
+        public static int Cores { get; set; } = Math.Max(1, Environment.ProcessorCount - 2);
+        // the last Build's time per stage on this thread (the import logs it)
+        [ThreadStatic] static System.Text.StringBuilder? _times;
+        public static string LastTimes => _times?.ToString() ?? "";
+
+        static void Stage(System.Diagnostics.Stopwatch sw, string name)
+        {
+            (_times ??= new System.Text.StringBuilder()).Append(_times.Length > 0 ? ", " : "").Append(name).Append(' ').Append(sw.ElapsedMilliseconds);
+            sw.Restart();
+        }
+
+        // f(i) for every i, on every core (the scan's flags carried onto each worker); in order on this thread when off or
+        // while a probe traces
+        static T[] Each<T>(int count, Func<int, T> f)
+        {
+            var r = new T[count];
+            if (!Threads || Trace != null || count < 2)
+            {
+                for (int i = 0; i < count; i++) r[i] = f(i);
+                return r;
+            }
+            bool human = _human;
+            System.Threading.Tasks.Parallel.For(0, count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Cores) },
+                () =>
+                {
+                    (bool, System.Threading.ThreadPriority) was = (_human, System.Threading.Thread.CurrentThread.Priority);
+                    _human = human;
+                    try { System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.BelowNormal; } catch (Exception) { }
+                    return was;
+                },
+                (i, _, was) => { r[i] = f(i); return was; },
+                was =>
+                {
+                    _human = was.Item1;
+                    try { System.Threading.Thread.CurrentThread.Priority = was.Item2; } catch (Exception) { }
+                });
+            return r;
+        }
+
         // the floor slope stood on (Build's human scan: MPH's own)
         static float Stand => _human ? 0.51f : 0.7f;
         const float HumanDoubleRise = 4.75f, HumanStepUp = 0.9f;
@@ -213,7 +341,8 @@ namespace MphRecomp.Arenas
             IReadOnlyList<(Vector3 From, Vector3 To)>? jumps, IReadOnlyList<(Vector3 Min, Vector3 Max)>? water,
             Vector2? gridOrigin, bool echoesMoves, float padReach, int heavyFrom, bool carrier,
             IReadOnlyList<(Vector3 Min, Vector3 Max)>? noBots, float spacing, bool keepAll, bool hops = true,
-            IReadOnlyList<Vector3>? given = null, IReadOnlyList<(Vector3 A, Vector3 B, int Kind)>? forced = null)
+            IReadOnlyList<Vector3>? given = null, IReadOnlyList<(Vector3 A, Vector3 B, int Kind)>? forced = null,
+            IReadOnlyList<Vector3>? stand = null, IReadOnlyList<Vector3>? seeds = null, IReadOnlyList<(Vector3 From, Vector3 To, bool Walk)>? bridges = null)
         {
             var g = new Graph();
             bool Wet(Vector3 p) => water?.Any(w => p.X >= w.Min.X && p.X <= w.Max.X && p.Z >= w.Min.Z && p.Z <= w.Max.Z
@@ -226,9 +355,53 @@ namespace MphRecomp.Arenas
             // on the axes); default half a step in from the arena's corner
             float x0 = gridOrigin is { } go ? go.X + MathF.Ceiling((ray.Min.X - go.X) / spacing) * spacing : ray.Min.X + spacing / 2;
             float z0 = gridOrigin is { } gz ? gz.Y + MathF.Ceiling((ray.Min.Z - gz.Y) / spacing) * spacing : ray.Min.Z + spacing / 2;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            string tag = given != null ? "rebuild " : hops ? "" : "fine ";
             if (given != null) g.Nodes.AddRange(given);
-            for (float x = x0; given == null && x < ray.Max.X; x += spacing)
+            // a floor in a no-bot box (Monitor Station's lava floor, the map maker's no-bot and kill volumes)
+            bool Barred(Vector3 f) => noBots?.Any(b => f.X >= b.Min.X && f.X <= b.Max.X && f.Z >= b.Min.Z && f.Z <= b.Max.Z
+                && f.Y >= b.Min.Y - 0.5f && f.Y <= b.Max.Y) == true;
+            // (12-05, owner "Fix it in the importer") or a floor with one beside it at its level: within 1.4 m, from
+            // 0.6 under it to 0.8 over, the bots' own test for a node at a hazard's edge (PlayerAiHazard.cs HazardEdgeKind).
+            // Monitor Station's lava has rock slivers and ditches a few cm over its top, where a bot sent to the node stood
+            // in the lava beside it (link 365 -> 11: stuck there 30 s, burning) and the hazard layer refused ~200 links
+            bool BarredBeside(Vector3 f)
             {
+                if (noBots == null || !noBots.Any(b => f.X >= b.Min.X - 1.4f && f.X <= b.Max.X + 1.4f && f.Z >= b.Min.Z - 1.4f && f.Z <= b.Max.Z + 1.4f
+                    && f.Y >= b.Min.Y - 1.3f && f.Y <= b.Max.Y + 0.6f))
+                {
+                    return false;
+                }
+                for (int i = 0; i < 16; i++)
+                {
+                    float a = (i % 8) * MathF.PI / 4, d = i < 8 ? 0.8f : 1.4f;
+                    var top = new Vector3(f.X + MathF.Cos(a) * d, f.Y + 0.8f, f.Z + MathF.Sin(a) * d);
+                    if (ray.Cast(top, top - Vector3.UnitY * 1.4f) is { } h && h.Normal.Y >= Stand
+                        && Barred(new Vector3(top.X, top.Y - 1.4f * h.T, top.Z)))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            // (12-05) or a floor within 0.8 m of a deadly drop: no floor under that spot above the kill height.
+            // Spires' nodes 82, 106, 107, 114 sat 0.35-0.7 m from the void on a ledge a jump up from their neighbours; the
+            // bot jumped up, ran on past the node and fell to its death (9 links died, with stored moves on or off)
+            bool DeadlyBeside(Vector3 f)
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    float a = (i % 8) * MathF.PI / 4, d = i < 8 ? 0.4f : 0.8f;
+                    var top = new Vector3(f.X + MathF.Cos(a) * d, f.Y + 0.8f, f.Z + MathF.Sin(a) * d);
+                    // (a spot behind a wall, outside the room's shell, has no floor under it either: not a drop)
+                    if (ray.Cast(f + Vector3.UnitY * 0.8f, top) is null && ray.Cast(top, new Vector3(top.X, killHeight, top.Z)) is null) return true;
+                }
+                return false;
+            }
+            // (a column of the grid per worker, the columns' floors added in the old order)
+            List<Vector3> Column(float x)
+            {
+                var found = new List<Vector3>();
                 for (float z = z0; z < ray.Max.Z; z += spacing)
                 {
                     float top = ray.Max.Y + 1;
@@ -240,16 +413,38 @@ namespace MphRecomp.Arenas
                         float y = top - (top - (ray.Min.Y - 1)) * h.T;
                         var floor = new Vector3(x, y, z);
                         if (h.Normal.Y >= Stand && y > killHeight + 0.5f && ray.Cast(floor + Vector3.UnitY * 0.05f, floor + Vector3.UnitY * (Height + 0.3f)) == null
-                            && noBots?.Any(b => x >= b.Min.X && x <= b.Max.X && z >= b.Min.Z && z <= b.Max.Z && y >= b.Min.Y - 0.5f && y <= b.Max.Y) != true
-                            && (!_human || Footing(ray, floor)))
+                            && !Barred(floor) && !BarredBeside(floor) && !DeadlyBeside(floor)
+                            && (!_human || Footing(ray, floor) || NearStand(stand, floor)))
                         {
-                            g.Nodes.Add(floor);
+                            found.Add(floor);
                         }
                         top = y - 0.05f;
                     }
                 }
+                return found;
             }
+            if (given == null)
+            {
+                var xs = new List<float>();
+                for (float x = x0; x < ray.Max.X; x += spacing) xs.Add(x);
+                foreach (List<Vector3> column in Each(xs.Count, k => Column(xs[k]))) g.Nodes.AddRange(column);
+                // the owner's "bots can stand here" marks (the placer's Bot paths, BotMarks.cs): each spot a node itself
+                foreach (Vector3 s in stand ?? Array.Empty<Vector3>())
+                {
+                    if (!g.Nodes.Any(p => (p - s).LengthSquared < 0.09f)) g.Nodes.Add(s);
+                }
+                // (the cook's seeds, 12-07 [bot-cook-ship]) a placed pickup or mode marker with no floor sample beside it, over
+                // floor no grid column landed on: a node on the floor right under it (Mining Plaza's spawns between the columns)
+                foreach (Vector3 s in seeds ?? Array.Empty<Vector3>())
+                {
+                    if (g.Nodes.Any(p => Beside(p, s))) continue;
+                    if (SeedFloor(ray, s, noBots) is { } f) g.Nodes.Add(f);
+                }
+            }
+            Stage(sw, tag + "floor");
             // pads: the ones ridden; blocked: the carrier's placed pads, kept as nodes (same ids either way) but never walked onto
+            // (a jump to its own pad is a pad no bot rides: its landing follows something that moves, so no graph can say where
+            // it lands; blocked for every bot. Main Quarry's pad 3 on the crane's magnet, owner 12-07 "Yes, after the install")
             var pads = new List<(int From, int To)>();
             var blocked = new List<(int From, int To)>();
             int jumpIndex = 0;
@@ -257,14 +452,17 @@ namespace MphRecomp.Arenas
             {
                 g.Nodes.Add(from);
                 g.Nodes.Add(to);
-                (carrier && jumpIndex++ >= heavyFrom ? blocked : pads).Add((g.Nodes.Count - 2, g.Nodes.Count - 1));
+                bool heavyHere = jumpIndex++ >= heavyFrom;
+                (from == to || carrier && heavyHere ? blocked : pads).Add((g.Nodes.Count - 2, g.Nodes.Count - 1));
             }
             // 2. walk links to nearby nodes (one-way where it's a drop), and jumps up a ledge
             int n = g.Nodes.Count;
             for (int i = 0; i < n; i++) g.Edges.Add(new List<(int, float)>());
             float reach = Spacing * 1.5f;
-            for (int i = 0; i < n; i++)
+            // (each node's links found on a worker, kind 0 = a walk, then added in the old order)
+            List<(int J, float Cost, int Kind)>[] near = Each(n, i =>
             {
+                var found = new List<(int, float, int)>();
                 for (int j = 0; j < n; j++)
                 {
                     if (i == j) continue;
@@ -272,27 +470,33 @@ namespace MphRecomp.Arenas
                     if ((a.Xz - b.Xz).LengthSquared > reach * reach || b.Y - a.Y > reach || a.Y - b.Y > MaxDrop) continue;
                     if (Walkable(ray, a, b) is bool jump)
                     {
-                        g.Edges[i].Add((j, (b - a).Length + (jump ? JumpCost : 0)));
-                        if (jump) g.Kinds[(i, j)] = LinkJump;
+                        found.Add((j, (b - a).Length + (jump ? JumpCost : 0), jump ? LinkJump : 0));
                     }
                     // Echoes' moves (version 3): a ledge too high for one jump, out of water with the boost, a gap
                     else if (echoesMoves && Walkable(ray, a, b, rise: _human ? HumanDoubleRise : DoubleRise) == true)
                     {
-                        g.Edges[i].Add((j, (b - a).Length + MoveCost));
-                        g.Kinds[(i, j)] = LinkDouble;
+                        found.Add((j, (b - a).Length + MoveCost, LinkDouble));
                     }
                     else if (echoesMoves && Wet(a) && Walkable(ray, a, b, rise: BoostRise) == true)
                     {
-                        g.Edges[i].Add((j, (b - a).Length + MoveCost));
-                        g.Kinds[(i, j)] = LinkBoost;
+                        found.Add((j, (b - a).Length + MoveCost, LinkBoost));
                     }
                     else if (Walkable(ray, a, b, gap: true) == true)
                     {
-                        g.Edges[i].Add((j, (b - a).Length + MoveCost));
-                        g.Kinds[(i, j)] = LinkGap;
+                        found.Add((j, (b - a).Length + MoveCost, LinkGap));
                     }
                 }
+                return found;
+            });
+            for (int i = 0; i < n; i++)
+            {
+                foreach ((int j, float cost, int kind) in near[i])
+                {
+                    g.Edges[i].Add((j, cost));
+                    if (kind != 0) g.Kinds[(i, j)] = kind;
+                }
             }
+            Stage(sw, tag + "links");
             // the human scan's thinned graph: the ways between walk parts the fine scan found, by their own ends
             if (forced != null)
             {
@@ -308,16 +512,20 @@ namespace MphRecomp.Arenas
             // long drops: stepping off a ledge to any floor further below (MPH has no fall damage). Without these, a ledge or
             // pad landing left only by a drop over MaxDrop was a pocket the component step threw away (Spider Complex: both
             // pads and their y 23.5 top, the y 5.1 east ledge: 33 of 144 nodes, and bots up there gave up)
-            for (int i = 0; i < n; i++)
+            List<(int J, float Cost)>[] drops = Each(n, i =>
             {
+                var found = new List<(int, float)>();
                 for (int j = 0; j < n; j++)
                 {
                     if (i == j) continue;
                     Vector3 a = g.Nodes[i], b = g.Nodes[j];
                     if ((a.Xz - b.Xz).LengthSquared > reach * reach || a.Y - b.Y <= MaxDrop) continue;
-                    if (Walkable(ray, a, b, LongDrop) == false) g.Edges[i].Add((j, (b - a).Length));
+                    if (Walkable(ray, a, b, LongDrop) == false) found.Add((j, (b - a).Length));
                 }
-            }
+                return found;
+            });
+            for (int i = 0; i < n; i++) g.Edges[i].AddRange(drops[i]);
+            Stage(sw, tag + "drops");
             foreach ((int from, int to) in pads)
             {
                 g.Edges[from].Clear();   // stepping on a pad launches you
@@ -334,8 +542,21 @@ namespace MphRecomp.Arenas
             }
             // i -> j would walk over a pad that isn't j (pads themselves leave only by their flight)
             // (a carrier's blocked pad isn't a way even to itself; off one it was standing on, it walks)
-            bool PadInWay(int i, int j) => pads.Any(q => q.From != j && (q.From == i || OnPad(g.Nodes[i], q.From) || Crosses(g.Nodes[i], g.Nodes[j], q.From)))
-                || blocked.Any(q => q.From == j || q.From != i && (OnPad(g.Nodes[i], q.From) || Crosses(g.Nodes[i], g.Nodes[j], q.From)));
+            // (plain loops: the lambdas this was made a closure and two delegates a call, millions in the pockets' pairs)
+            bool PadInWay(int i, int j)
+            {
+                foreach ((int from, _) in pads)
+                {
+                    if (from != j && (from == i || OnPad(g.Nodes[i], from) || Crosses(g.Nodes[i], g.Nodes[j], from))) return true;
+                }
+                foreach ((int from, _) in blocked)
+                {
+                    if (from == j || from != i && (OnPad(g.Nodes[i], from) || Crosses(g.Nodes[i], g.Nodes[j], from))) return true;
+                }
+                return false;
+            }
+            var padFrom = new bool[n];
+            foreach ((int from, _) in pads) padFrom[from] = true;
             for (int i = 0; i < n; i++)
             {
                 if (pads.Any(q => q.From == i)) continue;
@@ -362,40 +583,91 @@ namespace MphRecomp.Arenas
             }
             // the human scan's bridges: between parts no scanned way joins, a jump a human would try (up to the double jump,
             // across, or down), offered when the hunter's box clears an arc over; the move solver proves or drops them
-            if (_human && given == null) Bridges(ray, g, n, reach, pads.Select(q => q.From).ToHashSet(), echoesMoves);
+            Stage(sw, tag + "pads");
+            if (_human && given == null)
+            {
+                Bridges(ray, g, n, reach, pads.Select(q => q.From).ToHashSet(), echoesMoves);
+                Stage(sw, tag + "bridges");
+            }
             // 3. keep what the spawns' component can reach and come back from
             var starts = anchors.Select(p => Nearest(g.Nodes, p)).Where(k => k >= 0).Distinct().ToList();
+            // (the cook's bridges, 12-07 [bot-cook-ship]: the links the PC cook proved with the move solver, shipped with the app,
+            // ArenaCook.Shipped; an island with a proven way in and out is then part of the kept component)
+            if (hops && !keepAll && bridges != null) AddBridges(g, bridges);
             var keep = keepAll ? Enumerable.Repeat(true, n).ToArray() : StrongComponentOf(g, starts);
             // pockets left out: try longer ways down out of them and into them (Spider Complex's east ledge is left only down
             // a narrow ramp, with no floor node in reach on a straight line past the void beside it), then keep again
             if (!keepAll && keep.Contains(false))
             {
                 float far = reach * 2.5f;
+                bool[] kept = keep;
+                List<(int J, float Cost)>[] longer = Each(n, i =>
+                {
+                    var found = new List<(int, float)>();
+                    for (int j = 0; j < n; j++)
+                    {
+                        if (i == j || kept[i] && kept[j] || padFrom[i]) continue;
+                        Vector3 a = g.Nodes[i], b = g.Nodes[j];
+                        // (the distance first: the pad test is the dearer one, and both only skip)
+                        if ((a.Xz - b.Xz).LengthSquared <= reach * reach || (a.Xz - b.Xz).LengthSquared > far * far || PadInWay(i, j)) continue;
+                        if (a.Y - b.Y >= StepUp && Walkable(ray, a, b, LongDrop) == false) found.Add((j, (b - a).Length));
+                        // a walkway narrower than the grid, which no row of nodes lands on (Mining Plaza's east bridge,
+                        // ~3 wide on a slant between rows 4.5 apart): walked end to end
+                        else if (MathF.Abs(a.Y - b.Y) < StepUp && Walkable(ray, a, b) == false) found.Add((j, (b - a).Length));
+                    }
+                    return found;
+                });
                 bool added = false;
                 for (int i = 0; i < n; i++)
                 {
-                    for (int j = 0; j < n; j++)
-                    {
-                        if (i == j || keep[i] && keep[j] || pads.Any(q => q.From == i) || PadInWay(i, j)) continue;
-                        Vector3 a = g.Nodes[i], b = g.Nodes[j];
-                        if ((a.Xz - b.Xz).LengthSquared <= reach * reach || (a.Xz - b.Xz).LengthSquared > far * far) continue;
-                        if (a.Y - b.Y >= StepUp && Walkable(ray, a, b, LongDrop) == false) { g.Edges[i].Add((j, (b - a).Length)); added = true; }
-                        // a walkway narrower than the grid, which no row of nodes lands on (Mining Plaza's east bridge,
-                        // ~3 wide on a slant between rows 4.5 apart): walked end to end
-                        else if (MathF.Abs(a.Y - b.Y) < StepUp && Walkable(ray, a, b) == false) { g.Edges[i].Add((j, (b - a).Length)); added = true; }
-                    }
+                    g.Edges[i].AddRange(longer[i]);
+                    added |= longer[i].Count > 0;
                 }
                 if (added) keep = StrongComponentOf(g, starts);
+                Stage(sw, tag + "pockets");
+            }
+            // (the cook's seeds) the parts holding a seed: the human scan's fine pass keeps them, so the thinned rebuild has their
+            // floor; the last pass hands them to the PC cook (Graph.Cook) and lists each seed the kept part leaves out
+            Graph? cook = null;
+            List<(int, string)>? listed = null;
+            if (!keepAll && seeds is { Count: > 0 })
+            {
+                bool[] seedKeep = SeedParts(g, keep, seeds);
+                if (!hops) keep = seedKeep;
+                else
+                {
+                    listed = Check(ray, g, keep, seeds, noBots);
+                    cook = new Graph { Nodes = new List<Vector3>(g.Nodes), Edges = g.Edges.Select(l => l.ToList()).ToList(), Kinds = new Dictionary<(int, int), int>(g.Kinds) };
+                    Compact(cook, seedKeep);
+                }
             }
             Compact(g, keep);
+            g.Cook = cook;
+            if (listed != null) g.Listed = listed;
             // 4. next hops: shortest paths to each destination over the reversed graph
             // (keepAll: a probe's look at every part, no routes)
-            if (!keepAll && hops) g.Next = Hops(g.Nodes.Count, g.Edges);
+            if (!keepAll && hops)
+            {
+                g.Next = Hops(g.Nodes.Count, g.Edges);
+                Stage(sw, tag + "routes");
+            }
             return g;
         }
 
         const float FineSpacing = 1.5f;
         const int WaysPerPair = 2;
+
+        // floor around one of the owner's "bots can stand here" marks (BotMarks.StandKeep across, a level above or below
+        // is another floor): kept whatever its footing
+        static bool NearStand(IReadOnlyList<Vector3>? stand, Vector3 p)
+        {
+            if (stand == null) return false;
+            foreach (Vector3 s in stand)
+            {
+                if ((p.Xz - s.Xz).LengthSquared <= BotMarks.StandKeep * BotMarks.StandKeep && MathF.Abs(p.Y - s.Y) < 1f) return true;
+            }
+            return false;
+        }
 
         // the fine graph thinned: every end of a way between walk parts (the parts of its plain walk links), then floor
         // nodes no closer than 2/3 of the grid spacing to one already taken; the rebuild links them again with the same checks
@@ -412,7 +684,8 @@ namespace MphRecomp.Arenas
             return held >= 3;
         }
 
-        static (List<Vector3> Nodes, List<(Vector3 A, Vector3 B, int Kind)> Ways) Thin(Graph fine, IReadOnlyList<(Vector3 From, Vector3 To)>? jumps, float radius)
+        static (List<Vector3> Nodes, List<(Vector3 A, Vector3 B, int Kind)> Ways) Thin(Graph fine, IReadOnlyList<(Vector3 From, Vector3 To)>? jumps, float radius,
+            IReadOnlyList<Vector3>? stand = null)
         {
             int n = fine.Nodes.Count;
             var kind = new Dictionary<(int, int), int>();
@@ -444,6 +717,11 @@ namespace MphRecomp.Arenas
                     ways.Add((fine.Nodes[i], fine.Nodes[j], kind.TryGetValue((i, j), out int k) ? k : 0));
                     foreach (int e in new[] { i, j }) if (!mark[e]) { mark[e] = true; taken.Add(fine.Nodes[e]); }
                 }
+            }
+            // the owner's stand marks are kept as they are (BotMarks.cs)
+            for (int i = 0; i < n && stand != null; i++)
+            {
+                if (!mark[i] && stand.Any(s => (s - fine.Nodes[i]).LengthSquared < 0.09f)) { mark[i] = true; taken.Add(fine.Nodes[i]); }
             }
             for (int i = 0; i < n; i++)
             {
@@ -492,13 +770,25 @@ namespace MphRecomp.Arenas
             for (int i = 0; i < n; i++) foreach ((int j, _) in g.Edges[i]) if (comp[i] != comp[j]) next[comp[i]].Add(comp[j]);
             var reaches = new bool[parts][];
             for (int c = 0; c < parts; c++) reaches[c] = Flood(parts, new List<int> { c }, k => next[k]);
-            var best = new Dictionary<(int, int), List<(float D, int I, int J)>>();
-            // (a long jump's test: how far i's walks and plain jumps get, up to LongDetour times the jump)
-            float[]? around = null;
-            int aroundOf = -1;
-            for (int i = 0; i < n; i++)
+            // the candidates per node on the workers: (j, key, d, whether the arc clears; null where that node's own best
+            // already beat it, so the global best, which holds those and more, beats it too), then the old one-by-one pick
+            // replayed over them in the old order (same lists, same sort, same trims)
+            static void Keep(Dictionary<(int, int), List<(float D, int I, int J)>> into, (int, int) key, float d, int i, int j)
             {
-                if (pads.Contains(i)) continue;
+                if (!into.TryGetValue(key, out var list)) into[key] = list = new List<(float, int, int)>();
+                list.Add((d, i, j));
+                list.Sort((x, y) => x.D.CompareTo(y.D));
+                if (list.Count > BridgesPerPair) list.RemoveAt(list.Count - 1);
+            }
+            static bool Beaten(Dictionary<(int, int), List<(float D, int I, int J)>> best, (int, int) key, float d)
+                => best.TryGetValue(key, out var list) && list.Count >= BridgesPerPair && d >= list[^1].D;
+            List<(int J, (int, int) Key, float D, bool? Clear)>[] tries = Each(n, i =>
+            {
+                var found = new List<(int, (int, int), float, bool?)>();
+                if (pads.Contains(i)) return found;
+                var mine = new Dictionary<(int, int), List<(float D, int I, int J)>>();
+                // (a long jump's test: how far i's walks and plain jumps get, up to LongDetour times the jump)
+                float[]? around = null;
                 for (int j = 0; j < n; j++)
                 {
                     if (comp[i] == comp[j]) continue;
@@ -512,17 +802,26 @@ namespace MphRecomp.Arenas
                     if (b.Y - a.Y > (far ? LongRise : HumanDoubleRise) || a.Y - b.Y > MaxDrop) continue;
                     if (far)
                     {
-                        if (aroundOf != i) { around = OnFoot(g, n, i, LongReach * LongDetour); aroundOf = i; }
-                        if (around![j] <= h * LongDetour) continue;
+                        around ??= OnFoot(g, n, i, LongReach * LongDetour);
+                        if (around[j] <= h * LongDetour) continue;
                     }
                     var key = (comp[i], comp[j] + (far ? parts : 0));
                     float d = h + MathF.Max(0, b.Y - a.Y) * 2;
-                    if (best.TryGetValue(key, out var list) && list.Count >= BridgesPerPair && d >= list[^1].D) continue;
-                    if (!ArcClear(ray, a, b)) continue;
-                    if (list == null) best[key] = list = new List<(float, int, int)>();
-                    list.Add((d, i, j));
-                    list.Sort((x, y) => x.D.CompareTo(y.D));
-                    if (list.Count > BridgesPerPair) list.RemoveAt(list.Count - 1);
+                    if (Beaten(mine, key, d)) { found.Add((j, key, d, null)); continue; }
+                    bool clear = ArcClear(ray, a, b);
+                    found.Add((j, key, d, clear));
+                    if (clear) Keep(mine, key, d, i, j);
+                }
+                return found;
+            });
+            var best = new Dictionary<(int, int), List<(float D, int I, int J)>>();
+            for (int i = 0; i < n; i++)
+            {
+                foreach ((int j, (int, int) key, float d, bool? clear) in tries[i])
+                {
+                    if (Beaten(best, key, d)) continue;
+                    if (!(clear ?? ArcClear(ray, g.Nodes[i], g.Nodes[j]))) continue;
+                    Keep(best, key, d, i, j);
                 }
             }
             foreach (var list in best.Values)
@@ -556,7 +855,7 @@ namespace MphRecomp.Arenas
         }
 
         // strongly connected components (Kosaraju, iterative): each node's part
-        static int[] Components(int n, List<List<(int To, float Cost)>> edges, out int parts)
+        internal static int[] Components(int n, List<List<(int To, float Cost)>> edges, out int parts)
         {
             var order = new List<int>(n);
             var seen = new bool[n];
@@ -603,15 +902,16 @@ namespace MphRecomp.Arenas
             return comp;
         }
 
-        static int[,] Hops(int n, List<List<(int To, float Cost)>> edges)
+        internal static int[,] Hops(int n, List<List<(int To, float Cost)>> edges)
         {
             var next = new int[n, n];
             var rev = new List<List<(int, float)>>();
             for (int i = 0; i < n; i++) rev.Add(new List<(int, float)>());
             for (int i = 0; i < n; i++) foreach ((int j, float c) in edges[i]) rev[j].Add((i, c));
-            var dist = new float[n];
-            for (int dst = 0; dst < n; dst++)
+            // (a destination per worker; each fills only its own column of next)
+            Each(n, dst =>
             {
+                var dist = new float[n];
                 Array.Fill(dist, float.MaxValue);
                 dist[dst] = 0;
                 var pq = new PriorityQueue<int, float>();
@@ -637,7 +937,8 @@ namespace MphRecomp.Arenas
                     }
                     next[src, dst] = hop;
                 }
-            }
+                return 0;
+            });
             return next;
         }
 
@@ -647,14 +948,27 @@ namespace MphRecomp.Arenas
         // lacks (a floor the rubble covers, the top of the fallen column while it stands) routes to the nearest one it has.
         public static Graph BuildSets(IReadOnlyList<ArenaRaycaster> rays, IReadOnlyList<Vector3> anchors, float killHeight,
             IReadOnlyList<(Vector3 From, Vector3 To)>? jumps = null, IReadOnlyList<(Vector3 Min, Vector3 Max)>? water = null,
-            int heavyFrom = int.MaxValue)
+            int heavyFrom = int.MaxValue, IReadOnlyList<Vector3>? stand = null, bool human = false,
+            IReadOnlyList<Vector3>? seeds = null, IReadOnlyList<(Vector3 From, Vector3 To, bool Walk)>? bridges = null)
         {
             // placed pads (heavyFrom): the states again as an octolith carrier walks them, one more set bit on top (Carrier)
+            // human: each state's graph from the human scan (any-map plan B, 12-04: Echoes rooms too)
             bool carrier = jumps != null && heavyFrom < jumps.Count;
-            Graph[] states = rays.Select(r => Build(r, anchors, killHeight, jumps, water))
-                .Concat(carrier ? rays.Select(r => Build(r, anchors, killHeight, jumps, water, heavyFrom: heavyFrom, carrier: true)) : Enumerable.Empty<Graph>())
+            Graph[] states = rays.Select(r => Build(r, anchors, killHeight, jumps, water, stand: stand, human: human, seeds: seeds, bridges: bridges))
+                .Concat(carrier ? rays.Select(r => Build(r, anchors, killHeight, jumps, water, heavyFrom: heavyFrom, carrier: true, stand: stand, human: human,
+                    seeds: seeds, bridges: bridges)) : Enumerable.Empty<Graph>())
                 .ToArray();
-            var g = new Graph { Carrier = carrier };
+            // (the cook: the first state's, the room as a match starts; Mining Plaza's base state)
+            // (the check, 12-07 [cook-fixes], owner on Mining Plaza's Deathalt "the death alt can only be grabbed after that gate
+            // opens": a seed counts as reached when any room state's kept part has it; listed only when every state lists it.
+            // The carrier's states are the same rooms with fewer pads, so they add nothing here)
+            var g = new Graph { Carrier = carrier, Cook = states[0].Cook };
+            foreach ((int seed, string why) in states[0].Listed)
+            {
+                int at = Enumerable.Range(1, rays.Count - 1).FirstOrDefault(s => !states[s].Listed.Any(l => l.Seed == seed));
+                if (at > 0) g.LaterState.Add((seed, at));
+                else g.Listed.Add((seed, why));
+            }
             var maps = new List<int[]>();
             foreach (Graph st in states)
             {
@@ -727,12 +1041,18 @@ namespace MphRecomp.Arenas
             try { return Walkable(ray, a, b, rise: rise, gap: gap); } finally { _human = was; }
         }
 
+        [ThreadStatic] static List<Vector3>? _trail;
+
         static bool? Walkable(ArenaRaycaster ray, Vector3 a, Vector3 b, float maxDrop = MaxDrop, float rise = JumpRise, bool gap = false)
         {
             int steps = Math.Max(1, (int)MathF.Ceiling((b.Xz - a.Xz).Length / Sample));
             Vector3 prev = a;
-            var trail = new List<Vector3> { a };
+            // (the thread's one trail, reused: nothing in here walks again while it's in use)
+            List<Vector3> trail = _trail ??= new List<Vector3>();
+            trail.Clear();
+            trail.Add(a);
             bool jumped = false, lip = false;
+            float? fellFrom = null;
             Vector3 chest = Vector3.UnitY * 0.8f;
             for (int s = 1; s <= steps; s++)
             {
@@ -788,6 +1108,7 @@ namespace MphRecomp.Arenas
                         // a long fall: off the edge level, then straight down (a slanted ray would clip the ledge's corner)
                         var over = new Vector3(f.X, prev.Y, f.Z);
                         if (ray.Cast(prev + chest, over + chest) != null || ray.Cast(over + chest, f + chest) != null) { Trace?.Invoke($"fail 2 at {prev}"); return null; }
+                        fellFrom ??= prev.Y;   // (the first, highest: Mining Plaza's walk falls twice, deck -> -15.9 -> -20.4)
                     }
                     else if (ray.Cast(prev + chest, f + chest) != null) { Trace?.Invoke($"fail 3 at {prev}"); return null; }
                 }
@@ -815,6 +1136,10 @@ namespace MphRecomp.Arenas
                 {
                     { Trace?.Invoke($"fail 5 at {prev} -> {p}: step {floor?.F.Y}{(floor?.Lip == true ? " lip" : "")}, up {FloorAt(ray, p, prev.Y + rise)?.F.Y}{(FloorAt(ray, p, prev.Y + rise)?.Lip == true ? " lip" : "")}, jumped {jumped}"); return null; }
                 }
+                // (12-05) after a long fall the body keeps moving on as it falls: a floor over the end, under the
+                // height fallen from, is where it lands. Mining Plaza 174 -> 181 dropped off the deck and walked under a
+                // shelf whose corner is over the node; the bot landed on the shelf over the node and stayed there (stuck 30 s)
+                if (s == steps && fellFrom is float fh && OverFloor(ray, f, fh)) { Trace?.Invoke($"fail 6 at {f}: a floor over it"); return null; }
                 prev = f;
                 trail.Add(f);
             }
@@ -860,6 +1185,37 @@ namespace MphRecomp.Arenas
             return false;
         }
 
+        // a floor someone stands on over f, under the height `from` (more than a step over f): what a body falling from
+        // `from` towards f lands on first
+        // (12-05) over the hunter's body, not one column: her biped radius is 0.5 (Player.cs bipedColRadius
+        // 2048). Mining Plaza's shelf corner missed node 181's own column by ~3 cm and the link stayed. A floor in a ring
+        // column counts only when it reaches in to her column at its height (not one behind a wall beside her)
+        const float BodyRadius = 0.5f;
+        static bool OverFloor(ArenaRaycaster ray, Vector3 f, float from)
+        {
+            if (FloorOver(ray, f.X, f.Z, from, f.Y) is not null) return true;
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * MathF.PI / 4, x = f.X + MathF.Cos(a) * BodyRadius, z = f.Z + MathF.Sin(a) * BodyRadius;
+                if (FloorOver(ray, x, z, from, f.Y) is float y
+                    && ray.Cast(new Vector3(x, y + 0.1f, z), new Vector3(f.X, y + 0.1f, f.Z)) is null) return true;
+            }
+            return false;
+        }
+
+        static float? FloorOver(ArenaRaycaster ray, float x, float z, float from, float floorY)
+        {
+            float top = from - 0.05f, bottom = floorY + StepUp;
+            while (top > bottom)
+            {
+                if (ray.Cast(new Vector3(x, top, z), new Vector3(x, bottom, z)) is not { } h) return null;
+                float y = top - (top - bottom) * h.T;
+                if (h.Normal.Y >= Stand) return y;
+                top = y - 0.05f;
+            }
+            return null;
+        }
+
         // the walkable floor under p from at most `top` down (a step + MaxDrop); Lip = no floor there but a steep strip
         // with nothing under it, crossed as one sample between floors (a step's bevelled edge: Spires' return pad stands
         // behind a 0.25 step whose bevel reads 0.44 up and cut the north island off). Steep slopes give lips in a row.
@@ -884,7 +1240,7 @@ namespace MphRecomp.Arenas
             return fy < y - 0.1f ? new Vector3(p.X, fy, p.Z) : null;
         }
 
-        static int Nearest(List<Vector3> nodes, Vector3 p)
+        internal static int Nearest(List<Vector3> nodes, Vector3 p)
         {
             int best = -1; float bd = float.MaxValue;
             for (int i = 0; i < nodes.Count; i++)
@@ -895,12 +1251,83 @@ namespace MphRecomp.Arenas
             return best;
         }
 
+        // the cook's seeds (docs/BOT_MATCH_BEHAVIOUR_PLAN.md step 2): beside a seed is the match test's REACH rule (3.5 across,
+        // 3 up or down), as the Tools check (-navcook check) and BotProbeMatchTest read it
+        static bool Beside(Vector3 node, Vector3 seed) => (node.Xz - seed.Xz).LengthSquared <= 3.5f * 3.5f && MathF.Abs(node.Y - seed.Y) <= 3f;
+
+        // the floor right under a seed (a ray from half a metre over it to 3 under), where MPH stands and no no-bot box is
+        // (Monitor Station's lava pickup: owner "leave them"); the bridge search's seed floor (NavCookTest.Bridge, 12-06)
+        static Vector3? SeedFloor(ArenaRaycaster ray, Vector3 s, IReadOnlyList<(Vector3 Min, Vector3 Max)>? noBots)
+        {
+            if (ray.Cast(s + Vector3.UnitY * 0.5f, s - Vector3.UnitY * 3f) is not { } h || h.Normal.Y < Stand) return null;
+            Vector3 f = s + Vector3.UnitY * 0.5f - Vector3.UnitY * 3.5f * h.T;
+            return noBots?.Any(q => f.X >= q.Min.X && f.X <= q.Max.X && f.Z >= q.Min.Z && f.Z <= q.Max.Z && f.Y >= q.Min.Y - 0.5f && f.Y <= q.Max.Y) == true ? null : f;
+        }
+
+        // the kept part and every strongly connected part with a node beside a seed
+        static bool[] SeedParts(Graph g, bool[] keep, IReadOnlyList<Vector3> seeds)
+        {
+            int n = g.Nodes.Count;
+            int[] comp = Components(n, g.Edges, out _);
+            var parts = new HashSet<int>();
+            foreach (Vector3 s in seeds)
+            {
+                if (Enumerable.Range(0, n).Any(i => keep[i] && Beside(g.Nodes[i], s))) continue;
+                for (int i = 0; i < n; i++) if (Beside(g.Nodes[i], s)) parts.Add(comp[i]);
+            }
+            var r = new bool[n];
+            for (int i = 0; i < n; i++) r[i] = keep[i] || parts.Contains(comp[i]);
+            return r;
+        }
+
+        // the check (plan step 2): each seed with no kept node beside it, and why
+        static List<(int, string)> Check(ArenaRaycaster ray, Graph g, bool[] keep, IReadOnlyList<Vector3> seeds, IReadOnlyList<(Vector3 Min, Vector3 Max)>? noBots)
+        {
+            var list = new List<(int, string)>();
+            int n = g.Nodes.Count;
+            int[]? comp = null;
+            for (int k = 0; k < seeds.Count; k++)
+            {
+                Vector3 s = seeds[k];
+                if (Enumerable.Range(0, n).Any(i => keep[i] && Beside(g.Nodes[i], s))) continue;
+                int at = Enumerable.Range(0, n).Where(i => Beside(g.Nodes[i], s)).DefaultIfEmpty(-1).First();
+                if (at >= 0)
+                {
+                    comp ??= Components(n, g.Edges, out _);
+                    List<Vector3> part = Enumerable.Range(0, n).Where(i => comp[i] == comp[at]).Select(i => g.Nodes[i]).ToList();
+                    list.Add((k, $"on a part of {part.Count} nodes (y {part.Min(p => p.Y):0.0}..{part.Max(p => p.Y):0.0}) with no proven way in and out"));
+                }
+                else if (ray.Cast(s + Vector3.UnitY * 0.5f, s - Vector3.UnitY * 3f) is { } h && h.Normal.Y >= Stand)
+                {
+                    list.Add((k, "floor under it is a no-bot floor"));
+                }
+                else list.Add((k, "no floor to stand on (in mid-air, on a steep face or a spider ball track)"));
+            }
+            return list;
+        }
+
+        // the PC cook's proven links (ArenaCook.Shipped): each joins the nodes at its two ends (as written, within 10 cm), at
+        // its length so it is its start's next hop toward its end (the AI's links are next hops, and a link that is no next
+        // hop isn't in the node file); a jump or climb is listed as LinkBridge, so the bots play its proven move (the scan's
+        // LinkDouble trigger jumps near the far node only: a bridge's jump can be anywhere along it, 12-07 trace)
+        static void AddBridges(Graph g, IReadOnlyList<(Vector3 From, Vector3 To, bool Walk)> bridges)
+        {
+            foreach ((Vector3 from, Vector3 to, bool walk) in bridges)
+            {
+                int i = Nearest(g.Nodes, from), j = Nearest(g.Nodes, to);
+                if (i < 0 || j < 0 || i == j || (g.Nodes[i] - from).LengthSquared > 0.01f || (g.Nodes[j] - to).LengthSquared > 0.01f) continue;
+                if (g.Edges[i].Any(e => e.To == j)) continue;
+                g.Edges[i].Add((j, (g.Nodes[j] - g.Nodes[i]).Length));
+                if (!walk) g.Kinds[(i, j)] = LinkBridge;
+            }
+        }
+
         // one strongly connected component: every kept node can reach every other, so every route-table entry has a
         // real next hop. (Was: reachable from ANY anchor and reaching ANY anchor, which kept one-way pockets, e.g. a ledge
         // you can only drop off or an island you only leave by pad: up to 36% of pairs had no route, and MPH's bot then
         // gets its own node as the next hop and dithers on it forever, owner 10-09 "rapidly moving back and forth".)
         // The component with the most anchors wins (ties: the bigger one); bots spawned outside it walk or drop into it.
-        static bool[] StrongComponentOf(Graph g, List<int> anchors)
+        internal static bool[] StrongComponentOf(Graph g, List<int> anchors)
         {
             int n = g.Nodes.Count;
             var keep = new bool[n];

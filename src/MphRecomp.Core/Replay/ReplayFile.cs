@@ -271,6 +271,50 @@ namespace MphRecomp.Replay
     //   Format 98: the same layout as 97; a Mining Plaza / Main Quarry crate's drop counts the health crates dropped for
     //   that player that is still lying there (Settings.CrateHealthPending, MiningPlazaCrates.PendingHealth); older files
     //   read it as off.
+    //   Formats 99 and 100: the same layout as 98; the Trooper's drone waits clear on every spawn
+    //   (Settings.DroneWaitsResetOnSpawn, PlayerEntity.HostDroneWaitsResetOnSpawn); older files read it as off, so a life
+    //   that started with the last one's waits plays exactly. Two formats because the crates' rule is off in public builds
+    //   and on served match hosts (MatchStart, SecondHunt.MatchHost) while this one is on: 99 = this rule on, the crates'
+    //   off; 100 = both on (98 = the crates' on, this one off; 97 = both off). SavedFormat picks the one that says both.
+    //   Formats 101 and 102: the same layout as 100; a bot standing on a floor that hurts it (lava, acid, Dark Water) gets
+    //   off it, and a node on such a floor is reached from beside it (Settings.BotHazardEscape, PlayerEntity.
+    //   HostBotHazardEscape, owner 12-01); older files read it as off. 101 = this rule, the crates' and the drone waits' on;
+    //   102 = this rule and the drone waits' on, the crates' off (99 / 100 now mean this rule off). The same formats turn on
+    //   a bot rolling out of a morph node staying rolled while there's no room to stand (Settings.BotTunnelRoll, PlayerEntity.
+    //   HostBotTunnelRoll, owner 12-01 Head Shot's tunnels); the two go on and off together.
+    //   Formats 103 and 104: the same layout as 102; Main Quarry's exploding crate hurts the players near it as it breaks
+    //   (Settings.CrateBlast, MiningPlazaCrates.Blast, owner 12-01); older files read it as off. 103 = this rule, the hazard
+    //   rule, the crates' and the drone waits' on; 104 = the same with the crates' off (101 / 102 now mean this rule off).
+    //   The same formats turn on Monitor Station's round platform sinking under a player (Settings.SinkPlatform, Arenas/
+    //   Prime1Platform.cs, owner 12-01; older files keep it still); the two go on and off together.
+    //   Formats 105 and 106: the same layout as 104; a bot thrown by a jump pad doesn't jump while the throw rises faster than
+    //   a jump, nor steer into the ledge's face, and the pad's node counts as reached on the throw (Settings.BotPadThrow,
+    //   PlayerEntity.HostBotPadThrow, owner 12-03); older files read it as off. 105 = this rule, the blast, the hazard rule,
+    //   the crates' and the drone waits' on; 106 = the same with the crates' off (103 / 104 now mean this rule off).
+    //   Formats 107 and 108: the same layout as 106; on an arena with a stored move table a bot plays the move solver's move
+    //   along each link it follows (Settings.BotMovePlay, PlayerEntity.HostBotMovePlay, docs/BOT_MOVE_SOLVER.md step 2);
+    //   older files read it as off. 107 = this rule and all of 105's on; 108 = the same with the crates' off (105 / 106 now
+    //   mean this rule off). Written as played (MatchStart: null = off since 12-04), so 107/108 read back as on.
+    //   Formats 109 and 110: the same layout as 108; Main Quarry's two tall crates with blue lights hurt the players near them
+    //   as they break, as Prime's do (Settings.TallCrateBlast, MiningPlazaCrates.TallBlast, owner 12-05); older files
+    //   read it as off. 109 = this rule and all of 107's on; 110 = the same with the crates' off (107 / 108 now mean this
+    //   rule off).
+    //   Formats 111 and 112: the same layout as 110; on an imported arena a bot never picks a goal its route table can't
+    //   take it to (Settings.BotGoalReach, PlayerEntity.HostBotGoalReach, PlayerAiGoalReach.cs, owner 12-06); older files
+    //   read it as off. 111 = this rule and all of 109's on; 112 = the same with the crates' off (109 / 110 now mean this
+    //   rule off).
+    //   Formats 113 to 116: the same layout as 112; Main Quarry's crane magnet is solid to stand on and its jump pad 3 lands
+    //   on it in both crane positions (Settings.QuarryMagnet, MainQuarryCrane.Magnet, owner 12-07); older files
+    //   read it as off. 113 = this rule, the goal reach rule and all of 109's on; 114 = the same with the crates' off; 115 =
+    //   this rule and all of 109's on with the goal reach rule off; 116 = the same with the crates' off (111 / 112 and
+    //   109 / 110 now mean this rule off).
+    //   Formats 117 to 122: the same layout as 116; Monitor Station's round platform sinks only while someone is on it and
+    //   rises the moment nobody is (Settings.PlatformRise, Prime1Platform.Rise, owner 12-07); older files read it as
+    //   off (Prime's whole sink). All six have this rule, the quarry magnet, the tall crates' blast and every rule since 101
+    //   on: 117 = the move play and the goal reach off (MatchStart's own match), crates' on; 118 = the same with the crates'
+    //   off; 119 / 120 = the move play on, the goal reach off; 121 / 122 = both on (113-116 now mean this rule off). Before
+    //   117 a match with the move play off (MatchStart's default since 12-04) could only be stamped 105/106, which read the
+    //   tall crates' blast and the quarry magnet as off though the match played them on.
     //   Attachments (any format, not a format bump): files a match needs beyond the game's own (Attachments), as an
     //   optional block after the ShotChecks, written only when there are some. An older app stops reading before it, so
     //   it still opens the file (and refuses it for the missing arena, as before).
@@ -285,7 +329,7 @@ namespace MphRecomp.Replay
     //   MatchSettings.Validate refuses at the start, so it saves the file and refuses to play it, never plays it wrong.
     public sealed class ReplayFile
     {
-        public const int FormatVersion = 98;
+        public const int FormatVersion = 122;
         // Bump when a code change alters how a match plays: an old replay then is refused instead of drifting.
         // (R2c: golden replays checked on every build say when.)
         // 2 (R1): matches play with Scene.HostDrawFreeSim (Spire's rocks placed whether or not a frame draws).
@@ -711,13 +755,24 @@ namespace MphRecomp.Replay
             file.Settings.PickupEquipRaise = format >= 92 ? null : false; // not written: on from format 92
             file.Settings.PickupOneTaker = format >= 94 ? null : false; // not written: on from format 94
             file.Settings.ZeroSuitCrawl = format >= 97 ? null : false; // not written: on from format 97
-            file.Settings.CrateHealthPending = format >= 98; // not written: on from format 98 (said outright: a public build plays null as off)
+            file.Settings.CrateHealthPending = format == 98 || format == 100 || format == 101 || format == 103 || format == 105 || format == 107 || format == 109 || format == 111 || format == 113 || format == 115 || format == 117 || format == 119 || format == 121; // not written: on in 98, 100, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119 and 121, off in 99, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120 and 122 (said outright: a public build plays null as off)
             file.Settings.EchoesTurretBots = format >= 41 ? null : false; // not written: on from format 41
             file.Settings.RecolorPerSkin = format >= 43 ? null : false; // not written: on from format 43
             file.Settings.NoBallJump = format >= 44 ? null : false; // not written: on from format 44
             file.Settings.DroneLaserNoPush = format >= 47 ? null : false; // not written: on from format 47
             file.Settings.DroneSwitchRule = format >= 48 ? null : false; // not written: on from format 48
             file.Settings.DroneWaitsOnFoot = format >= 49 ? null : false; // not written: on from format 49
+            file.Settings.DroneWaitsResetOnSpawn = format >= 99 ? null : false; // not written: on from format 99 (99 and 100)
+            file.Settings.BotHazardEscape = format >= 101 ? null : false; // not written: on from format 101 (101 and 102)
+            file.Settings.BotTunnelRoll = format >= 101 ? null : false; // (the same formats)
+            file.Settings.CrateBlast = format >= 103 ? null : false; // not written: on from format 103 (103 and 104)
+            file.Settings.SinkPlatform = format >= 103 ? null : false; // (the same formats)
+            file.Settings.BotPadThrow = format >= 105 ? null : false; // not written: on from format 105 (105 and 106)
+            file.Settings.BotMovePlay = format >= 107 && format != 117 && format != 118; // not written: on from format 107 (107 and 108), written as played (off in 117 and 118)
+            file.Settings.TallCrateBlast = format >= 109 ? null : false; // not written: on from format 109 (109 and 110)
+            file.Settings.BotGoalReach = format is (>= 111 and <= 114) or 121 or 122; // not written: on in 111-114, 121 and 122, written as played (off in 115-120)
+            file.Settings.QuarryMagnet = format >= 113 ? null : false; // not written: on from format 113 (113 to 122)
+            file.Settings.PlatformRise = format >= 117 ? null : false; // not written: on from format 117 (117 to 122)
             file.Settings.HitClaims = format >= 50 ? null : false; // not written: on from format 50
             file.Settings.WallClingOnce = format >= 51 ? null : false; // not written: on from format 51
             file.Settings.LighterBlaster = format >= 51 ? null : false; // not written: on from format 51
@@ -907,8 +962,21 @@ namespace MphRecomp.Replay
         // format that turns its rules off, instead of turning them on and drifting
         static int SavedFormat(MatchSettings s)
         {
-            int f = FormatVersion;
-            if ((s.CrateHealthPending ?? !MphRecomp.Config.RecompSettings.PublicBuild) == false) f = 97; // (as MatchStart played it)
+            bool crates = s.CrateHealthPending ?? true; // (as MatchStart played it)
+            // the move play and the goal reach rule as MatchStart played them (null = off: 12-04, owner 12-06 "Off for now").
+            // 117/118 = the platform rise and every rule since 101 on but those two (MatchStart's own match); 119/120 = the same
+            // with the move play on; 121/122 = with both on. NOT representable: the goal reach on with the move play off,
+            // stamped 117/118 = it off (only Tools -botprobe asks for that)
+            bool play = s.BotMovePlay ?? false, reach = s.BotGoalReach ?? false;
+            int f = !play ? (crates ? 117 : 118) : !reach ? (crates ? 119 : 120) : (crates ? 121 : 122);
+            if (s.PlatformRise == false) f = !play ? (crates ? 105 : 106) : reach ? (crates ? 113 : 114) : (crates ? 115 : 116);
+            if (s.QuarryMagnet == false) f = reach ? (crates ? 111 : 112) : (crates ? 109 : 110);
+            if (s.TallCrateBlast == false) f = crates ? 107 : 108;
+            if (!play && f < 117) f = crates ? 105 : 106; // (107-116 say the move play on)
+            if (s.BotPadThrow == false) f = crates ? 103 : 104;
+            if (s.CrateBlast == false || s.SinkPlatform == false) f = crates ? 101 : 102; // (the two go together)
+            if (s.BotHazardEscape == false || s.BotTunnelRoll == false) f = crates ? 100 : 99; // (the two go together)
+            if (s.DroneWaitsResetOnSpawn == false) f = crates ? 98 : 97;
             if (s.ZeroSuitCrawl == false) f = 96;
             if (s.PickupOneTaker == false) f = 93;
             if (s.PickupEquipRaise == false) f = 91;
@@ -998,6 +1066,16 @@ namespace MphRecomp.Replay
             copy.BotUnderGiveUp = s.BotUnderGiveUp; // format 82 (not written)
             copy.BotGrateItems = s.BotGrateItems; // format 83 (not written)
             copy.BotItemNoGain = s.BotItemNoGain; // format 84 (not written)
+            copy.BotHazardEscape = s.BotHazardEscape; // formats 101-102 (not written)
+            copy.BotTunnelRoll = s.BotTunnelRoll;
+            copy.CrateBlast = s.CrateBlast; // formats 103-104 (not written)
+            copy.SinkPlatform = s.SinkPlatform; // (the same)
+            copy.BotPadThrow = s.BotPadThrow; // formats 105-106 (not written)
+            copy.BotMovePlay = s.BotMovePlay; // formats 107-108 (not written)
+            copy.TallCrateBlast = s.TallCrateBlast; // formats 109-110 (not written)
+            copy.BotGoalReach = s.BotGoalReach; // formats 111-112 (not written)
+            copy.QuarryMagnet = s.QuarryMagnet; // formats 113-122 (not written)
+            copy.PlatformRise = s.PlatformRise; // formats 117-122 (not written)
             copy.BotNodeOccupied = s.BotNodeOccupied; // format 85 (not written)
             copy.TurretLeaverFootprint = s.TurretLeaverFootprint; // format 86 (not written)
             copy.BlasterBuff = s.BlasterBuff; // format 87 (not written)
@@ -1014,6 +1092,7 @@ namespace MphRecomp.Replay
             copy.DroneLaserNoPush = s.DroneLaserNoPush; // format 47 (not written)
             copy.DroneSwitchRule = s.DroneSwitchRule; // format 48 (not written)
             copy.DroneWaitsOnFoot = s.DroneWaitsOnFoot; // format 49 (not written)
+            copy.DroneWaitsResetOnSpawn = s.DroneWaitsResetOnSpawn; // formats 99-100 (not written)
             copy.HitClaims = s.HitClaims; // format 50 (not written)
             copy.WallClingOnce = s.WallClingOnce; // format 51 (not written)
             copy.LighterBlaster = s.LighterBlaster; // format 51 (not written)

@@ -69,6 +69,7 @@ namespace MphRecomp.Frontend
         private Action<bool>? _pressedCb; // (ours) the moment YES / NO is pressed, before its flash: Ask's `pressed`
         private Action? _done;
         private Action? _cancel; // a busy box the player can stop (BusyCancel)
+        private Func<string?>? _while; // BusyWhile's check, each tick: the box's text, null = done
         private int _tick, _busyTicks;
         private int _focus = -1, _focusTick;
         private int _pressed = -1, _pressTick;
@@ -194,6 +195,19 @@ namespace MphRecomp.Frontend
             _cancel = cancel;
         }
 
+        // ours (9.3 T3, START waiting for a custom map to reach the guests): BusyCancel whose text `check` gives each tick;
+        // when it gives null the box closes and `done` runs. NO runs `cancel` and closes the box
+        public void BusyWhile(string text, Func<string?> check, Action done, Action cancel)
+        {
+            BusyCancel(text, () =>
+            {
+                _mode = Mode.Closed;
+                cancel();
+            });
+            _while = check;
+            _done = done;
+        }
+
         private void Open(Mode mode, string text)
         {
             _mode = mode;
@@ -209,6 +223,7 @@ namespace MphRecomp.Frontend
             _pressedCb = null;
             _done = null;
             _cancel = null;
+            _while = null;
         }
 
         // new text in the open box, buttons and state kept (the update download's progress in its busy box)
@@ -244,6 +259,17 @@ namespace MphRecomp.Frontend
                 _cancel = null;
                 _pressed = -1;
                 cancel?.Invoke();
+            }
+            else if (_mode == Mode.Busy && _while != null && _pressed < 0)
+            {
+                if (_while() is string text) _text = text;
+                else
+                {
+                    Action? done = _done;
+                    _mode = Mode.Closed;
+                    _while = null;
+                    done?.Invoke();
+                }
             }
             else if (_mode == Mode.Busy && _tick >= _busyTicks)
             {

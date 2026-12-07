@@ -126,6 +126,10 @@ internal static class SuitIce
         return loc;
     }
 
+    // GL thread, at a match's load (CampaignRenderer.WarmLateFxPrograms): the program built or read from its saved binary
+    // there, not on the first frozen body's draw (public 0.5.3, 2026-12-06: compiled mid-match in 20.7 ms)
+    public static void WarmProgram() => CampaignGlCache.Program(Vs, Fs, "fitted ice");
+
     // GL thread, the body's VAO bound: the ice program and state for this body (mvp / model as the body's own draw
     // uploads them); false = no ice
     public static bool Begin(IceLook look, float[] mvp16, Matrix4 view, float[] model16)

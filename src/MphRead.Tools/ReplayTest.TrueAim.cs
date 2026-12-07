@@ -196,7 +196,7 @@ namespace MphRead
                 dist = 0;
                 return 0;
             }
-            if (!PlayerEntity.HostThirdPersonOffset(scene, p.CameraInfo.ViewMatrix, left, ref dist, out Vector3 _))
+            if (!PlayerEntity.HostThirdPersonOffset(scene, p.CameraInfo.UnshakenView, left, ref dist, out Vector3 _))
             {
                 dist = Single.MaxValue;
             }

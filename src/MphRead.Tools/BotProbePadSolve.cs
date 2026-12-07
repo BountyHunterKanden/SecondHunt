@@ -202,6 +202,10 @@ namespace MphRead
                     string plainEnd = plain == null ? lastEnd : "";
                     string plainPeak = $"peak {lastPeak:0.0} at f{lastPeakAt}";
                     NodeData3? plainNode = plain == null ? null : NearestFloorNode(plain.Value);
+                    // hands-off (no stick, no jump: the "plain" ride above holds the stick along the push), 12-03
+                    Vector3? still = Ride(pad, Vector3.Zero, -1, b);
+                    string stillText = still == null ? lastEnd : $"{Fmt(still.Value)} node {NearestFloorNode(still.Value)?.Id.ToString() ?? "-"}";
+                    stillText += $" peak {lastPeak:0.0} at f{lastPeakAt}";
                     // "higher" = 2 above both the plain landing and every floor the graph already lands on from this pad
                     float baseY = Math.Max(plain?.Y ?? Single.MinValue, known.Count > 0 ? known.Max(k => k.Position.Y) : Single.MinValue);
                     if (baseY == Single.MinValue)
@@ -259,6 +263,7 @@ namespace MphRead
                     }
                     lines.Add($"P\t{arena.InGameName}\t{me.Hunter}\tpad{padNo}\t{pad.ClosestNode?.Id.ToString() ?? "-"}\t{Fmt(pad.Position)}"
                         + $"\tplain {(plain == null ? plainEnd : $"{Fmt(plain.Value)} node {plainNode?.Id.ToString() ?? "-"}")} {plainPeak}"
+                        + $"\thandsoff {stillText}"
                         + $"\tknown {String.Join(",", known.Select(k => $"{k.Id}@{k.Position.Y:0.0}"))}\tbase {baseY:0.0}"
                         + $"\ttries {tries} landed {landed}\thigher {up.Count}\toffgraph {offGraph} {offAt}\ttop {Fmt(top)} {topHow}");
                     Console.WriteLine(lines[^1]);

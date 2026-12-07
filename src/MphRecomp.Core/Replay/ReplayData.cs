@@ -15,6 +15,8 @@ namespace MphRecomp.Replay
     {
         public static string Fingerprint(string arena, GameMode mode)
         {
+            // (a custom map: its name is its file's hash, and the replay carries the file; it has no game files to compare)
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(arena)) return "";
             (RoomMetadata? meta, _) = Metadata.GetRoomByName(arena);
             if (meta == null)
             {
@@ -41,12 +43,14 @@ namespace MphRecomp.Replay
         }
 
         // null = the same; else why the replay can't play exactly here
-        public static string? Compare(string recorded, string here)
+        public static string? Compare(string recorded, string here, string? arena = null)
         {
             Dictionary<string, string> now = Parse(here);
             foreach ((string what, string value) in Parse(recorded))
             {
-                if ((!now.TryGetValue(what, out string? current) || current != value) && KeptFile(what, value) == null)
+                if ((!now.TryGetValue(what, out string? current) || current != value) && KeptFile(what, value) == null
+                    && !(what == "placed" && arena != null && Metadata.GetRoomByName(arena).Item1 is RoomMetadata room
+                        && MphRecomp.Arenas.PlacedPickups.SamePlacementText(room.Id, value))) // same file, other line endings
                 {
                     string label = what switch
                     {

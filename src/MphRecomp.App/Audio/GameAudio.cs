@@ -228,13 +228,19 @@ internal sealed class GameMusicPlayer : MusicPlayer.IHost
     }
 
     // bufferSeconds (>= 250 ms) of stereo float
-    IPcmTrack BuildTrack(int rate) => AppPlatform.Audio.CreateTrack(rate, 2, PcmFormat.Float32, (int)(rate * _bufferSeconds), PcmUsage.Music);
+    // (wrapped so a replay's video export can take the music instead of the speakers: CaptureTrack.cs)
+    IPcmTrack BuildTrack(int rate) => CaptureTrack.Wrap(AppPlatform.Audio.CreateTrack(rate, 2, PcmFormat.Float32, (int)(rate * _bufferSeconds), PcmUsage.Music),
+        rate, 2, (int)(rate * _bufferSeconds));
 
     public void Load(SeqId seqId, ushort tracks, float volume, System.Action loaded) => Load(seqId, tracks, volume, loaded, startPaused: false);
+
+    // the seq last asked for and not stopped since (a replay's restore compares it with MPH's own: MatchReplay.AfterRestore)
+    public SeqId? LoadedSeq { get; private set; }
 
     void Load(SeqId seqId, ushort tracks, float volume, System.Action loaded, bool startPaused)
     {
         _volume = volume;
+        LoadedSeq = seqId;
         int myGen = System.Threading.Interlocked.Increment(ref _generation);
         Log.Info("MPHAudio", $"music Load({seqId}, tracks=0x{tracks:X4}, vol={volume:0.00}{(startPaused ? ", prepare" : "")}) gen {myGen}");
         System.Threading.Tasks.Task.Run(() =>
@@ -657,6 +663,7 @@ internal sealed class GameMusicPlayer : MusicPlayer.IHost
         {
             System.Threading.Interlocked.Increment(ref _generation); // invalidate any in-flight Load()
             Log.Info("MPHAudio", "music Stop()");
+            LoadedSeq = null;
             StopLocked();
         }
     }
@@ -940,73 +947,14 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
                 ThreadAllocProbe.Tick("mph-sfx-mixer"); // dev probe (Diagnostics/ThreadAllocProbe.cs)
                 System.Array.Clear(mixL);
                 System.Array.Clear(mixR);
-                if (!_mixHold)
+                // (a replay's video export mixes the voices itself, on its own clock: MixExport; the speakers get silence)
+                if (!_mixHold && !_exportMix)
                 lock (_lock)
                 {
-                    for (int vi = _voices.Count - 1; vi >= 0; vi--)
-                    {
-                        Voice v = _voices[vi];
-                        if (v.Stopped || v.Pcm.Length == 0)
-                        {
-                            _voices.RemoveAt(vi);
-                            continue;
-                        }
-                        int end = v.Pcm.Length;
-                        int loopLength = end - v.LoopStart;
-                        bool done = false;
-                        float master = v.Stream ? _streamMaster * _streamDuck : _sfxMaster;
-                        float volL = v.VolL * master, volR = v.VolR * master;
-                        for (int i = 0; i < _mixChunkFrames; i++)
-                        {
-                            if (v.Pos >= end)
-                            {
-                                if (v.Loop)
-                                {
-                                    v.Pos = v.LoopStart + (v.Pos - end) % loopLength;
-                                }
-                                else
-                                {
-                                    done = true;
-                                    break;
-                                }
-                            }
-                            int idx = (int)v.Pos;
-                            int idx2 = idx + 1 < end ? idx + 1 : (v.Loop ? v.LoopStart : idx);
-                            float frac = (float)(v.Pos - idx);
-                            float s = v.Pcm[idx] + (v.Pcm[idx2] - v.Pcm[idx]) * frac;
-                            if (v.Releasing)
-                            {
-                                s *= v.Env;
-                                v.Env *= releaseMul;
-                                if (v.Env < 2.5e-4f) // -72 dB: gone
-                                {
-                                    done = true;
-                                    break;
-                                }
-                            }
-                            if (v.FadeStep != 0)
-                            {
-                                s *= v.Fade;
-                                v.Fade -= v.FadeStep;
-                                if (v.Fade <= 0)
-                                {
-                                    done = true;
-                                    break;
-                                }
-                            }
-                            mixL[i] += s * volL;
-                            mixR[i] += s * volR;
-                            v.Pos += v.Step;
-                        }
-                        if (done)
-                        {
-                            v.Finished = true;
-                            _voices.RemoveAt(vi);
-                        }
-                    }
+                    if (!_exportMix) MixVoices(mixL, mixR, _mixChunkFrames, releaseMul);
                 }
                 // the ship screens' post-mix echo (no-op elsewhere)
-                if (!_mixHold) echo.Process(mixL, mixR, _mixChunkFrames);
+                if (!_mixHold && !_exportMix) echo.Process(mixL, mixR, _mixChunkFrames);
                 for (int i = 0; i < _mixChunkFrames; i++)
                 {
                     outBuf[i * 2] = (short)System.Math.Clamp(mixL[i], short.MinValue, short.MaxValue);
@@ -1039,6 +987,106 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         {
             Log.Error("MPHAudio", "sfx mixer stopped: " + ex);
         }
+    }
+
+    // under _lock: every live voice's next `frames` samples added into mixL / mixR (PCM16 scale), voices that end removed
+    // (the mixer thread, a chunk at a time; a video export, a picture at a time)
+    void MixVoices(float[] mixL, float[] mixR, int frames, float releaseMul)
+    {
+        for (int vi = _voices.Count - 1; vi >= 0; vi--)
+        {
+            Voice v = _voices[vi];
+            if (v.Stopped || v.Pcm.Length == 0)
+            {
+                _voices.RemoveAt(vi);
+                continue;
+            }
+            int end = v.Pcm.Length;
+            int loopLength = end - v.LoopStart;
+            bool done = false;
+            float master = v.Stream ? _streamMaster * _streamDuck : _sfxMaster;
+            float volL = v.VolL * master, volR = v.VolR * master;
+            for (int i = 0; i < frames; i++)
+            {
+                if (v.Pos >= end)
+                {
+                    if (v.Loop)
+                    {
+                        v.Pos = v.LoopStart + (v.Pos - end) % loopLength;
+                    }
+                    else
+                    {
+                        done = true;
+                        break;
+                    }
+                }
+                int idx = (int)v.Pos;
+                int idx2 = idx + 1 < end ? idx + 1 : (v.Loop ? v.LoopStart : idx);
+                float frac = (float)(v.Pos - idx);
+                float s = v.Pcm[idx] + (v.Pcm[idx2] - v.Pcm[idx]) * frac;
+                if (v.Releasing)
+                {
+                    s *= v.Env;
+                    v.Env *= releaseMul;
+                    if (v.Env < 2.5e-4f) // -72 dB: gone
+                    {
+                        done = true;
+                        break;
+                    }
+                }
+                if (v.FadeStep != 0)
+                {
+                    s *= v.Fade;
+                    v.Fade -= v.FadeStep;
+                    if (v.Fade <= 0)
+                    {
+                        done = true;
+                        break;
+                    }
+                }
+                mixL[i] += s * volL;
+                mixR[i] += s * volR;
+                v.Pos += v.Step;
+            }
+            if (done)
+            {
+                v.Finished = true;
+                _voices.RemoveAt(vi);
+            }
+        }
+    }
+
+    // R7 VIDEO EXPORT (MatchReplay.Export.cs): while a replay exports, the mixer thread plays silence and the export mixes
+    // the voices itself after each picture's steps, `frames` at MixRate, so the sound runs on the video's clock
+    volatile bool _exportMix;
+    MphRecomp.Frontend.DsEcho? _exportEcho;
+    public int MixRate => _mixRate;
+
+    public void BeginExport()
+    {
+        lock (_lock)
+        {
+            _exportEcho = new MphRecomp.Frontend.DsEcho(_mixRate);
+            _exportMix = true;
+        }
+    }
+
+    public void EndExport()
+    {
+        lock (_lock) _exportMix = false;
+    }
+
+    // one picture's sound effects into l / r (cleared first; PCM16 scale), as the mixer thread would have played them
+    public void MixExport(float[] l, float[] r, int frames)
+    {
+        System.Array.Clear(l, 0, frames);
+        System.Array.Clear(r, 0, frames);
+        if (_mixHold) return;
+        lock (_lock)
+        {
+            MixVoices(l, r, frames, System.MathF.Pow(10, -54f / _mixRate));
+        }
+        _exportEcho?.Process(l, r, frames);
     }
 
     // reads the sample/DGN/script tables from the current ROM's file system (Paths must already point at it) --
@@ -2232,17 +2280,34 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         }
         lock (_lock)
         {
-            _instances.FindAll(i => i.Handle == handle).ForEach(ReleaseInstance);
+            List<Instance> picked = _picked;
+            picked.Clear();
+            foreach (Instance i in _instances)
+            {
+                if (i.Handle == handle) picked.Add(i);
+            }
+            foreach (Instance i in picked) ReleaseInstance(i);
+            picked.Clear();
         }
     }
+
+    readonly List<Instance> _picked = new(); // under _lock: the instances a stop picked (see StopSoundFromSource)
 
     // SfxInstance.StopSoundFromSource: only looping, cancellable or forced sounds stop; a forced stop spares noUpdate ones
     public override void StopSoundFromSource(SoundSource source, bool force)
     {
         lock (_lock)
         {
-            _instances.FindAll(i => ReferenceEquals(i.Source, source)
-                && (force || i.IsLooping || i.Cancellable) && (!force || !i.NoUpdate)).ForEach(StopInstance);
+            // (plain loops into a kept list: the FindAll + lambda + ForEach here ran per entity per frame, garbage that
+            // filled Mono's nursery mid-match, 2026-12-04 GC hitch)
+            List<Instance> picked = _picked;
+            picked.Clear();
+            foreach (Instance i in _instances)
+            {
+                if (ReferenceEquals(i.Source, source) && (force || i.IsLooping || i.Cancellable) && (!force || !i.NoUpdate)) picked.Add(i);
+            }
+            foreach (Instance i in picked) StopInstance(i);
+            picked.Clear();
         }
     }
 
@@ -2250,7 +2315,14 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     {
         lock (_lock)
         {
-            _instances.FindAll(i => ReferenceEquals(i.Source, source) && i.SfxId == id).ForEach(StopInstance);
+            List<Instance> picked = _picked;
+            picked.Clear();
+            foreach (Instance i in _instances)
+            {
+                if (ReferenceEquals(i.Source, source) && i.SfxId == id) picked.Add(i);
+            }
+            foreach (Instance i in picked) StopInstance(i);
+            picked.Clear();
         }
     }
 
@@ -2311,7 +2383,12 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     {
         lock (_lock)
         {
-            return handle >= 0 && _instances.Exists(i => i.Handle == handle && i.IsPlaying);
+            if (handle < 0) return false;
+            foreach (Instance i in _instances)
+            {
+                if (i.Handle == handle && i.IsPlaying) return true;
+            }
+            return false;
         }
     }
 

@@ -65,7 +65,7 @@ internal sealed partial class CampaignRenderer
         PillarOnce(lib, "crate_flash", at, null);
         PillarOnce(lib, "crate_dust", at, null);
         // HOLIDAY MODE: a present bursts into paper and ribbon instead (CampaignRenderer.HolidayPresents.cs)
-        if (MphRecomp.Holiday.HolidaySnow.Enabled && IsMainQuarry())
+        if (MphRecomp.Holiday.HolidaySnow.Enabled)
         {
             BurstPresent(at);
             return;

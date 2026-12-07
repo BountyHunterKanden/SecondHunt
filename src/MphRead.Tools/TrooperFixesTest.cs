@@ -29,6 +29,11 @@ namespace MphRead
     //   -trooperfixtest waits             2026-10-19: the drone's burst and laser waits froze while he was on foot.
     //                                     Both waits set full on foot, 5 s standing, rule (HostDroneWaitsOnFoot) off and on:
     //                                     off they don't move; on they lose 300 frames (the burst's 120 is done).
+    //   -trooperfixtest death             2026-11-27: the waits froze while he was dead and carried into the next life.
+    //                                     Both waits set full, he's killed and respawns, rule (HostDroneWaitsResetOnSpawn)
+    //                                     off and on: off his new life starts with them as he died; on with both at 0.
+    //                                     Then a match client's own seat that just respawned takes the host's waits from
+    //                                     the next drone block (NetApplyDrone, an old match host that keeps them), once only.
     internal static class TrooperFixesTest
     {
         public static void Run(string[] args)
@@ -69,6 +74,11 @@ namespace MphRead
             if (verb == "waits")
             {
                 Waits((MatchArenas.Find(arenaName == "all" ? "Combat Hall" : arenaName) ?? throw new ArgumentException($"no arena {arenaName}")).Name);
+                return;
+            }
+            if (verb == "death")
+            {
+                Death((MatchArenas.Find(arenaName == "all" ? "Combat Hall" : arenaName) ?? throw new ArgumentException($"no arena {arenaName}")).Name);
                 return;
             }
             if (verb == "dronebot")
@@ -242,7 +252,7 @@ namespace MphRead
             int fails = 0;
             foreach (bool rule in new[] { false, true })
             {
-                using CampaignHost host = Start(arena);
+                using CampaignHost host = StartSpawned(arena);
                 PlayerEntity me = PlayerEntity.Main;
                 me.HostDroneWaitsOnFoot = rule;
                 burst.SetValue(me, 120);
@@ -257,6 +267,107 @@ namespace MphRead
                 }
             }
             Console.WriteLine(fails == 0 ? "PASS trooperfixtest waits" : $"FAIL trooperfixtest waits ({fails})");
+        }
+
+        private static void Death(string arena)
+        {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            System.Reflection.FieldInfo burst = typeof(PlayerEntity).GetField("_droneCooldown", flags)!;
+            System.Reflection.FieldInfo laser = typeof(PlayerEntity).GetField("_droneLaserWait", flags)!;
+            System.Reflection.FieldInfo netSpawn = typeof(PlayerEntity).GetField("_droneNetSpawnWaits", flags)!;
+            int fails = 0;
+            foreach (bool rule in new[] { false, true })
+            {
+                using CampaignHost host = StartSpawned(arena);
+                PlayerEntity me = PlayerEntity.Main;
+                if (!me.HostDroneWaitsResetOnSpawn)
+                {
+                    Console.WriteLine("   FAIL: MatchStart left the rule off in a new match");
+                    fails++;
+                }
+                me.HostDroneWaitsResetOnSpawn = rule;
+                burst.SetValue(me, 120);
+                laser.SetValue(me, 600);
+                int life = me.NetLifeId;
+                me.TakeDamage(9999, DamageFlags.IgnoreInvuln, null, null);
+                int diedBurst = me.DroneCooldown, diedLaser = me.DroneLaserCooldown;
+                if (me.Health != 0)
+                {
+                    Console.WriteLine($"rule {(rule ? "on " : "off")}: FAIL: not killed ({me.Health} health)");
+                    fails++;
+                    continue;
+                }
+                // 3 s dead before FIRE respawns him (the waits froze for all of it before the rule)
+                int dead = 0;
+                for (; dead < 900 && me.Health == 0; dead++)
+                {
+                    host.Step(new CampaignInput { Buttons = dead >= 180 && dead % 2 == 0 ? CampaignButtons.Shoot : 0 });
+                }
+                Console.WriteLine($"rule {(rule ? "on " : "off")}: died with burst wait {diedBurst}, laser wait {diedLaser}; respawned after {dead} frames "
+                    + $"({me.Health} health, life {life} -> {me.NetLifeId}) with burst wait {me.DroneCooldown}, laser wait {me.DroneLaserCooldown}");
+                if (me.Health == 0 || me.NetLifeId == life || dead < 180)
+                {
+                    Console.WriteLine("   FAIL: never respawned (or not a new life after 3 s dead)");
+                    fails++;
+                    continue;
+                }
+                // off: frozen while dead (MphRead's); the respawn frame's own foot countdown may take one
+                bool ok = rule ? me.DroneCooldown == 0 && me.DroneLaserCooldown == 0
+                    : me.DroneCooldown >= 119 && me.DroneLaserCooldown >= 599;
+                if (!ok)
+                {
+                    Console.WriteLine(rule ? "   FAIL: want both waits 0 in the new life" : "   FAIL: want the waits as he died (rule off: replays before format 99)");
+                    fails++;
+                }
+                if (!rule)
+                {
+                    continue;
+                }
+                // a match client's own seat (pose false) just respawned by the host: the host's drone block sets its waits
+                // (an old host that keeps them), only the first one after the spawn
+                netSpawn.SetValue(me, true);
+                me.NetApplyDrone(new PlayerNetDrone { Cooldown = 110, LaserWait = 360, LaserFrame = 255 }, pose: false);
+                bool took = me.DroneCooldown == 110 && me.DroneLaserCooldown == 360;
+                me.NetApplyDrone(new PlayerNetDrone { Cooldown = 50, LaserWait = 50, LaserFrame = 255 }, pose: false);
+                bool once = me.DroneCooldown == 110 && me.DroneLaserCooldown == 360;
+                Console.WriteLine($"   client seat after its respawn: took the host's 110 / 360 {(took ? "yes" : "NO")}, later blocks left alone {(once ? "yes" : "NO")}");
+                if (!took || !once)
+                {
+                    Console.WriteLine("   FAIL: the client's own seat must take the host's waits once, right after its respawn");
+                    fails++;
+                }
+            }
+            // the replay stamp says both this rule and the crates' (off in public builds and on served match hosts while
+            // this one is on): saved and read back, each pair must come back as it played (ReplayFile.SavedFormat)
+            foreach ((bool? crates, bool? reset, int want) in new (bool?, bool?, int)[] { (null, null, 103), (false, null, 104), (null, false, 98), (false, false, 97) }) // (12-02: 101..104 stacked on top, ReplayFile.SavedFormat)
+            {
+                var file = new MphRecomp.Replay.ReplayFile { Settings = new MatchSettings { Mode = GameMode.Battle, Arena = arena,
+                    CrateHealthPending = crates, DroneWaitsResetOnSpawn = reset } };
+                file.Settings.Players.Add(new MatchPlayer { Hunter = Characters.Trooper.Base, Nickname = "Player1", Character = Characters.Trooper.Id });
+                using var stream = new System.IO.MemoryStream();
+                file.Write(stream);
+                int format = BitConverter.ToUInt16(stream.ToArray(), 8);
+                stream.Position = 0;
+                MatchSettings back = MphRecomp.Replay.ReplayFile.Read(stream).Settings;
+                bool crateOn = back.CrateHealthPending ?? true, resetOn = back.DroneWaitsResetOnSpawn ?? true; // (MatchStart in this dev build)
+                bool good = format == want && crateOn == (crates ?? true) && resetOn == (reset ?? true);
+                Console.WriteLine($"   saved with crates {(crates ?? true ? "on" : "off")}, waits reset {(reset ?? true ? "on" : "off")}: format {format}, read back crates "
+                    + $"{(crateOn ? "on" : "off")}, waits reset {(resetOn ? "on" : "off")}{(good ? "" : $"  FAIL: want format {want} and the same rules")}");
+                if (!good) fails++;
+            }
+            Console.WriteLine(fails == 0 ? "PASS trooperfixtest death" : $"FAIL trooperfixtest death ({fails})");
+        }
+
+        // Start, then on to his first spawn (Start can return the frame before it, and a spawn clears the drone's waits)
+        private static CampaignHost StartSpawned(string arena)
+        {
+            CampaignHost host = Start(arena);
+            for (int f = 0; f < 600 && !PlayerEntity.Main.LoadFlags.TestFlag(LoadFlags.Spawned); f++)
+            {
+                host.Step(default);
+            }
+            for (int f = 0; f < 10; f++) host.Step(default);
+            return host;
         }
 
         private static CampaignHost Start(string arena)

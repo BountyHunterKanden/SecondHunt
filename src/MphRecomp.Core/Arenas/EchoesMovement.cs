@@ -59,6 +59,7 @@ namespace MphRecomp.Arenas
             }
         }
 
+        // the map maker's water volumes (Q3), by room: swimmable water without Echoes' moves (PlayerEntity.HostSwimWater)
         static readonly Dictionary<int, (Vector3 Min, Vector3 Max)[]> _swim = new();
 
         public static void SetSwimWater(int roomId, (Vector3 Min, Vector3 Max)[]? boxes)
@@ -85,18 +86,21 @@ namespace MphRecomp.Arenas
             // acts with the spider button held (an input bit old replays never set), and only on track faces
             // (wave 2: off in public builds, owner 2026-11-07)
             PlayerEntity.HostSpiderBall = !MphRecomp.Config.RecompSettings.PublicBuild && GameState.Multiplayer && IsArena(roomId);
-            // the capped ceiling push (docs/ACCURACY.md A15, 2026-11-22), any room: off in public builds until the owner has
-            // tried it on a device ("Gate it", 11-22), and wherever CeilingPushCap is off (the match host, Tools' A/B)
-            PlayerEntity.HostCeilingPushCap = CeilingPushCap && !MphRecomp.Config.RecompSettings.PublicBuild;
+            // the capped ceiling push (docs/ACCURACY.md A15, 2026-11-22), any room: every build since 0.6.0-beta (owner passed
+            // it, Beta 6 walk 8), except wherever CeilingPushCap is off (Tools' A/B)
+            PlayerEntity.HostCeilingPushCap = CeilingPushCap;
             PlayerEntity.HostBotUnstick = GameState.Multiplayer && ArenaNav.Unstick(roomId);   // Echoes bots: get unstuck
             // T7: Echoes' moves on the graph's links + items they can't get (BotMoves: old replays off)
             PlayerEntity.HostBotMoves = PlayerEntity.HostBotUnstick && BotMoves;
             PlayerEntity.HostNavLinks = PlayerEntity.HostBotMoves ? ArenaNav.Links(roomId) : null;
+            // bot move solver step 2: the stored moves made from this import (bot_moves.tsv; none = links play as before)
+            PlayerEntity.HostNavMoves = PlayerEntity.HostBotMoves && PlayerEntity.HostBotMovePlay ? BotMoveTable.For(roomId) : null;
             lock (_water)
             {
                 PlayerEntity.HostWater = on && _water.TryGetValue(roomId, out (Vector3, Vector3)[]? boxes) ? boxes : null;
                 // every hunter's alt form hops in the arena's tunnels (in a match only; Echoes moves on or off)
                 PlayerEntity.HostAltHopZones = GameState.Multiplayer && _hop.TryGetValue(roomId, out (Vector3, Vector3)[]? hop) ? hop : null;
+                // map-maker water (Q3): swimming and the tint, without the Echoes moves
                 PlayerEntity.HostSwimWater = false;
                 if (!on && _swim.TryGetValue(roomId, out (Vector3, Vector3)[]? swim))
                 {

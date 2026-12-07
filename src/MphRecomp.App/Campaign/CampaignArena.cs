@@ -138,8 +138,14 @@ internal sealed partial class CampaignRenderer
         // over them (owner 11-21)
         // (not in the fixes-only release: a public build draws every part in one go below, as before, until the owner has
         // checked the new order)
-        bool propsSplit = !MphRecomp.Config.RecompSettings.PublicBuild;
-        if (pass == 1 && _crates.Count > 0 && propsSplit) hd.DrawProps(scene.ViewMatrix, scene.PerspectiveMatrix, _clock.Elapsed.TotalSeconds, _crates, ArenaHdDraw.PropParts.Blended);
+        // (12-01: moved later again, DrawArenaGlass: the effects drawn after this pass still painted over the lenses)
+        bool propsSplit = true; // (every build since 0.6.0-beta: the owner passed it, Beta 6 walk 4)
+        // (an arena with Echoes water keeps them here, under the water's view tint and the pickups drawn over it)
+        if (pass == 1 && _crates.Count > 0 && propsSplit)
+        {
+            if (PlayerEntity.HostWater == null && s_glassLate) _glassHd = hd;
+            else hd.DrawProps(scene.ViewMatrix, scene.PerspectiveMatrix, _clock.Elapsed.TotalSeconds, _crates, ArenaHdDraw.PropParts.Blended);
+        }
         // the occupant's see-through turret after the arena's blended surfaces (water, glass) and the crates: drawn with
         // the opaque pass and writing no depth, the water and the crates painted over it (owner 10-16)
         // (turned with the step's aim, so seen with the step's view: it rides the camera under smooth frames)
@@ -161,9 +167,47 @@ internal sealed partial class CampaignRenderer
         _arenaFrameMs += ms;
     }
 
+    // the props' blended parts (Mining Plaza's lens glass, the lore hologram, glowing crate parts), after everything else
+    // in the room: the falling snow, the beams' and the Prime effects and the suits' see-through parts all draw after the
+    // arena's blended pass writing no depth, so drawn at that pass the glass let them paint over it from behind (owner
+    // 12-01: "the stack of three lenses ... drawing on top of the lens instead of through"). Retro sorts its see-through
+    // surfaces and particles together, back to front; the props here are sorted back to front among themselves (the
+    // three lenses over each other), and the effects come first. Set by the blended pass (DrawArenaReady)
+    ArenaHdDraw? _glassHd;
+    // (MPH_GLASS_LATE=0: the 11-21 order, for the perf ON/OFF check)
+    static readonly bool s_glassLate = Environment.GetEnvironmentVariable("MPH_GLASS_LATE") != "0";
+    Vector3 _glassEye;
+    Comparison<(Matrix4 Model, bool Flash, CrateLight? Light, int Pass, float Fade, Vector3? Tint)>? _glassFar;
+
+    void DrawArenaGlass(Scene scene)
+    {
+        if (_glassHd is not { } hd) return;
+        _glassHd = null;
+        if (_host == null || scene != _host.Scene || hd.Failed || _crates.Count == 0) return;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        _glassEye = scene.CameraPosition;
+        _glassFar ??= (a, b) => (b.Model.ExtractTranslation() - _glassEye).LengthSquared.CompareTo((a.Model.ExtractTranslation() - _glassEye).LengthSquared);
+        _crates.Sort(_glassFar);
+        hd.DrawProps(scene.ViewMatrix, scene.PerspectiveMatrix, _clock.Elapsed.TotalSeconds, _crates, ArenaHdDraw.PropParts.Blended);
+        ArenaGl.UseProgram(_program);
+        ArenaGl.BindVertexArray(0);
+        ArenaGl.ActiveTexture(GLES30.GlTexture0);
+        ArenaGl.Enable(GLES30.GlBlend);
+        ArenaGl.BlendFunc(GLES30.GlSrcAlpha, GLES30.GlOneMinusSrcAlpha);
+        ArenaGl.Disable(CullFaceCap);
+        ArenaGl.DepthMask(false);
+        ArenaGl.DepthFunc(GLES30.GlLequal);
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        _arenaMs[2] += ms;
+        _arenaFrameMs += ms;
+    }
+
     // how much of Echoes' underwater fog colour covers the view under water
     const float UnderwaterTint = 0.35f;
 
+    // with the camera inside Pipeline's water (Echoes movement's boxes, PlayerEntity.HostWater) the view takes Echoes'
+    // underwater fog colour (WATR UnderwaterFogColor): after everything in the room, under the HUD. The map maker's water
+    // volumes (PlayerEntity.HostSwimWater, no Echoes look of their own) take the same tint
     void DrawArenaUnderwater(Scene scene)
     {
         bool swim = PlayerEntity.HostSwimWater;
@@ -299,7 +343,7 @@ internal sealed partial class CampaignRenderer
         _turretFxProps.Clear();
         _presents.Clear();
         bool turret = false;
-        bool holiday = MphRecomp.Holiday.HolidaySnow.Enabled, quarryPresents = holiday && IsMainQuarry();
+        bool holiday = MphRecomp.Holiday.HolidaySnow.Enabled;
         foreach (EnemyInstanceEntity e in scene.GetEnemyInstanceEntities())
         {
             if (e is EchoesTurretEntity t)
@@ -339,6 +383,13 @@ internal sealed partial class CampaignRenderer
                 cr.AddPieces(_pieces);
                 foreach ((Matrix4 m, int pass, CrateLight? light, float fade) in _pieces) _crates.Add((m, false, light, pass, fade, null));
             }
+            else if (e is Prime1PlatformEntity pf && hd.HasPlaced)
+            {
+                // Monitor Station's round platform: on top, sinking under a player or rising back (Prime1Platform.cs)
+                _pieces.Clear();
+                pf.AddPieces(_pieces);
+                foreach ((Matrix4 m, int pass, CrateLight? light, float fade) in _pieces) _crates.Add((m, false, light, pass, fade, null));
+            }
             else if (e is MiningPlazaCrateEntity sc && hd.HasPlaced)
             {
                 // Mining Plaza's sand crates: swaying, flinching (red flash) or growing back
@@ -346,8 +397,13 @@ internal sealed partial class CampaignRenderer
                 sc.AddPieces(_pieces);
                 foreach ((Matrix4 m, int pass, CrateLight? light, float fade) in _pieces)
                 {
-                    // HOLIDAY MODE: Main Quarry's crates are presents (Mining Plaza's sand crates are plants, kept)
-                    if (quarryPresents) AddPresent(hd, m, pass, sc.Flash, light, fade, sc.Position);
+                    // HOLIDAY MODE: every breakable crate is a present (Mining Plaza's sand crates, Main Quarry's, Monitor
+                    // Station's: owner 2026-11-30), one box and wrapping however the crate's frames sway
+                    // (keyed by its middle, as its burst is: the entity's Position is zeroed)
+                    // (only Mining Plaza's swaying sand plants, the crates with flinch frames, become the regular cube; Prime
+                    // 1's crates keep their own box, so Main Quarry's tall crate is a tall present: owner 2026-12-01)
+                    if (holiday) AddPresent(hd, m, sc.Spot.Ready.Length > 0 ? sc.Spot.Ready[0] : pass, sc.Flash, light, fade,
+                        sc.Spot.Center.Length == 3 ? MiningPlazaCrates.V(sc.Spot.Center) : sc.Origin, regular: sc.Spot.Flinch.Length > 0);
                     else _crates.Add((m, sc.Flash, light, pass, fade, null));
                 }
             }
@@ -360,6 +416,8 @@ internal sealed partial class CampaignRenderer
                 _crates.Add((spin != null ? EchoesStatics.Model(spin, _clock.Elapsed.TotalSeconds) : Matrix4.Identity, false, light, pass, 1, null));
             }
         }
+        // the dev placer's props, and the placer's live preview of one (CampaignRenderer.PlacedProps.cs)
+        if (hd.HasPlaced) AddPlacedProps(scene);
         // the turret off (LAN and online until it syncs): drawn lowered, as it waits
         if (!turret && hd.HasPlaced && _turretLook is { } idle) AddTurret(idle, null);
         // the turret effects' model particles (CampaignRenderer.TurretFx.cs)
@@ -367,7 +425,7 @@ internal sealed partial class CampaignRenderer
         // the sand crates' flying pieces (CampaignRenderer.SandCrateFx.cs)
         if (hd.HasPlaced) AddSandBits(_crates);
         if (_crates.Count > 0) hd.DrawProps(scene.ViewMatrix, scene.PerspectiveMatrix, _clock.Elapsed.TotalSeconds, _crates,
-            MphRecomp.Config.RecompSettings.PublicBuild ? ArenaHdDraw.PropParts.All : ArenaHdDraw.PropParts.Opaque); // (All: the fixes-only release, see the draw pass)
+            ArenaHdDraw.PropParts.Opaque); // (the blended parts draw later, see the draw pass; every build since 0.6.0-beta)
         if (holiday) AddPresentBits(scene, _presents);
         if (_presents.Count > 0) hd.DrawPresents(scene.ViewMatrix, scene.PerspectiveMatrix, _presents);
     }
@@ -563,6 +621,18 @@ internal sealed partial class ArenaHdDraw
     int _fastProg, _fastMvp, _fastGlow, _depthProg, _depthMvp;
     bool _fastOk;
     readonly List<(int Start, int Count)> _fastRanges = new();
+    // the blended pass's batches in Retro's order (Read): the see-through world surfaces without Retro's depth-sort flag
+    // (0x10) first, as Retro draws them with the solid world, then the depth-sorted ones and the fluid surfaces. Retro
+    // sorts its water with the sorted surfaces, back to front: with one flat fluid surface that's the sorted surfaces on
+    // the far side of its plane, the fluid, then those on the camera's side (_blendOrderUnder: the camera under it).
+    // Monitor Station's lava is a fluid (y 12.29) under the walkway's glass floor (mat 282, sorted, y 13.3-15.5): drawn
+    // after everything, it painted over the glass (owner 12-01 and again 12-02 on vc 822: "lava still draws on top of
+    // the walk way glass panels instead of under/through it")
+    Batch[] _blendOrder = Array.Empty<Batch>();
+    Batch[] _blendOrderUnder = Array.Empty<Batch>();
+    // the fluid surfaces' height when they're one flat plane (NaN: none, or several heights: fluids last, as before)
+    float _fluidY = float.NaN;
+    Batch[] _allBatches = Array.Empty<Batch>(); // (_batches as an array: no enumerator to pick between the two)
     readonly List<string> _specOrder = new();
     readonly Dictionary<string, Spec?> _specs = new();
     long _stamp;
@@ -687,11 +757,13 @@ internal sealed partial class ArenaHdDraw
         // which texcoords read the second UV set, per material
         var uv1 = new List<List<int>>();
         var fast = new List<(string Lm, string Tex, string? Glow)?>();
+        var depthSort = new List<bool>(); // Retro's flag 0x10 per material (no flags saved: sorted, the old order)
         using (JsonDocument doc = JsonDocument.Parse(File.ReadAllText(json)))
         {
             foreach (JsonElement jm in doc.RootElement.GetProperty("materials").EnumerateArray())
             {
                 fast.Add(FastOf(jm));
+                depthSort.Add(!jm.TryGetProperty("flags", out JsonElement jf) || jf.ValueKind != JsonValueKind.Number || (jf.GetInt64() & 0x10) != 0);
                 var list = new List<int>();
                 foreach (JsonElement jl in jm.GetProperty("layers").EnumerateArray())
                 {
@@ -710,6 +782,7 @@ internal sealed partial class ArenaHdDraw
         _floats = r.ReadInt32();
         int count = r.ReadInt32(), batches = r.ReadInt32();
         var seen = new HashSet<string>();
+        var sortedBatch = new HashSet<Batch>();
         for (int i = 0; i < batches; i++)
         {
             int mat = r.ReadInt32(), start = r.ReadInt32(), n = r.ReadInt32(), pass = r.ReadInt32();
@@ -720,6 +793,7 @@ internal sealed partial class ArenaHdDraw
             GxShader.Params p = GxShader.Pack(m);
             foreach (int tc in uv1[mat]) if (tc >= 0 && tc < 8 && p.TgMode[tc] == 0) p.TgMode[tc] = 2;
             var b = new Batch { Start = start, Count = n, Pass = pass, Gx = m, P = p };
+            if (depthSort[mat]) sortedBatch.Add(b);
             if (pass == ArenaHdWriter.SkyPass) _skyTriangles += n / 3;
             if (pass == ArenaHdWriter.PropPass) HasProps = true;
             if (pass >= ArenaHdWriter.FirstPlacedPass) HasPlaced = true;
@@ -758,6 +832,7 @@ internal sealed partial class ArenaHdDraw
             _batches.Add(b);
         }
         foreach (IGrouping<int, Batch> g in _batches.GroupBy(b => b.Pass)) _byPass[g.Key] = g.ToArray();
+        _allBatches = _batches.ToArray();
         // the fast batches' vertex ranges, neighbours merged, for the depth-only passes
         foreach (Batch b in _batches)
         {
@@ -781,6 +856,51 @@ internal sealed partial class ArenaHdDraw
             }
             _passBox[b.Pass] = (lo, hi);
         }
+        BlendOrder(sortedBatch);
+    }
+
+    // _blendOrder / _blendOrderUnder / _fluidY (needs _verts)
+    void BlendOrder(HashSet<Batch> sortedBatch)
+    {
+        (float Lo, float Hi) YRange(Batch b)
+        {
+            float lo = float.MaxValue, hi = float.MinValue;
+            for (int v = b.Start; v < b.Start + b.Count; v++)
+            {
+                float y = _verts[v * _floats + 1];
+                lo = MathF.Min(lo, y);
+                hi = MathF.Max(hi, y);
+            }
+            return (lo, hi);
+        }
+        Batch[] unsorted = _batches.Where(b => b.Pass is 1 or 2 && !sortedBatch.Contains(b)).ToArray();
+        Batch[] sorted = _batches.Where(b => b.Pass is 1 or 2 && sortedBatch.Contains(b)).ToArray();
+        Batch[] fluids = _batches.Where(b => b.Pass == ArenaHdWriter.FluidPass && b.Count > 0).ToArray();
+        _fluidY = float.NaN;
+        if (fluids.Length > 0)
+        {
+            float lo = float.MaxValue, hi = float.MinValue;
+            foreach (Batch f in fluids) { (float l, float h) = YRange(f); lo = MathF.Min(lo, l); hi = MathF.Max(hi, h); }
+            if (hi - lo < 0.01f) _fluidY = (lo + hi) / 2;
+        }
+        // (MPH_FLUID_SORT=0: fluids last, the 12-01 order, for the perf ON/OFF check)
+        if (Environment.GetEnvironmentVariable("MPH_FLUID_SORT") == "0") _fluidY = float.NaN;
+        if (float.IsNaN(_fluidY))
+        {
+            _blendOrder = _blendOrderUnder = unsorted.Concat(sorted).Concat(fluids).ToArray();
+            return;
+        }
+        // a sorted surface's side of the plane: its middle height
+        var above = new List<Batch>();
+        var below = new List<Batch>();
+        foreach (Batch b in sorted)
+        {
+            (float l, float h) = YRange(b);
+            ((l + h) / 2 >= _fluidY ? above : below).Add(b);
+        }
+        _blendOrder = unsorted.Concat(below).Concat(fluids).Concat(above).ToArray();
+        _blendOrderUnder = unsorted.Concat(above).Concat(fluids).Concat(below).ToArray();
+        Log.Info(Tag, $"arena: blended order: {unsorted.Length} unsorted, {below.Count} sorted under the fluid at y {_fluidY:0.##}, {above.Count} over it");
     }
 
     void DecodeAll()
@@ -967,10 +1087,12 @@ internal sealed partial class ArenaHdDraw
                 }
             }
         }
-        foreach (Batch b in _batches)
+        // (the camera under the fluid's plane: the sorted surfaces over it first)
+        Batch[] blended = pass != 0 && !float.IsNaN(_fluidY) && Matrix4.Invert(view).Row3.Y < _fluidY ? _blendOrderUnder : _blendOrder;
+        foreach (Batch b in pass == 0 ? _allBatches : blended)
         {
-            // the blended pass: the world's blended materials, then the fluid surfaces (arena.bin keeps them after)
-            if (pass == 0 ? b.Pass != 0 || fast && b.Fast : b.Pass is not (1 or 2 or ArenaHdWriter.FluidPass)) continue;
+            // the blended pass: the world's blended materials and the fluid surfaces (in Retro's order: _blendOrder)
+            if (pass == 0 && (b.Pass != 0 || fast && b.Fast)) continue;
             Bind(b, seconds, sky: false);
             Blend(b.P);
             DepthMask(!b.P.Blend);

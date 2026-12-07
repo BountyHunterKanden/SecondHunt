@@ -125,6 +125,13 @@ namespace MphRead.Entities
             if (IsMainPlayer && CameraSequence.Current?.BlockInput == true)
             {
                 Controls.ClearAll();
+                // recomp: and the stick's 360-degree push (PlayerStickPush.cs), which ClearAll doesn't reach: without this a
+                // stick still walked the player through a cutscene (owner 2026-11-25; -cutscenemovetest). Keys too: MODERN
+                // gives them the same 360 path. In the alt form the ALT HOP button and the touch / mouse roll aren't
+                // keybinds either (-cutscenemovetest alt)
+                HostMoveAnalog = false;
+                HostAltHopButton = false;
+                HostTouchDown = false;
             }
             PrevPosition = Position;
             PrevSpeed = Speed;
@@ -1702,7 +1709,7 @@ namespace MphRead.Entities
                 }
                 return false;
             }
-            if (Hunter == Hunter.Guardian) // todo: playable Guardian
+            if (GuardianNoAlt) // todo: playable Guardian (recomp: a match's morphs, PlayerGuardian.cs)
             {
                 return false;
             }

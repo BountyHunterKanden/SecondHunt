@@ -160,8 +160,8 @@ namespace MphRead
             if (a.TryGetValue("pictures", out string? picDir)) MultiplayerMenu.CharacterPicturesDir = picDir;
             FrontendSession s = Session(previewDir);
             string version = OnlineMatch.VersionKey(RomKey);
-            PlayerCard kanden = Card("KANDEN", 4412, Presence.Lobby, friend: true, game: "g1");
-            PlayerCard noxus = Card("NOXUS", 193, Presence.Lobby, rival: true, game: "g2");
+            PlayerCard kanden = Card("Kanden", 4412, Presence.Lobby, friend: true, game: "g1");
+            PlayerCard noxus = Card("noxus", 193, Presence.Lobby, rival: true, game: "g2");
             GameCard Game(string id, PlayerCard host, string mode, string arena, int max, int players, bool pub, string? rules, params PlayerCard[] others)
                 => new()
                 {
@@ -343,6 +343,10 @@ namespace MphRead
             // GAMING HUB, LEADERBOARDS and the license's STATS / FAVOURITES (server 0.10.0; sample answers)
             HubPreview(s);
 
+            // MAP LIST (9.3 L1, [60dd39ce]): the hub's button (a map maker build; the preview stands for a 0.13.0 server) and
+            // its page with sample maps
+            MapListPreview(s);
+
             // ONLINE SETTINGS, its backup code shown, and the first-visit notice over the hub
             s.Menu.GoTo(RecompMenus.OnlineSettingsPage);
             Run(s, 90);
@@ -361,6 +365,51 @@ namespace MphRead
         // GAMING HUB (each board's #1, everyone's favourites, online lately: 9 hunters, 6 rows shown), LEADERBOARDS (a tie, the
         // asker's place under the top 10, FRIENDS), STATS / FAVOURITES on a license, MY LICENSE, and the hub hidden where the
         // server is older than 0.10.0
+        private static void MapListPreview(FrontendSession s)
+        {
+            (int page, int button, _) = s.Recomp.OnlineMapListPages;
+            MapListing Sample(string title, string author, int tag, int downloads, bool rights, bool own, params string[] credits) => new()
+            {
+                Token = "SHMAP_" + Math.Abs(title.GetHashCode()).ToString("X12"), MapId = Guid.NewGuid().ToString("N"), Version = 1,
+                Title = title, Author = author, Creator = "c0ffee12", Credits = credits.ToList(),
+                Licence = new() { "Map: CC BY 4.0 (" + author + ")", "Textures: the editor's library" },
+                Rights = rights, Modes = new() { "Battle", "Bounty" }, Bytes = 48_211, PackBytes = rights ? 36_700 : 0,
+                Pack = rights ? new string('a', 64) : null, Uploader = Card(author.ToUpperInvariant(), tag),
+                At = DateTimeOffset.UtcNow.AddDays(-downloads % 9).ToUnixTimeSeconds(), Downloads = downloads, Own = own,
+            };
+            var list = new MapListMsg
+            {
+                Total = 3,
+                Maps =
+                {
+                    Sample("Frost Hollow", "Zephyr", 2207, 41, true, false, "Zephyr: layout", "Aurora: lighting"),
+                    Sample("Ring of Ash", "Samus", 815, 7, true, true, "Samus: everything"),
+                    Sample("Low Gravity Yard", "Aurora", 5530, 0, false, false),
+                },
+            };
+            s.Recomp.OnlinePreviewMapList(list);
+            s.Menu.GoTo(RecompMenus.OnlinePages.Hub);
+            Run(s, 60);
+            bool shown = button >= 0 && s.Menu.ItemState(button) != MenuState.Hidden;
+            Console.WriteLine($"{(shown && s.Recomp.OnlineMapListOn ? "PASS" : "FAIL")} map list: the button shows on the hub (shown {shown}, on {s.Recomp.OnlineMapListOn}, map maker {MphRecomp.Arenas.Editor.MapShare.On})");
+            Shot(s, "online_hub_maplist");
+            (_, _, int hunterHub) = s.Recomp.OnlineHubPages;
+            s.Menu.Focus(hunterHub);
+            s.Menu.Direction(-1, 0); // D-pad left from HUNTER HUB
+            Run(s, 10);
+            Console.WriteLine($"{(s.Menu.FocusedItem() == button ? "PASS" : "FAIL")} map list: D-pad left from HUNTER HUB reaches it (focused {s.Menu.FocusedItem()}, want {button})");
+            s.Recomp.OnCall(s.Menu, 4000, inPause: false); // MAP LIST
+            Run(s, 60);
+            bool open = s.Menu.Page?.Index == page && page >= 0;
+            Console.WriteLine($"{(open ? "PASS" : "FAIL")} map list: the button opens MAP LIST (page {s.Menu.Page?.Index}, want {page})");
+            Shot(s, "online_maplist");
+            s.Menu.Direction(0, -1); // D-pad down: the second row, your own map (cyan; UNLIST shows)
+            Run(s, 30);
+            Shot(s, "online_maplist_own");
+            s.Menu.GoTo(RecompMenus.OnlinePages.Hub);
+            Run(s, 20);
+        }
+
         private static void HubPreview(FrontendSession s)
         {
             string me = Card("SAMUS", 815).Code;
@@ -552,6 +601,28 @@ namespace MphRead
             return false;
         }
 
+        // leave=1 (support 2026-11-23: one back press left a custom lobby): B in the lobby, and its LEAVE button, each ask
+        // first; NO (B again, the accidental double press) keeps the lobby and the game. Null = as expected.
+        private static string? LeaveAsks(FrontendSession s, int lobby, string who, Func<bool> stillIn)
+        {
+            foreach (bool byB in new[] { true, false })
+            {
+                string how = byB ? "B" : "LEAVE";
+                if (byB) s.Press(MenuKeys.B);
+                else s.Recomp.OnCall(s.Menu, 2592, inPause: false); // the lobby's LEAVE (OnLeaveCall)
+                Run(s, 20);
+                if (s.Menu.Page?.Index != lobby) return $"leave ({who}): {how} left the lobby at once (page {s.Menu.Page?.Index})";
+                if (s.Popup?.IsOpen != true) return $"leave ({who}): {how} asked nothing";
+                if (byB) Shot(s, $"online_live_leave_ask_{who}");
+                s.Press(MenuKeys.B); // NO
+                Run(s, 40);
+                if (s.Popup.IsOpen) return $"leave ({who}): B didn't answer NO";
+                if (s.Menu.Page?.Index != lobby || !stillIn()) return $"leave ({who}): NO after {how} still left (page {s.Menu.Page?.Index})";
+                Console.WriteLine($"  leave ({who}): {how} asks; NO keeps the lobby and the game");
+            }
+            return null;
+        }
+
         // yes in an Ask box (A focuses YES, A again presses it)
         private static void Yes(FrontendSession s)
         {
@@ -642,6 +713,11 @@ namespace MphRead
                 }
                 Run(s, 60);
                 Shot(s, "online_live_lobby_host");
+                if (a.GetValueOrDefault("leave") == "1")
+                {
+                    fail = LeaveAsks(s, lobby, "host_alone", () => s.Recomp.OnlineRunner == host);
+                    if (fail != null) return;
+                }
                 // a PC joiner (its own key) joins it by id
                 OnlineClient jc = Wait(OnlineClient.ConnectAsync(uri, joinerId, "PCJOIN", "onlinecreatetest"));
                 joiner = Wait(OnlineMatch.JoinAsync(jc, uri, RomKey, host.Game.Id));
@@ -666,6 +742,11 @@ namespace MphRead
                 }
                 Run(s, 90);
                 Shot(s, "online_live_lobby_joined");
+                if (a.GetValueOrDefault("leave") == "1")
+                {
+                    fail = LeaveAsks(s, lobby, "host_joined", () => s.Recomp.OnlineRunner == host && host.Net.Joined >= 1);
+                    if (fail != null) return;
+                }
                 if (a.GetValueOrDefault("lobbyedit") == "1")
                 {
                     fail = LobbyEdit(s, host, joiner, teamPlay);
@@ -1074,12 +1155,24 @@ namespace MphRead
             {
                 int j = joiner.Net.Settings!.LocalSeat;
                 int now = H().TeamAssignment()[j];
-                joiner.Net.RequestTeam(1 - now);
-                if (!RunUntil(s, () => H().TeamAssignment()[j] == 1 - now, 5)) return "lobbyedit: the joiner's team ask didn't change its team on the host";
-                if (!JoinerSees(js => js.TeamAssignment()[j] == 1 - now)) return "lobbyedit: the joiner didn't see its new team";
-                Console.WriteLine($"  lobbyedit: the joiner asked for team {1 - now}: host + joiner agree");
-                s.Recomp.OnCall(s.Menu, 2596 + 1, inPause: false); // the host's TEAM on the joiner's card (seat 1): back
-                if (!RunUntil(s, () => H().TeamAssignment()[j] == now, 5)) return "lobbyedit: the host's TEAM didn't swap the joiner back";
+                int teamCount = MatchSettings.TeamsFor(H().Mode), asked = (now + 1) % teamCount; // (issue 18: the next team)
+                joiner.Net.RequestTeam(asked);
+                if (!RunUntil(s, () => H().TeamAssignment()[j] == asked, 5)) return $"lobbyedit: the joiner's team ask ({now} -> {asked}, {H().Mode}) didn't change its team on the host (it has {H().TeamAssignment()[j]}, seat {j}, team field {H().Players[j].Team})";
+                if (!JoinerSees(js => js.TeamAssignment()[j] == asked)) return "lobbyedit: the joiner didn't see its new team";
+                Console.WriteLine($"  lobbyedit: the joiner asked for team {asked}: host + joiner agree");
+                // the host's TEAM on the joiner's card (seat 1) steps to the next team (issue 18, 12-03: orange, green, blue,
+                // purple; Capture two) until the joiner is back on its own
+                for (int at = asked, steps = 0; at != now; steps++)
+                {
+                    if (steps >= teamCount) return "lobbyedit: the host's TEAM never brought the joiner back";
+                    int next = (at + 1) % teamCount;
+                    s.Recomp.OnCall(s.Menu, 2596 + 1, inPause: false);
+                    if (!RunUntil(s, () => H().TeamAssignment()[j] == next, 5)) return $"lobbyedit: the host's TEAM didn't step the joiner to team {next}";
+                    if (!JoinerSees(js => js.TeamAssignment()[j] == next)) return $"lobbyedit: the joiner didn't see team {next}";
+                    Console.WriteLine($"  lobbyedit: the host's TEAM -> team {next} (joiner sees it)");
+                    if (next >= 2) Shot(s, $"online_live_lobby_team{next}");
+                    at = next;
+                }
                 for (int i = 0; i < 3; i++)
                 {
                     joiner.Net.LobbyTick(inLobby: true); // (the joiner's LOOK repeats: it mustn't undo the host's swap)
@@ -1805,6 +1898,21 @@ namespace MphRead
                 Console.WriteLine($"  host: {host.Net.Joined} joined ({host.Net.Status}); the menus wait for START");
                 Run(s, 60);
                 Shot(s, "online_live_waiting");
+                if (a.GetValueOrDefault("leave") == "1")
+                {
+                    (_, int lobbyP) = RecompMenus.OnlineCreatePages;
+                    fail = LeaveAsks(s, lobbyP, "guest", () => host.Net.Joined >= 1);
+                    if (fail != null) return;
+                    // YES leaves: the hub, and the host sees the seat go
+                    s.Press(MenuKeys.B);
+                    Run(s, 20);
+                    Yes(s);
+                    if (!RunUntil(s, () => s.Menu.Page?.Index == hub && host.Net.Joined == 0, 10))
+                        fail = $"leave (guest): YES didn't leave (page {s.Menu.Page?.Index}, host sees {host.Net.Joined} joined)";
+                    else Console.WriteLine("  leave (guest): YES -> the hub; the host's seat freed");
+                    if (fail == null) Console.WriteLine("PASS onlinemenutest leave=1: the guest's B / LEAVE ask, NO stays, YES leaves");
+                    return;
+                }
                 host.Start();
                 if (!RunUntil(s, () => requests.Any(r => r.Kind == FrontendRequestKind.StartMatch), 15))
                 {

@@ -405,7 +405,7 @@ namespace MphRecomp.Frontend
                 ItemImportStatus.Complete => $"{ItemName(item)}: {what}. imported. a: import it again.",
                 ItemImportStatus.Stale => $"{ItemName(item)}: {what}. this version of the game makes it a newer way. a: import it again.",
                 ItemImportStatus.Missing when item.New => $"{ItemName(item)}: {what}. new in this version of the game. a: import it.",
-                ItemImportStatus.HashMismatch when OnlyFromOriginal(item) => $"{ItemName(item)}: {OnlyFromOriginalText(gameId)}",
+                ItemImportStatus.HashMismatch when OnlyFromOriginal(item) => $"{ItemName(item)}: it comes from your {OriginalDisc(gameId)} disc only. a: import it from that disc.",
                 ItemImportStatus.HashMismatch => $"{ItemName(item)}: your disc isn't the version this was made from ({ExpectedDisc(gameId, item)}). "
                     + "other versions aren't supported yet.",
                 ItemImportStatus.Failed when NeedsDisc(item) => $"{ItemName(item)}: this version of the game needs your {Row(gameId).Title.ToLowerInvariant()} disc again "
@@ -461,7 +461,7 @@ namespace MphRecomp.Frontend
                     string? token = p.Value.TryGetProperty("token", out JsonElement t) ? t.GetString() : null;
                     string? name = p.Value.TryGetProperty("name", out JsonElement n) ? n.GetString() : null;
                     bool folder = p.Value.TryGetProperty("folder", out JsonElement f) && f.ValueKind == JsonValueKind.True;
-                    if (token != null) d[p.Name] = new ImportPicked(token, name ?? "", folder);
+                    if (token != null) d[p.Name] = new ImportPicked(FromStored(token), name ?? "", folder);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -487,7 +487,7 @@ namespace MphRecomp.Frontend
                     foreach (KeyValuePair<string, ImportPicked> kv in d)
                     {
                         w.WriteStartObject(kv.Key);
-                        w.WriteString("token", kv.Value.Token);
+                        w.WriteString("token", ToStored(kv.Value.Token));
                         w.WriteString("name", kv.Value.Name);
                         if (kv.Value.Folder) w.WriteBoolean("folder", true);
                         w.WriteEndObject();
@@ -500,6 +500,35 @@ namespace MphRecomp.Frontend
             {
                 Log?.Invoke("import: sources.json not written (" + ex.Message + ")");
             }
+        }
+
+        // (GitHub #20) a disc or folder picked from inside the folder that holds the data folder (a portable game's own
+        // folder) is kept relative to the data folder, so carrying or renaming the whole thing keeps the pick; anything
+        // else (another drive, an Android content:// token) stays as it was. Old absolute entries still read as before.
+        private string ToStored(string token)
+        {
+            try
+            {
+                if (_root == null || !Path.IsPathFullyQualified(token)) return token;
+                string root = Path.GetFullPath(_root);
+                string? home = Path.GetDirectoryName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (home == null) return token;
+                string rel = Path.GetRelativePath(home, Path.GetFullPath(token));
+                if (rel.StartsWith("..") || Path.IsPathRooted(rel)) return token;
+                return Path.GetRelativePath(root, Path.GetFullPath(token));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return token;
+            }
+        }
+
+        private string FromStored(string token)
+        {
+            if (_root == null || token.Length == 0 || Path.IsPathRooted(token) || token.Contains("://")
+                || token.StartsWith("content:", StringComparison.OrdinalIgnoreCase)) return token;
+            try { return Path.GetFullPath(Path.Combine(_root, token)); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return token; }
         }
 
         // the disc picked for this game, if any
@@ -745,6 +774,13 @@ namespace MphRecomp.Frontend
             ImportGameInfo? g = Game(gameId);
             if (g == null || g.Items.Count == 0) return;
             List<ImportItemInfo> missing = g.Items.Where(NotImported).ToList();
+            // what an edition refused (GC ONLY / TRILOGY) once the rest is in: from the game's own disc
+            List<ImportItemInfo> ownOnly = g.Items.Where(OnlyFromOwnDisc).ToList();
+            if (missing.Count == 0 && ownOnly.Count > 0)
+            {
+                ImportFromOwnDisc(gameId, ownOnly);
+                return;
+            }
             if (missing.Count == 0)
             {
                 Popup!.Inform(g.Items.Any(NeedsUpdate) ? "everything is imported. update all brings the items an update changed up to date."
@@ -922,10 +958,11 @@ namespace MphRecomp.Frontend
         // the run, once there's room for it: short of room for the import files, how much is missing and the import without
         // them; short even for the import, the same ask (the estimates are rough, the player may know better)
         private void RunWithRoom(string[] games, ImportPicked src, string[]? only, string key, string[] keep, long import, long keepBytes,
-            bool firstRun = false)
+            bool firstRun = false, bool keepCopies = true)
         {
             long? free = FreeBytes();
-            IEnumerable<string> keeps = keep.Concat(games.Where(KeptFor));
+            // keepCopies false: the run adds nothing to the games' kept import files (ImportFromOwnDisc)
+            IEnumerable<string> keeps = keepCopies ? keep.Concat(games.Where(KeptFor)) : keep;
             if (free == null || free.Value >= import + keepBytes)
             {
                 Run(games, src, only, key, keeps, firstRun);
@@ -937,7 +974,7 @@ namespace MphRecomp.Frontend
                 : $"there may not be room for this import: about {Megabytes(import + keepBytes - free.Value)} more is needed. import anyway{(keepBytes > 0 ? ", without the import files" : "")}?";
             Popup!.Ask(question, yes =>
             {
-                if (yes) Run(games, src, only, key, games.Where(KeptFor), firstRun);
+                if (yes) Run(games, src, only, key, keepCopies ? games.Where(KeptFor) : Array.Empty<string>(), firstRun);
             });
         }
 
@@ -1049,10 +1086,91 @@ namespace MphRecomp.Frontend
             }
         }
 
+        // ---- items only the game's own disc makes (GC ONLY / TRILOGY): an edition (Trilogy for Prime 1 / Echoes, the
+        //      Corruption disc for Prime 3) refused them, so neither that disc nor the copies kept from it can make them.
+        //      They're imported from the game's own disc, picked here when the page's disc isn't it (a Linux tester
+        //      2026-11-25 had Trilogy and the GameCube Echoes: after the Trilogy import the arenas could never be imported) ----
+
+        public static bool OnlyFromOwnDisc(ImportItemInfo item) => item.Status == ItemImportStatus.HashMismatch && OnlyFromOriginal(item);
+
+        // the picked disc is the game's own: true / false from its header, null when it can't be told (a folder, a plain Wii
+        // image without the key, a file that won't open). Each pick is read once
+        private readonly Dictionary<string, bool?> _ownDisc = new();
+
+        private bool? OwnDisc(string gameId, ImportPicked src)
+        {
+            if (src.Folder) return null;
+            string key = gameId + "|" + src.Token;
+            if (_ownDisc.TryGetValue(key, out bool? own)) return own;
+            try
+            {
+                using Stream? s = ImportHost.Open(src.Token);
+                if (s == null) return null;   // gone: not remembered, it may come back
+                using IFileSource disc = DiscImage.Open(s, LoadWiiKey(), leaveOpen: true);
+                own = ImportService.IsGameDisc(gameId, disc.GameId);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+            {
+                own = null;
+            }
+            _ownDisc[key] = own;
+            return own;
+        }
+
+        // the game's kept import files were copied from an edition: a run from the game's own disc would replace them
+        // (SourceKeep.Store) with just what it reads, and the edition's items would lose their copies
+        private bool KeptFromEdition(string gameId)
+        {
+            if (_root == null) return false;
+            using KeptSource? kept = SourceKeep.Open(_root, gameId);
+            return kept != null && kept.GameId.Length > 0 && !ImportService.IsGameDisc(gameId, kept.GameId);
+        }
+
+        // import these GC ONLY / TRILOGY items from the game's own disc: the page's disc when it is that one, else the picker
+        private void ImportFromOwnDisc(string gameId, List<ImportItemInfo> items)
+        {
+            string what = items.Count == 1 ? ItemName(items[0]) : $"{items.Count} items";
+            string[] ids = items.Select(i => i.Id).ToArray();
+            void From(ImportPicked src)
+            {
+                // the copies stay the edition's (see KeptFromEdition); these items then need the disc for an update
+                bool keep = !KeptFromEdition(gameId);
+                Popup!.Ask($"import {what} from {Lower(src.Name)}?", yes =>
+                {
+                    if (yes) RunWithRoom(new[] { gameId }, src, ids, gameId, Array.Empty<string>(), 0, 0, keepCopies: keep);
+                });
+            }
+            ImportPicked? now = Source(gameId);
+            if (now != null && !DiscGone(now) && OwnDisc(gameId, now) != false)
+            {
+                From(now);
+                return;
+            }
+            Popup!.Ask($"{what} {(items.Count == 1 ? "comes" : "come")} from your {OriginalDisc(gameId)} disc only. pick that disc?", yes =>
+            {
+                if (!yes) return;
+                PickDisc(gameId, () =>
+                {
+                    if (Source(gameId) is not { } picked || DiscGone(picked)) return;
+                    if (OwnDisc(gameId, picked) == false)
+                    {
+                        Popup!.Inform($"{Lower(picked.Name)} isn't your {OriginalDisc(gameId)} disc. {what} {(items.Count == 1 ? "comes" : "come")} from that disc only.");
+                        return;
+                    }
+                    From(picked);
+                });
+            });
+        }
+
         // one item's row: import it (again)
         public void ImportOne(string gameId, ImportItemInfo item)
         {
             if (Busy || !Ready()) return;
+            if (OnlyFromOwnDisc(item))
+            {
+                ImportFromOwnDisc(gameId, new List<ImportItemInfo> { item });
+                return;
+            }
             ImportPicked? src = Source(gameId);
             if (KeptFor(gameId) && !NeedsDisc(item))
             {
@@ -1197,9 +1315,22 @@ namespace MphRecomp.Frontend
         // the check has gone through every kept game since launch (the main menu's box waits for it)
         public bool KeptCheckDone => _checkDone;
 
+        // owner 2026-12-07 ("cant we make this happen on install ... instead of when the game is loaded" -> "Yes, build it"):
+        // the platform runs the check in a process of its own at background priority (KeptCheckFiles; Android :keptcheck,
+        // the desktop --keptcheck), given the run's token; null = the worker below, in this process (the PC tools).
+        // ElsewhereEnded: the app's run ended (Android lets go of its binding)
+        public static Action<string>? StartElsewhere { get; set; }
+        public static Action? ElsewhereEnded { get; set; }
+
+        // a run in another process this app waits for: its token (null = one it didn't start, the install's), since when
+        private sealed record Elsewhere(string? Token, System.Diagnostics.Stopwatch Since);
+        private Elsewhere? _elsewhere;
+        private readonly System.Diagnostics.Stopwatch _elsewherePoll = System.Diagnostics.Stopwatch.StartNew();
+
         public void StartKeptCheck()
         {
             if (_checkDone || _check is { IsCompleted: false } || _task != null) return;
+            if (_elsewhere != null) { PollElsewhere(); return; }
             ImportService? service = Service;
             if (service == null) { _checkDone = true; return; }
             var due = new List<ImportRecipe>();
@@ -1216,17 +1347,32 @@ namespace MphRecomp.Frontend
                 return;
             }
             if (due.Count == 0) { _checkDone = true; return; }
+            if (StartElsewhere != null && _root != null)
+            {
+                if (KeptCheckFiles.Running(_root))
+                {
+                    // started at install (Android's job) and still going: wait for it, then look at what's due again
+                    Log?.Invoke($"import: copies' check, {due.Count} item(s) changed by an update -- already running in its own process");
+                    _elsewhere = new Elsewhere(null, System.Diagnostics.Stopwatch.StartNew());
+                    return;
+                }
+                string token = KeptCheckFiles.NewToken();
+                Log?.Invoke($"import: copies' check, {due.Count} item(s) changed by an update -- started in its own process ({token})");
+                _elsewhere = new Elsewhere(token, System.Diagnostics.Stopwatch.StartNew());
+                try { StartElsewhere(token); }
+                catch (Exception ex)
+                {
+                    Log?.Invoke("import: copies' check not started: " + ex.Message);
+                    _elsewhere = null;
+                    _checkDone = true;   // looked at again next launch, never in the game's own process
+                }
+                return;
+            }
             // the suits are fitted on MPH's own hunters: read here, on the menu thread, as Run does, so the worker only takes
             // MphRead's cached models
             try
             {
-                var hunters = new HashSet<MphRead.Hunter>();
-                foreach (ImportRecipe r in due.Where(r => r.Kind == "hd"))
-                {
-                    hunters.Add(MphRead.Hunter.Samus);
-                    if (MphRecomp.Anim.TrophyRigs.TryHunterFor(r.Name, out MphRead.Hunter h)) hunters.Add(h);
-                }
-                foreach (MphRead.Hunter h in hunters) _ = MphRead.Read.GetModelInstance(MphRead.Metadata.HunterModels[h][0]);
+                ReadHunters(due);
             }
             catch (Exception ex)
             {
@@ -1263,11 +1409,85 @@ namespace MphRecomp.Frontend
             }, TaskScheduler.Default);
         }
 
+        static void ReadHunters(IEnumerable<ImportRecipe> due)
+        {
+            var hunters = new HashSet<MphRead.Hunter>();
+            foreach (ImportRecipe r in due.Where(r => r.Kind == "hd"))
+            {
+                hunters.Add(MphRead.Hunter.Samus);
+                if (MphRecomp.Anim.TrophyRigs.TryHunterFor(r.Name, out MphRead.Hunter h)) hunters.Add(h);
+            }
+            foreach (MphRead.Hunter h in hunters) _ = MphRead.Read.GetModelInstance(MphRead.Metadata.HunterModels[h][0]);
+        }
+
+        // (the menu thread, from StartKeptCheck, a few times a second at most) has the other process's run ended?
+        private void PollElsewhere()
+        {
+            if (_elsewhere is not { } run || _root == null || _elsewherePoll.ElapsedMilliseconds < 250) return;
+            _elsewherePoll.Restart();
+            bool running = KeptCheckFiles.Running(_root);
+            if (run.Token == null)
+            {
+                if (running) return;
+                _elsewhere = null;   // the install's run ended: the next StartKeptCheck looks at what's still due
+                Log?.Invoke($"import: copies' check: the run started at install ended ({run.Since.Elapsed.TotalSeconds:0.0} s waited)");
+                return;
+            }
+            bool done = KeptCheckFiles.ReadDone(_root) == run.Token;
+            // its process never started or died before it wrote the done file: give up for this launch (never in the game's process)
+            if (!done && (running || run.Since.Elapsed.TotalSeconds < 30)) return;
+            _elsewhere = null;
+            _checkDone = true;
+            try { ElsewhereEnded?.Invoke(); } catch (Exception) { }
+            if (!done)
+            {
+                Log?.Invoke($"import: copies' check: its process ended without finishing ({run.Since.Elapsed.TotalSeconds:0.0} s); next launch tries again");
+                return;
+            }
+            int lacking = DeletableGames.Where(KeptFor).Sum(id => LacksOf(id).Count);
+            Log?.Invoke($"import: copies' check done in its own process in {run.Since.Elapsed.TotalSeconds:0.0} s, {lacking} item(s) need the rom");
+            Changed?.Invoke();
+        }
+
+        // the copies' check in its own process (MphRecomp.App.KeptCheckHost): StartKeptCheck's work, on this thread. Returns
+        // how many items the copies lack
+        public int RunKeptCheckHere(CancellationToken ct)
+        {
+            ImportService? service = Service;
+            if (service == null) return 0;
+            string[] games = DeletableGames.Where(KeptFor).ToArray();
+            List<ImportRecipe> due = games.SelectMany(service.KeptChecksDue).ToList();
+            Log?.Invoke($"import: copies' check, {due.Count} item(s) changed by an update, {String.Join(", ", due.Select(r => r.Id))}");
+            if (due.Count == 0) return games.Sum(id => service.KeptLacks(id).Count);
+            ReadHunters(due);
+            int lacking = 0;
+            foreach (string id in games)
+            {
+                ct.ThrowIfCancellationRequested();
+                lacking += service.CheckKept(id, ct).Count;
+            }
+            return lacking;
+        }
+
         // stops a running check; the task to wait for (null = none)
         private Task? StopCheck()
         {
             try { _checkCts?.Cancel(); } catch (ObjectDisposedException) { }
-            return _check;
+            if (_elsewhere == null || _root == null) return _check;
+            // the other process stops at its next item (an item's own work may run on: bot navigation takes no token) and lets go
+            // of the lock; the import's worker waits for that. Not done: StartKeptCheck after the import looks again
+            string root = _root;
+            KeptCheckFiles.RequestStop(root);
+            _elsewhere = null;
+            try { ElsewhereEnded?.Invoke(); } catch (Exception) { }
+            Task? local = _check;
+            return Task.Run(() =>
+            {
+                WaitCheck(local);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Thread.Sleep(300);   // (a process just started may not hold the lock yet)
+                while (KeptCheckFiles.Running(root) && sw.Elapsed.TotalSeconds < 120) Thread.Sleep(50);
+            });
         }
 
         private static void WaitCheck(Task? check)
@@ -1433,6 +1653,17 @@ namespace MphRecomp.Frontend
         // ---- running (a worker; Tick answers) ----
 
         private Task<List<ImportReport>>? _task;
+
+        // an import's worker is running anywhere (any ImportGames): the holiday snow's background build waits for it, so the
+        // two never share the cores (Odin vc 872 2026-12-06: bot nav on 6 cores + snow on 2 = 15 menu frames 102-186 ms)
+        public static bool AnyRunning => Volatile.Read(ref s_running) > 0;
+        static int s_running;
+
+        readonly struct RunCount : IDisposable
+        {
+            public RunCount(int _) => Interlocked.Increment(ref s_running);
+            public void Dispose() => Interlocked.Decrement(ref s_running);
+        }
         private CancellationTokenSource? _cts;
         private string _runKey = "", _runName = "";   // the game (or TrilogyId) whose pick the run used
         private string[] _runGames = Array.Empty<string>();
@@ -1553,6 +1784,7 @@ namespace MphRecomp.Frontend
                 string[] ids = only!;
                 _task = Task.Run(() =>
                 {
+                    using var counted = new RunCount(0);
                     WaitCheck(check);
                     var reports = new List<ImportReport>();
                     for (int k = 0; k < games.Length; k++)
@@ -1571,6 +1803,7 @@ namespace MphRecomp.Frontend
                 string marker = service.AcceptedSources(games[0]).Marker;
                 _task = Task.Run(() =>
                 {
+                    using var counted = new RunCount(0);
                     WaitCheck(check);
                     // a folder: its tree read in place (a picked Android folder through its own source, else a path)
                     service.KeepSources = keeps.Contains(games[0]);
@@ -1582,8 +1815,9 @@ namespace MphRecomp.Frontend
             }
             _task = Task.Run(() =>
             {
+                using var counted = new RunCount(0);
                 WaitCheck(check);
-                using Stream s = ImportHost.Open(src.Token) ?? throw new FileNotFoundException("can't open " + src.Name);
+                using Stream s =ImportHost.Open(src.Token) ?? throw new FileNotFoundException("can't open " + src.Name);
                 service.WiiKeys = keys;
                 service.SwitchKeys = switchKeys;
                 if (trilogy) CheckTrilogy(s, src.Name, keys);

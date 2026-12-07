@@ -65,6 +65,11 @@ namespace MphRead
             // -replayplay skipdraw=N (with view=draw): runs of N steps alternately skip the draw list (HostSkipDrawList, as a
             // seek's unseen steps in the app) and build it; the match must play the same (B4)
             public int SkipDraw;
+            // moveplay=on: bots play the stored moves (MatchSettings.BotMovePlay, written in the file from format 107);
+            // fhroot=<import root>: the imported arenas (Monitor Station etc.), passed on to the fresh process too
+            // (12-05, bot any-map plan: the moves-on replay check)
+            public bool? MovePlay;
+            public string? FhRoot;
         }
 
         private static Options Parse(IEnumerable<string> args, Options o)
@@ -105,6 +110,12 @@ namespace MphRead
                 case "hudseat": o.HudSeat = value != "0"; break;
                 case "skipdraw": o.SkipDraw = Int32.Parse(value); break;
                 case "view": o.View = Enum.Parse<View>(value == "nodraw" ? "NoDraw" : value, ignoreCase: true); break;
+                case "moveplay": o.MovePlay = value == "on"; break;
+                case "fhroot": o.FhRoot = value; MphRecomp.Arenas.EchoesArena.ImportRoot = value; break;
+                case "maps":   // 9.3 S1: a folder for a custom map the replay carries (a Tools process has no import root)
+                    Directory.CreateDirectory(value);
+                    MphRecomp.Arenas.Editor.MapShare.RootOverride = value;
+                    break;
                 default: throw new ArgumentException($"unknown option {arg}");
                 }
             }
@@ -133,6 +144,7 @@ namespace MphRead
             }
             settings.TimeLimitSeconds = o.Time;
             if (o.Goal != null) settings.PointGoal = o.Goal;
+            if (o.MovePlay != null) settings.BotMovePlay = o.MovePlay;
             return settings;
         }
 
@@ -160,6 +172,12 @@ namespace MphRead
             Console.WriteLine($"record A (first match since launch): {a.Summary()}");
             Run b = Record(settings, o.Seed + 1, View.NoDraw, types: false);
             Console.WriteLine($"record B (second match):             {b.Summary()}");
+            if (o.MovePlay == true)
+            {
+                // (both recordings: a moves-on check where no stored move played proves nothing)
+                int[] mc = PlayerEntity.HostMovePlayCounts;
+                Console.WriteLine($"stored moves: links {mc[0]} jumps {mc[1]} second presses {mc[2]} run-ups {mc[3]} waits {mc[5]} backstop {mc[6]}");
+            }
             if (a.Error != null || b.Error != null)
             {
                 Environment.ExitCode = 1;
@@ -180,7 +198,7 @@ namespace MphRead
             failures += LibraryCheck(dir, a.File!);
             foreach ((string name, string path) in new[] { ("A", fileA), ("B", fileB) })
             {
-                (int code, string output) = RunChild("-replayplay", path);
+                (int code, string output) = o.FhRoot == null ? RunChild("-replayplay", path) : RunChild("-replayplay", path, $"fhroot={o.FhRoot}");
                 string last = output.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? "";
                 Console.WriteLine($"replay {name} in a fresh process:       {(code == 0 ? "" : $"[exit {code}] ")}{last}");
                 failures += code == 0 ? 0 : 1;

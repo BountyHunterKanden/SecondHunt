@@ -63,15 +63,26 @@ namespace MphRecomp.Import.Retro
             }
         }
 
-        public bool Contains(uint id) => Resources.ContainsKey(id);
+        public bool Contains(uint id) => Resources.ContainsKey(id) || _borrowed.ContainsKey(id);
 
-        public string TypeOf(uint id) => Resources[id].Type;
+        public string TypeOf(uint id) => _borrowed.TryGetValue(id, out var b) ? b.Type : Resources[id].Type;
+
+        // resources lent from another pak on the same disc (12-02: Monitor Station's door locks, whose model is in
+        // metroid5 / Metroid3.pak but not its own Metroid6.pak), decompressed; this pak's own always win
+        readonly Dictionary<uint, (string Type, byte[] Bytes)> _borrowed = new();
+
+        public void Borrow(Pak from, uint id)
+        {
+            if (Resources.ContainsKey(id) || _borrowed.ContainsKey(id) || !from.Contains(id)) return;
+            _borrowed[id] = (from.TypeOf(id), from.Get(id));
+        }
 
         // the resource's bytes, decompressed
         public byte[] Get(uint id)
         {
             if (!Resources.TryGetValue(id, out Entry e))
             {
+                if (_borrowed.TryGetValue(id, out var b)) return b.Bytes;
                 throw new KeyNotFoundException($"{id:x8} is not in {Name}");
             }
             byte[] raw = Be.Slice(Data, e.Offset, e.Size);

@@ -52,6 +52,7 @@ internal sealed class MatchTouchOverlay : View, InputManager.IInputDeviceListene
     string _mode = "auto";
     bool _stylusAimSetting; // RECOMP SETTINGS "touch aim": stylus
     bool _fireAimSetting = true; // RECOMP SETTINGS "aim while firing" (thread D 10-24)
+    bool _pictures; // EDIT TOUCH LAYOUT's WORDS / PICTURES (TouchPictures.cs)
     readonly Paint _fill = new() { AntiAlias = true };
     readonly Paint _ring = new() { AntiAlias = true, StrokeWidth = 4 };
     readonly Paint _text = new() { AntiAlias = true, TextAlign = Paint.Align.Center, Color = Color.White };
@@ -139,8 +140,9 @@ internal sealed class MatchTouchOverlay : View, InputManager.IInputDeviceListene
         // for); left of JUMP / MORPH, clear of FIRE (which reads BURST meanwhile)
         new() { Label = "LASER", Key = PadButton.L2, DroneOnly = true, X = 0.665f, Y = 0.73f, R = 0.07f },
         // recomp: the spider ball's on/off toggle (owner 2026-11-06, docs/SPIDER_BALL.md): a tap turns it on, the next off;
-        // in LASER's place (that one is the drone's only, and the drone has no spider button)
-        new() { Label = "SPIDER", Kind = Press.Spider, SpiderOnly = true, X = 0.665f, Y = 0.73f, R = 0.065f },
+        // under LASER, left of JUMP (owner 2026-11-23: it sat on LASER's place, and the layout editor shows both at once,
+        // one on top of the other); clear of every other button on 2.2:1 phones down to 4:3 tablets
+        new() { Label = "SPIDER", Kind = Press.Spider, SpiderOnly = true, X = 0.655f, Y = 0.90f, R = 0.065f },
         // online voice chat (O8): hold to talk = the pad's R3 (CampaignRenderer.BuildInput passes it on); top left of PAUSE
         new() { Label = "TALK", Key = PadButton.ThumbR, VoiceOnly = true, X = 0.36f, Y = 0.07f, R = 0.045f },
         // online chat (O7, MatchChat.cs): drag from it towards a quick message and let go = the pad's Select held + right stick;
@@ -180,6 +182,51 @@ internal sealed class MatchTouchOverlay : View, InputManager.IInputDeviceListene
         _explicitMode = explicitMode;
         _buttons = campaign ? CampaignLayout() : MatchLayout();
         _ring.SetStyle(Paint.Style.Stroke);
+        _dp = context.Resources?.DisplayMetrics?.Density ?? 2;
+        _text.SetShadowLayer(1.5f * _dp, 0, 1 * _dp, Color.Argb(170, 0, 0, 0)); // the labels sit on the glass (DrawFace)
+    }
+
+    readonly float _dp;
+
+    // A button's face (owner 2026-11-23: "a little shaded or ... recessed or just somehow a little more sleek", on the
+    // flat white circles): a dark glass disc lit a little from above, an inner bevel (dark at the top, light at the
+    // bottom, so it reads as set into the screen) and a thin pale-cyan rim; held (or SPIDER on) it lights up cyan. Drawn
+    // on a unit circle moved into place, so the shaders are made once. The layout editor draws the same
+    // (TouchLayoutEditor.DrawButton); rimFloor keeps the rim findable there when a button is faded right down.
+    static readonly Paint s_face = new() { AntiAlias = true };
+    static readonly Paint s_bevel = new() { AntiAlias = true };
+    static readonly Paint s_rim = new() { AntiAlias = true };
+    static Shader? s_faceUp, s_faceDown, s_bevelShade;
+
+    internal static void DrawFace(Canvas canvas, float cx, float cy, float r, float alpha, bool down, float dp, int rimFloor = 0)
+    {
+        if (r <= 0) return;
+        if (s_faceUp == null)
+        {
+            s_faceUp = new RadialGradient(0, -0.35f, 1.35f,
+                new[] { Color.Argb(255, 46, 64, 82).ToArgb(), Color.Argb(255, 10, 16, 24).ToArgb() }, null, Shader.TileMode.Clamp!);
+            s_faceDown = new RadialGradient(0, -0.35f, 1.35f,
+                new[] { Color.Argb(255, 96, 176, 226).ToArgb(), Color.Argb(255, 20, 52, 76).ToArgb() }, null, Shader.TileMode.Clamp!);
+            s_bevelShade = new LinearGradient(0, -1, 0, 1,
+                new[] { Color.Argb(170, 0, 0, 0).ToArgb(), Color.Argb(0, 0, 0, 0).ToArgb(), Color.Argb(110, 255, 255, 255).ToArgb() },
+                new[] { 0f, 0.5f, 1f }, Shader.TileMode.Clamp!);
+            s_bevel.SetStyle(Paint.Style.Stroke);
+            s_bevel.SetShader(s_bevelShade);
+            s_rim.SetStyle(Paint.Style.Stroke);
+        }
+        canvas.Save();
+        canvas.Translate(cx, cy);
+        canvas.Scale(r, r);
+        s_face.SetShader(down ? s_faceDown : s_faceUp);
+        s_face.Alpha = (int)Math.Clamp((down ? 175 : 125) * alpha, 0, 255);
+        canvas.DrawCircle(0, 0, 1, s_face);
+        s_bevel.StrokeWidth = 0.09f;
+        s_bevel.Alpha = (int)Math.Clamp(255 * alpha, 0, 255);
+        canvas.DrawCircle(0, 0, 0.93f, s_bevel);
+        s_rim.StrokeWidth = 1.5f * dp / r;
+        s_rim.Color = Color.Argb((int)Math.Clamp(MathF.Max(170 * alpha, rimFloor), 0, 255), 190, 228, 255);
+        canvas.DrawCircle(0, 0, 1 - s_rim.StrokeWidth / 2, s_rim);
+        canvas.Restore();
     }
 
     // CampaignActivity.OnCreate: on top of everything in the activity's layout (always added; hidden = Gone, so a
@@ -205,6 +252,7 @@ internal sealed class MatchTouchOverlay : View, InputManager.IInputDeviceListene
         _mode = mode is "on" or "aim only" or "off" ? mode : "auto";
         _stylusAimSetting = string.Equals(settings?.TouchAim, "stylus", StringComparison.OrdinalIgnoreCase);
         _fireAimSetting = settings?.TouchFireAim ?? true;
+        _pictures = settings?.TouchPictures ?? false;
         // EDIT TOUCH LAYOUT's edits (by label: unique in each layout)
         _opacity = Math.Clamp(settings?.TouchOpacity ?? 100, 10, 100) / 100f;
         System.Collections.Generic.Dictionary<string, MphRecomp.Config.LayoutEdit>? edits = null;
@@ -620,7 +668,7 @@ internal sealed class MatchTouchOverlay : View, InputManager.IInputDeviceListene
             return;
         }
         int dialog = _campaign ? _renderer.TouchDialog : 0;
-        bool missile = _renderer.TouchMissileTogglesToPower;
+        string? missile = _renderer.TouchMissileToggleLabel; // (where R1 goes: POWER BEAM, or LAST BEAM's beam)
         bool drone = _renderer.TouchDrone;
         bool zoom = _renderer.TouchCanZoom; // the Imperialist in hand: the ZOOM button shows
         bool spider = _renderer.TouchSpiderShown, spiderOn = _renderer.TouchSpiderOn;
@@ -636,15 +684,16 @@ internal sealed class MatchTouchOverlay : View, InputManager.IInputDeviceListene
             bool down = b.Pointer != -1 || b.Kind == Press.Spider && spiderOn; // (the toggle stays lit while on)
             (float cx, float cy, float r) = Place(b);
             float alpha = Alpha(b.Edit, _opacity);
-            _fill.Color = Color.Argb((int)((down ? 110 : 55) * alpha), 255, 255, 255);
-            canvas.DrawCircle(cx, cy, r, _fill);
-            _ring.Color = Color.Argb((int)(150 * alpha), 255, 255, 255);
-            canvas.DrawCircle(cx, cy, r, _ring);
+            DrawFace(canvas, cx, cy, r, alpha, down, _dp);
             _text.Color = Color.Argb((int)(255 * alpha), 255, 255, 255);
             string label = (dialog == 2 ? b.YesNoLabel : dialog == 1 ? b.OkLabel : null)
-                ?? (b.Key == PadButton.R1 && missile ? "POWER\nBEAM" // what R1 switches to
+                ?? (b.Key == PadButton.R1 && missile != null ? missile // what R1 switches to
                     : b.Kind == Press.Spider && spiderOn ? "SPIDER\nON"
                     : drone && b.DroneLabel != null ? b.DroneLabel : b.Label); // the drone's: BURST, RISE, RECALL
+            if (_pictures && TouchPictures.Draw(canvas, label, cx, cy, r, (int)(255 * alpha), _dp))
+            {
+                continue; // (POWER BEAM has no picture: its words)
+            }
             string[] lines = label.Split('\n');
             _text.TextSize = textSize * (b.Edit == null ? 1 : MphRecomp.Config.LayoutEdit.ClampScale(b.Edit.Scale)); // (a bigger button, bigger words)
             float w = 0;

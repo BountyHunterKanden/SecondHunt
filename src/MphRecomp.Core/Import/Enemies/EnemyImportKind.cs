@@ -116,7 +116,10 @@ namespace MphRecomp.Import.Enemies
                 {
                     events.Add(new BodyFx.Event(clip, p.Base.Time, (int)p.Frames, BoneName(p.Bone), p.Part, (int)p.Mode, p.Scale));
                 }
-                foreach (EchoesEvents.Sound p in s.Sounds) sounds.Add(new BodyFx.Sound(clip, p.Base.Time, p.Id, p.Base.Name.Replace(' ', '_')));
+                // the sound id is the low 16 bits: some carry a flag above them (Splinter's jump, scrape and death cries are
+                // 0x2000xxxx; the ids by their names sit in the run of the plain ones, voxattack_01 = 7680 after _00 = 7679),
+                // which made them translate to nothing and go unexported (owner 2026-11-28: "it also made no sounds")
+                foreach (EchoesEvents.Sound p in s.Sounds) sounds.Add(new BodyFx.Sound(clip, p.Base.Time, p.Id & 0xFFFF, p.Base.Name.Replace(' ', '_')));
             }
             var extra = new List<uint>();
             if (gib != UInt32.MaxValue && gib != 0) extra.Add(gib);

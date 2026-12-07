@@ -39,6 +39,7 @@ namespace MphRead.Entities
             {
                 SetUpModel("ArtifactBase");
             }
+            if (!GameState.IsFreeRoom(_scene.RoomId)) // the map maker's PLAY room keeps its room state for the match
             Debug.Assert(GameState.Mode == GameMode.SinglePlayer);
             Active = GameState.StorySave.InitRoomState(_scene.RoomId, Id, active: _data.Active != 0, activeState: 2) != 0;
             if (data.ModelId < 8)
@@ -177,6 +178,14 @@ namespace MphRead.Entities
                 if (_data.Message3 != Message.None)
                 {
                     _scene.SendMessage(_data.Message3, this, _msgTarget3, 0, 0);
+                }
+                if (GameState.IsFreeRoom(_scene.RoomId))
+                {
+                    // the map maker's PLAY room (a match): the pickup sound and its messages, no campaign dialog, movie or save
+                    _soundSource.PlayFreeSfx(_data.ModelId >= 8 ? SfxId.ARTIFACT3 : SfxId.ARTIFACT1);
+                    Active = false;
+                    GameState.StorySave.SetRoomState(_scene.RoomId, Id, state: 1);
+                    return base.Process();
                 }
                 if (_data.ModelId >= 8)
                 {

@@ -198,7 +198,7 @@ namespace MphRead
             float time = 120;
             int? goal = null;
             string? character = null, humanChar = null;
-            bool? dropOff = null, steady = null, switchFirst = null, sight = null, roam = null, cling = null, crates = null, vparity = null, stuckfix = null, switchorder = null, nodeflat = null, stucksight = null, breakwalls = null, stuckvertical = null, edgejump = null, padjump = null, liftguard = null, uplifts = null, arrivetick = null, edgehold = null, release = null, extras = null, ledgeland = null, edgeguard = null, crateneed = null, itemwalled = null, outofreach = null, undergiveup = null, grateitems = null, itemnogain = null, nodeoccupied = null;
+            bool? dropOff = null, steady = null, switchFirst = null, sight = null, roam = null, cling = null, crates = null, vparity = null, stuckfix = null, switchorder = null, nodeflat = null, stucksight = null, breakwalls = null, stuckvertical = null, edgejump = null, padjump = null, liftguard = null, uplifts = null, arrivetick = null, edgehold = null, padthrow = null, release = null, extras = null, ledgeland = null, edgeguard = null, crateneed = null, itemwalled = null, outofreach = null, undergiveup = null, grateitems = null, itemnogain = null, nodeoccupied = null;
             bool verbose = false, links = false, linkForce = false, linkSolve = false, padSolve = false;
             Hunter human = Hunter.Samus;
             string? csvPath = null, replay = null, onlyArena = null;
@@ -243,9 +243,18 @@ namespace MphRead
                     case "itemnogain": itemnogain = value == "on"; break;
                     case "nodeoccupied": nodeoccupied = value == "on"; break;
                 case "edgejump": edgejump = value == "on"; break;
+                case "hazard": Hazard = value == "on"; break;
+                case "tunnel": Tunnel = value == "on"; break; // 12-01: stay rolled out of a morph node (PlayerAiTunnel.cs)
+                case "htrace": HazardTraceArg(value); break; // seat@fromSec-toSec: per-step lines for that seat // 12-01: off a floor that hurts (PlayerAiHazard.cs)
                 case "release": release = value == "on"; break; // a bot lets go of stale controls (PlayerAi.cs)
                 case "padjump": padjump = value == "on"; break; // the edge jump's pad-launch jump (PlayerAiEdgeJump.cs)
                 case "arrivetick": arrivetick = value == "on"; break; // node arrival per 30 Hz tick (PlayerAiEdgeJump.cs)
+                case "goalreach": GoalReach = value == "on"; break; // 12-06 [bot-goal-reach]: no goal without a route (PlayerAiGoalReach.cs)
+                case "moveplay": MovePlay = value == "on"; break; // 12-03: bots play the stored moves (PlayerAiMovePlay.cs, bot_moves.tsv)
+                case "moveair": PlayerEntity.HostBotMoveAirSteer = value == "on"; break; // 12-05: a stored walk off a ledge steers at the node in the fall (PlayerAiMovePlay.cs)
+                case "moverunfwd": PlayerEntity.HostBotMoveRunFwd = value == "on"; break; // 12-05: a stored run-up jumps only once she runs forward (PlayerAiMovePlay.cs)
+                case "moveedge": PlayerEntity.HostBotMoveEdge = value == "on"; break; // 12-05: a stored ledge jump takes over at the edge (PlayerAiMovePlay.cs MovePlayEdge)
+                case "padthrow": padthrow = value == "on"; break; // 12-03: the pad-throw guard (PlayerAiPadThrow.cs)
                 case "edgehold": edgehold = value == "on"; break; // an edge jump's flight keeps its node (PlayerAiEdgeJump.cs)
                 case "uplifts": uplifts = value == "on"; break; // only gravity pushing up is a lift (PlayerAiEdgeJump.cs IsLift)
                 case "liftguard": liftguard = value == "on"; break; // no climb into a Gravity lift off the route (PlayerAiEdgeJump.cs)
@@ -267,6 +276,12 @@ namespace MphRead
                 case "linksolve": linkSolve = true; break; // bot move solver P1 (BotProbeLinkSolve.cs): the cheapest move that gets along every route link (bots=1; hunter=X is the player driven)
                 case "padsolve": padSolve = true; break; // pad + jump survey (BotProbePadSolve.cs): higher floors a jump during a pad flight reaches, off the route graph (bots=1; hunter=X)
                 case "padfine": PadFine = Int32.Parse(value); break; // padsolve: only pad N, steer every 10deg and jump every 2 frames
+                case "movetable": SolveTable = value; break; // 12-03 linksolve: movetable=write writes the arena's bot_moves.tsv
+                case "solvecap": SolveCapSeconds = Int32.Parse(value); break;
+                case "worker": SolveWorkerIndex = Int32.Parse(value); break; // 12-04 linksolve movetable=worker: this process's worker number
+                case "fresh": MphRecomp.Arenas.BotMoveSolver.FreshLinks = value == "on"; break; // 12-04 linksolve: each link from the same match state
+                case "workers": SolveWorkers = Int32.Parse(value); break; // 12-04 linksolve movetable=parallel: worker processes
+                case "linkpart": SolvePart = value; break; // 12-03 linksolve: k/n = only links with number % n == k (PC: one arena over n processes) // 12-03 linksolve: a link's play-time cap (s)
                 case "linklist": SolveList = value; break; // linksolve: only these links (a links_on.tsv: arena, link#, .., verdict "failing")
                 case "fhroot": MphRecomp.Arenas.EchoesArena.ImportRoot = value; break; // First Hunt arenas from an -fharena convert root (arena=fh)
                 case "hunter": human = Enum.Parse<Hunter>(value, ignoreCase: true); break; // the human seat's hunter
@@ -279,6 +294,11 @@ namespace MphRead
                 case "aitree": AiTree(value); return; // prints the Battle AI tree's nodes with these Func24 ids (comma list) + parent/children
                 case "picks": PickCheck(); return; // A5: the online host lobby's bot picks (no server)
                 case "demolog": DemoLog = true; break;
+                case "mtlimits": { int[] v = value.Split(',').Select(x => (int)(Single.Parse(x) * 60)).ToArray(); for (int q = 0; q < 6; q++) MtLimits[q / 2, q % 2] = v[q]; break; } // 12-06 [bot-match-test]: island quiet,any, pacing quiet,any, parked quiet,any (s)
+                case "reach": MtReach = value == "on"; break; // 12-06 [bot-match-test]: the route table's reach lists (BotProbeMatchTest.cs)
+                case "mtrecov": MtRecovLines = value == "on"; break;
+                case "mtlines": MtMinLine = Single.Parse(value); MtLog = MtMinLine >= 0; break; // 12-06 [bot-match-test]: match test, a line per idle stretch this long (s); -1 = none
+                case "padlog": PadLog = value != "0"; if (value == "2") PlayerEntity.HostPadRideLog = (pl, s) => Console.WriteLine($"  ride {pl.Hunter} {s}"); break; // every route pad ride: its top and where it landed (BotProbeStall.cs)
                 case "selftrace": SelfLog = true; SelfTraceSeat = Int32.Parse(value.Split('@')[0]); SelfTraceFrom = Int64.Parse(value.Split('@')[1].Split('-')[0]); SelfTraceTo = Int64.Parse(value.Split('-')[1]); break; // seat@from-to: her moves every 4 frames
                 case "selflog": SelfLog = true; break; // 10-28: one line per self-KO (where, the drop, what hit it)
                 case "giveups": PlayerEntity.HostUnstickGiveUp = (p, n) => Console.WriteLine( // the stuck fix's give-ups: where, which node
@@ -369,7 +389,12 @@ namespace MphRead
                 settings.BotUpLifts = uplifts;
                 settings.BotArriveTick = arrivetick;
                 settings.BotEdgeHold = edgehold;
+                settings.BotPadThrow = padthrow;
+                settings.BotMovePlay = MovePlay;
+                settings.BotGoalReach = GoalReach;
                 settings.BotReleaseControls = release;
+                settings.BotHazardEscape = Hazard;
+            settings.BotTunnelRoll = Tunnel;
                 if (extras != null) { settings.PirateBlaster = extras; settings.PlacedPickups = extras; settings.CrateBlaster = extras; }
                 for (int h = 0; hunters != null && h < hunters.Length && h + 1 < settings.Players.Count; h++)
                 {
@@ -417,14 +442,17 @@ namespace MphRead
                     arenasRun++;
                     continue;
                 }
+                MtRoom = arena.InGameName;
                 Seat[] seats = Play(settings, verbose, out int navNodes, out int crateBreaks,
                     csvPath?.Replace("{arena}", arena.Name).Replace("{level}", level.ToString()));
                 arenasRun++;
+                MatchTestReport(arena.InGameName); // 12-06 [bot-match-test] (BotProbeMatchTest.cs; before the unstick counts are cleared below)
                 // the game's own score counters (GameState), not a guess from the dump: per seat kills/deaths/points
                 Console.WriteLine("score: " + String.Join(" | ", Enumerable.Range(0, seats.Length).Select(i =>
                     $"s{i} {(i == 0 ? "human" : settings.Players[i].Character ?? settings.Players[i].Hunter.ToString())} "
                     + $"kills {GameState.Kills[i]} deaths {GameState.Deaths[i]} self {GameState.Suicides[i]} points {GameState.Points[i]}")));
                 Console.WriteLine("hurt: " + String.Join(" ", HumanHurt.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value}")));
+                HazardLine(arena.InGameName); // 12-01: bots standing on a floor that hurts them
                 // nav coverage for every arena (vanilla ones are the yardstick for the Echoes ones)
                 echoesLines.Add($"{arena.InGameName,-21} | nav {Visited.Count}/{navNodes} nodes reached ({(navNodes == 0 ? 0 : 100f * Visited.Count / navNodes):0}%), crates/grates broken {crateBreaks}");
                 int[] uc = PlayerEntity.HostUnstickCounts;
@@ -464,7 +492,10 @@ namespace MphRead
                     totals[5] += s.Deaths;
                     AimAll.Add(s.AimSeen, s.AimHidden);
                 }
+                StallReport(arena.InGameName); // 12-03 (BotProbeStall.cs)
             }
+            StallTotal();
+            MatchTestTotal(); // 12-06 [bot-match-test]
             Console.WriteLine($"TOTAL {arenasRun} arenas: snaps {totals[0]} hops {totals[1]} holds {totals[2]} "
                 + $"shots {totals[3]} through-wall {totals[4]} ({(totals[3] == 0 ? 0 : 100f * totals[4] / totals[3]):0.0}%) deaths {totals[5]} item stalls {totals[6]} (no-gain skips {PlayerEntity.HostItemNoGainCount})");
             Console.WriteLine($"aim error at real shots (deg off the target): seen n {AimAll.Count(0)} median {AimAll.Pct(0, 0.5f):0.0} p90 {AimAll.Pct(0, 0.9f):0.0} over30 {AimAll.Over(0, 30):0}% | hidden n {AimAll.Count(1)} median {AimAll.Pct(1, 0.5f):0.0} p90 {AimAll.Pct(1, 0.9f):0.0} over30 {AimAll.Over(1, 30):0}%");
@@ -628,6 +659,14 @@ namespace MphRead
         // in its last 2 s), wander (still moving), untested (the AI left the held link over a tenth of the run). Reached
         // runs that spent 0.5 s+ pressed on a wall are listed as rubbed.
         private const int LinkSeconds = 12;
+        private static bool? GoalReach; // 12-06 [bot-goal-reach] goalreach=on/off (null: the match default, on)
+        private static bool? MovePlay; // 12-03 moveplay=on/off (null: the match default, on)
+        // (HostBotMovePlay) the stored-move player's counts, when a table is loaded
+        private static string MovePlayLine()
+        {
+            int[] c = PlayerEntity.HostMovePlayCounts;
+            return PlayerEntity.HostNavMoves == null ? ", move table none" : $", moves {PlayerEntity.HostNavMoves.Count}: played {c[0]} jumps {c[1]} seconds {c[2]} run-ups {c[3]} waits {c[5]} asides {c[6]} replays {c[7]} next {c[8]} marks {c[9]}";
+        }
         private const int BackSeconds = 30; // linkforce: a failed run's way back to the link's end
         private static int LinkDebug;
         private static HashSet<int> LinkDebugSet = new HashSet<int>();
@@ -1124,7 +1163,7 @@ namespace MphRead
                 bot.AiData.AuditHold(null);
                 lines.Add($"{arena.InGameName,-21} | {bot.Hunter,-8} links {total}: ok {ok} ({(total == 0 ? 0 : 100f * ok / total):0.0}%, mean {(ok == 0 ? 0 : okFrames / 60f / ok):0.0} s, "
                     + $"on a wall {okWall / 60f:0.0} s in all, {rubbed.Count} rubbed 0.5 s+), "
-                    + "not ok: " + String.Join(" ", kinds.OrderBy(k => k.Key).Select(k => $"{k.Key} {k.Value}")) + $" ({nodes.Count} nodes, {cold} cold starts, edge guards {PlayerEntity.HostEdgeGuardCount})");
+                    + "not ok: " + String.Join(" ", kinds.OrderBy(k => k.Key).Select(k => $"{k.Key} {k.Value}")) + $" ({nodes.Count} nodes, {cold} cold starts, edge guards {PlayerEntity.HostEdgeGuardCount}{MovePlayLine()})");
                 int first = lines.Count - 1;
                 lines.AddRange(fails);
                 lines.AddRange(rubbed.OrderByDescending(r => r.Item1).Select(r => r.Item2));
@@ -1419,7 +1458,11 @@ namespace MphRead
                     {
                         Measure(host, seats[i], PlayerEntity.Players[i], i, verbose);
                         MeasureEchoes(host, seats[i], PlayerEntity.Players[i]);
+                        MeasureStall(host, seats[i], PlayerEntity.Players[i], i); // 12-03 (BotProbeStall.cs)
                     }
+                    MatchTestStep(host); // 12-06 [bot-match-test] (BotProbeMatchTest.cs)
+                    HazardTracker.Step(host, (int)host.Frame, verbose ? Console.WriteLine : null); // 12-01
+                    HazardTraceStep(host);
                 }
                 var nodes = new HashSet<NodeData3>();
                 foreach (var a in host.Scene.Room.NodeData?.Data ?? new List<IReadOnlyList<IReadOnlyList<NodeData3>>>())
@@ -1517,6 +1560,8 @@ namespace MphRead
             }
             return (lo, hi);
         }
+
+        private static readonly int ProbeStallSteps = int.TryParse(Environment.GetEnvironmentVariable("MPH_STALL_STEPS"), out int ss) ? ss : 90; // (dev: a shorter stall)
 
         private static void Measure(CampaignHost host, Seat s, PlayerEntity p, int index, bool verbose)
         {
@@ -1691,7 +1736,7 @@ namespace MphRead
                     Console.WriteLine($"  f{frame,6} seat {index} {p.Hunter} still at {Fmt(p.Position)} [{p.AiData.HostState}]");
                 }
             }
-            // item stalls: beside its target item 1.5 s, no nearer by a quarter unit (not while frozen, and not once the match is over: the results freeze holds everyone)
+            // item stalls: beside its target item 1.5 s (dev: MPH_STALL_STEPS steps), no nearer by a quarter unit (not while frozen, and not once the match is over: the results freeze holds everyone)
             ItemInstanceEntity? stallItem = p.AiData.HostTargetItem;
             if (stallItem == null || p.Health == 0 || p.NetFrozen || GameState.MatchState != MatchState.InProgress || stallItem != s.StallItem || (stallItem.Position - p.Position).Xz.Length > 3.5f
                 || (stallItem.Position - p.Position).Length < s.StallBest - 0.25f)
@@ -1700,7 +1745,7 @@ namespace MphRead
                 s.StallFrom = frame;
                 s.StallBest = stallItem == null ? 0 : (stallItem.Position - p.Position).Length;
             }
-            else if (frame - s.StallFrom == 90)
+            else if (frame - s.StallFrom == ProbeStallSteps)
             {
                 s.ItemStalls++;
                 Console.WriteLine($"  f{frame,6} seat {index} {p.Hunter} item stall at {Fmt(p.Position)} item {stallItem.ItemType} {Fmt(stallItem.Position)}");

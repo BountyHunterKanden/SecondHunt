@@ -50,6 +50,10 @@ namespace MphRecomp.Frontend
             // CONTROLS > BUTTONS' hold-or-toggle rows (owner GO 2026-11-16)
             ["scoreboardmode.hold"] = "in a match, hold the scoreboard button for the live scoreboard.",
             ["scoreboardmode.toggle"] = "in a match, press the scoreboard button to show the live scoreboard, press again to hide it.",
+            ["missiletoggle.power"] = "missiles / power switches between missiles and the power beam, as the game does.",
+            ["missiletoggle.last"] = "missiles / power switches to missiles from any beam, and back to the beam you had before them. no ammo for it: the power beam.",
+            ["ringcentre.omega"] = "the weapon ring's middle shows the omega cannon while you hold it: let go with no weapon picked to take it.",
+            ["ringcentre.power"] = "the power beam sits in the weapon ring's middle, picked until you point at another: let go to take it. an omega cannon you hold gets its own spot at the top of the ring.",
             ["spidermode.hold"] = "hold the spider ball button to cling to a spider track.",
             ["spidermode.toggle"] = "press the spider ball button to cling to spider tracks, press again to let go. leaving alt form turns it off.",
             ["slowmovemode.hold"] = "hold the slow move key to walk and roll slower.",
@@ -90,9 +94,12 @@ namespace MphRecomp.Frontend
             ["subtabs"] = "left and right, l2 / r2, or tap to switch controls tabs.",
             ["subtabs.keys"] = "left and right, z / c, or click to switch controls tabs.",
             // SETTINGS' GAME sub-tabs (owner 2026-10-28)
-            ["settingsubtabs"] = "left and right, l2 / r2, or tap to switch between campaign and multiplayer settings.",
+            ["settingsubtabs"] = "left and right, l2 / r2, or tap to switch between campaign, multiplayer and extras settings.",
+            // VISUALS' strip (owner 2026-12-07, beta 6 layout)
+            ["looksubtabs"] = "left and right, l2 / r2, or tap to switch between hud, view, menus and graphics.",
+            ["looksubtabs.keys"] = "left and right, z / c, or click to switch between hud, view, menus and graphics.",
             ["appsubtabs"] = "left and right, l2 / r2, or tap to switch between startup, updates, files and help.",
-            ["settingsubtabs.keys"] = "left and right, z / c, or click to switch between campaign and multiplayer settings.",
+            ["settingsubtabs.keys"] = "left and right, z / c, or click to switch between campaign, multiplayer and extras settings.",
             ["resetbuttons"] = "puts every button, chat mode, the button modes and drone dials back to default.",
             ["resetbuttons.keys"] = "puts every key and mouse button, chat mode, the button modes and drone dials back to default.",
             ["resetaim"] = "puts sensitivity, imperialist sensitivity, invert, zoom, stick and dead zone settings back to default.",
@@ -173,6 +180,9 @@ namespace MphRecomp.Frontend
             ["nintendolayout.auto"] = "switch pro, joy-con and gamecube controllers go by their button letters, a on the right. other controllers go by position.",
             ["nintendolayout.on"] = "buttons go by their letters, a on the right like a switch. a/b and x/y swap on an xbox pad.",
             ["nintendolayout.off"] = "buttons go by position. a is always the bottom button, like xbox. b on a nintendo pad acts as a.",
+            // the PC-only controller in background row
+            ["padinbackground.off"] = "the controller does nothing while another window is in front of the game.",
+            ["padinbackground.on"] = "the controller keeps playing the game even while another window is in front.",
         };
 
         // the hint for `key` (with ".keys" for the keyboard and mouse when it has its own)

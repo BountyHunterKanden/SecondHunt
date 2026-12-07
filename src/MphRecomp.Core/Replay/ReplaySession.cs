@@ -53,6 +53,8 @@ namespace MphRecomp.Replay
             CaptureOptions(File.Options);
             File.Data = ReplayData.Fingerprint(File.Settings.Arena, File.Settings.Mode);
             ReplayData.Keep(File.Settings.Arena, File.Settings.Mode, File.Data);
+            // a custom map's file goes in the replay, so it plays on a device without it (MapShare.FromReplay)
+            if (MphRecomp.Arenas.Editor.MapShare.ForReplay(File.Settings.Arena) is ReplayAttachment map) File.Attachments.Add(map);
         }
 
         // a LAN / online host's match (net: "LAN" / "online"): also keep what the network does to its remote seats
@@ -212,6 +214,16 @@ namespace MphRecomp.Replay
             {
                 return "bot vision differs in this build";
             }
+            // (a custom map: the one the replay carries is kept first; a list's header-only read has none, ReplayLibrary)
+            MphRecomp.Arenas.Editor.MapShare.FromReplay(file.Attachments);
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(file.Settings.Arena))
+            {
+                if (!MphRecomp.Arenas.Editor.MapShare.Known(file.Settings.Arena))
+                {
+                    return $"the custom map {MphRecomp.Arenas.Editor.MapShare.Label(file.Settings.Arena)} isn't on this device";
+                }
+            }
+            else
             if (!MatchArenas.IsArena(file.Settings.Arena))
             {
                 return $"the arena {file.Settings.Arena} isn't on this device (import it first)";
@@ -242,6 +254,9 @@ namespace MphRecomp.Replay
             FailedAt = -1;
             Failure = null;
             CampaignHost host;
+            // (the lobby's list may never have been built: the arena must be listed before the match's settings check)
+            MphRecomp.Arenas.Editor.MapShare.FromReplay(File.Attachments);
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(File.Settings.Arena)) MphRecomp.Arenas.Editor.MapShare.Register();
             // (arena files changed since the recording: their kept copies, ReplayData.Use)
             using (ReplayData.Use(File.Data, File.Settings.Arena, File.Settings.Mode))
             {
@@ -261,7 +276,7 @@ namespace MphRecomp.Replay
         public string? CheckAfterStart()
         {
             if (File.Data.Length > 0
-                && ReplayData.Compare(File.Data, ReplayData.Fingerprint(File.Settings.Arena, File.Settings.Mode)) is string why)
+                && ReplayData.Compare(File.Data, ReplayData.Fingerprint(File.Settings.Arena, File.Settings.Mode), File.Settings.Arena) is string why)
             {
                 return why;
             }
@@ -269,6 +284,7 @@ namespace MphRecomp.Replay
             ReplayRecorder.CaptureOptions(now);
             foreach ((string key, string value) in File.Options)
             {
+                if (ReplayClip.IsClipKey(key)) continue; // where a clip starts (ReplayClip.cs), not a setting
                 // a replay from before a feature became draw-only still carries it (features.HudSway): not compared
                 if (key.StartsWith("features.", StringComparison.Ordinal)
                     && ReplayRecorder.DisplayOnlyFeatures.Contains(key.Substring("features.".Length)))

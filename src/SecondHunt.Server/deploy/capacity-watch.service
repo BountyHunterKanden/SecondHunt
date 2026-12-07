@@ -1,0 +1,11 @@
+# Second Hunt capacity watch (capacity-watch.py): once a day, an ntfy push only when the log says the server should
+# move up a plan. Lowest CPU and disk priority, so it never competes with matches. Started by capacity-watch.timer.
+[Unit]
+Description=Second Hunt capacity watch (upgrade recommendation through ntfy, only when needed)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/secondhunt/capacity-watch.py
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10

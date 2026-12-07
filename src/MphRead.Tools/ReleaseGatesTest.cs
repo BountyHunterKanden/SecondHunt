@@ -57,6 +57,12 @@ namespace MphRead
                     // #14: Zero Suit's skins (picker, TRY CONTROLS, look-alikes) and a seat a dev joiner sends
                     Check($"{b}, Zero Suit has skins", Characters.Skins(Characters.ZeroSuit, null).Count > 0, !pub);
                     Check($"{b}, Dark Samus has skins", Characters.Skins(Characters.DarkSamus, null).Count > 0, true);
+                    // player-hosted online games on Fruity sync (owner 2026-11-27): dev only until the host-leave fix (phase B) passes
+                    bool? fbSaved = MphRecomp.Multiplayer.Net.OnlineMatch.FallbackFruityOverride;
+                    MphRecomp.Multiplayer.Net.OnlineMatch.FallbackFruityOverride = null;
+                    Check($"{b}, a player-hosted online game runs Fruity sync", MphRecomp.Multiplayer.Net.OnlineMatch.FallbackFruity, !pub);
+                    MphRecomp.Multiplayer.Net.OnlineMatch.FallbackFruityOverride = fbSaved;
+
                     var s = new MatchSettings();
                     s.Players.Add(new MatchPlayer { Hunter = Hunter.Samus, Skin = "MP3ZeroSuit", Character = Characters.ZeroSuit.Id });
                     s.Players.Add(new MatchPlayer { Hunter = Hunter.Weavel, Skin = "MP1PowerTrooper", Character = Characters.Trooper.Id });
@@ -70,8 +76,38 @@ namespace MphRead
                     Check($"{b}, a served match's Dark Samus has no Hyper Beam", Characters.AffinityBeamFor(new MatchSettings { HyperBeam = false }, dark) == null, true);
 
 
+                    // 0.6.0-beta's OUT list (owner 2026-12-03): App features switched in Core (Config/ReleaseSwitches.cs)
+                    Check($"{b}, the paced clock (every build, owner 2026-12-06)", ReleaseSwitches.PacedClock, true);
+                    Check($"{b}, replay CLIP + DIRECTOR (issue 18)", ReleaseSwitches.ReplayClips, !pub);
+                    Check($"{b}, replay video EXPORT (R7)", ReleaseSwitches.ReplayExport, !pub);
+                    Check($"{b}, Guardians in matches (issue 16)", ReleaseSwitches.GuardiansInMatches, !pub);
+                    {
+                        var g = new MatchSettings();
+                        g.Players.Add(new MatchPlayer { Hunter = Hunter.Guardian });
+                        Characters.ApplyExtraRules(g);
+                        Check($"{b}, a Guardian seat stays a Guardian", g.Players[0].Hunter == Hunter.Guardian, !pub);
+                    }
+                    // the four new arenas (owner 2026-12-03 "all of the new prime maps"): in public lists and the importer
+                    foreach (string arena in new[] { "Main Quarry", "Monitor Station", "Phendrana Shorelines", "Main Gyro Chamber" })
+                    {
+                        EchoesArena.Def? d = EchoesArena.Find(arena);
+                        Check($"{b}, {arena} is public", d != null && !d.Dev, true);
+                        if (d != null) Check($"{b}, import offers arenas/{d.Key}", ImportGames.Offered(Item("arenas", d.Key)), true);
+                    }
+
                     // #18: Prime songs public since the 2026-10-29 rework
                     Check($"{b}, Prime songs on", MusicLibrary.On, true);
+                    // the map maker: Wave 1b, off in public until the owner has tested it (owner 2026-11-23)
+                    {
+                        bool desk = RecompSettings.DesktopHost;
+                        RecompSettings.DesktopHost = true;
+                        Check($"{b}, MULTIPLAYER > MAP MAKER on the PC", RecompMenus.MapMakerOffered, !pub);
+                        RecompSettings.DesktopHost = false;
+                        Check($"{b}, MAP MAKER on Android (no editor there)", RecompMenus.MapMakerOffered, false);
+                        RecompSettings.DesktopHost = desk;
+                        Check($"{b}, map sharing on", MphRecomp.Arenas.Editor.MapShare.On, !pub);
+                        Check($"{b}, a map share token reads as a custom map", MphRecomp.Arenas.Editor.MapShare.IsToken("SHMAP_0F82A9F7ABC7"), !pub);
+                    }
                     // spider ball + grapple: wave 2, off in public (owner 2026-11-07)
                     {
                         GameMode mode = GameState.Mode;
@@ -81,6 +117,8 @@ namespace MphRead
                             GameState.Mode = GameMode.Battle;
                             EchoesMovement.Extra(null!, room, Array.Empty<MphRead.Entities.EntityBase>());
                             Check($"{b}, spider ball on in an Echoes arena", MphRead.Entities.PlayerEntity.HostSpiderBall, !pub);
+                            // the capped ceiling push (Weavel fall-through): every build since 0.6.0-beta (owner 2026-12-07, Beta 6 walk 8)
+                            Check($"{b}, capped ceiling push on", MphRead.Entities.PlayerEntity.HostCeilingPushCap, true);
                             if (pub)
                             {
                                 EchoesGrapple.SetRoomSpots(room, new[] { new GrappleSpot() });
@@ -142,15 +180,31 @@ namespace MphRead
                     // public build (some of these rows are conditional in dev builds too, so only public is checked)
                     if (pub)
                     {
-                        foreach (string held in new[] { "arena\nbackground", "holiday\nmode", "camera\nside", "export\nprofile",
-                            "import\nprofile", "cloud save", "arena\nsongs", "menu\nsongs", "menu\nshot", "customize\nhud" })
+                        foreach (string held in new[] { "export\nprofile",
+                            "import\nprofile", "cloud save", "arena\nsongs", "menu\nsongs", "menu\nshot", "guardian\nskins" })
                         {
                             Check($"{b}, settings has the {held.Replace('\n', ' ')} row", labels.Contains(held), false);
                         }
+                        // 0.6.0-beta (owner 2026-12-03, the Wave 1b carve-out): the menu map, holiday mode and CUSTOMIZE HUD ship;
+                        // CAMERA SIDE too (owner 2026-12-07, Beta 6 walk 2)
+                        foreach (string shipped in new[] { "arena\nbackground", "holiday\nmode", "customize\nhud", "camera\nside" })
+                        {
+                            Check($"{b}, settings has the {shipped.Replace('\n', ' ')} row", labels.Contains(shipped), true);
+                        }
+                    }
+                    // the graphics options (owner 2026-12-06/07, beta 6 layout): TEXTURE FILTER every build, HUD FILTER gone, RENDER
+                    // SCALE dev only (its own decision, Wave 2)
+                    Check($"{b}, settings has the texture filter row", labels.Contains("texture\nfilter"), true);
+                    Check($"{b}, settings has no hud filter row", labels.Contains("hud\nfilter"), false);
+                    Check($"{b}, settings has the render scale row", labels.Contains("render\nscale"), !pub);
+                    // CUSTOMIZE HUD's HELMET FRAME / VISOR TINT / part opacity replace LOOK's rows (owner 2026-11-23, 12-01)
+                    foreach (string moved in new[] { "helmet\nopacity", "visor\nopacity", "readout\nopacity" })
+                    {
+                        Check($"{b}, settings has no {moved.Replace('\n', ' ')} row", labels.Contains(moved), false);
                     }
                     Console.WriteLine($"  {b} rows: " + String.Join(", ", labels.Select(l => l.Replace('\n', ' '))));
 
-                    // the signed hunter license: a public build takes a hand-edited file as it is (no check yet), dev sets it aside
+                    // the signed hunter license: every build sets a hand-edited file aside (public since 0.6.0-beta, owner 2026-12-07, Beta 6 walk 6)
                     string licDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sh-gatetest-" + Guid.NewGuid().ToString("N"));
                     try
                     {
@@ -163,7 +217,7 @@ namespace MphRead
                         int before = System.IO.Directory.GetFiles(licDir).Length;
                         HunterLicense.Load(licDir);
                         bool aside = System.IO.Directory.GetFiles(licDir).Any(f => System.IO.Path.GetFileName(f).Contains("edited"));
-                        Check($"{b}, an edited license file is set aside on load", aside, !pub);
+                        Check($"{b}, an edited license file is set aside on load", aside, true);
                     }
                     finally
                     {

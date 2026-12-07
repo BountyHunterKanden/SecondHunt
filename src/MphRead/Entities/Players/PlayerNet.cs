@@ -76,6 +76,21 @@ namespace MphRead.Entities
         private static bool _netApplyingDamage;
         private static bool _netHeadShown; // recomp: this device's prediction already showed the hit's HEADSHOT! (NetApply)
         public static bool NetDamageAllowed => !NetClient || _netApplyingDamage;
+        // recomp (11-24, Discord "says i was killed but still alive"): host hits replayed here whose death differs from the
+        // host's (killed here while alive there, or the other way; the damage level was applied a second time); the tests
+        // fail past 0 (-onlinetest FALSEDEATHS)
+        public static int NetFalseDeaths { get; set; }
+        // (11-25) host hits replayed here that split Weavel's damage with his turret a second time, and the turret deaths
+        // that caused here (-onlinetest TURRETSPLITS)
+        public static int NetTurretSplits { get; set; }
+        public static int NetTurretDeaths { get; set; }
+        // (11-27, owner's online match: a turret killed on the host stayed up here until Weavel unmorphed) the host's word
+        // on this seat as last applied: its turret up (online extras) and its alt form; -onlinetest GHOSTTURRETS checks a
+        // turret up here against them
+        public bool NetHostTurretUp { get; private set; }
+        public bool NetHostAltForm => _netPrevAltForm;
+        // host: PlayerNetState.Turret for the snapshot (not in NetCapture: see there)
+        public byte NetTurretFlag => Flags2.TestFlag(PlayerFlags2.Halfturret) ? PlayerNetState.Turret : (byte)0;
 
         // the buttons that were down this frame, the same for bots and humans (bots set their Controls too)
         public ushort NetControlBits()
@@ -252,6 +267,12 @@ namespace MphRead.Entities
                 {
                     TakeDamage((uint)(_health - s.Health), netFlags, direction: null, source: null);
                     if (predicted && _health > 0) _timeSinceDamage = flashBefore;
+                    if (_health == 0 && s.Health > 0 || _health > 0 && s.Health == 0)
+                    {
+                        NetFalseDeaths++;
+                        Console.WriteLine(_health == 0 ? $"[net] seat {SlotIndex} {Hunter} died here but lives on the host ({s.Health} health)"
+                            : $"[net] seat {SlotIndex} {Hunter} died on the host but not here ({_health} health left here)");
+                    }
                 }
                 finally
                 {
@@ -376,6 +397,8 @@ namespace MphRead.Entities
                 _netFormMismatch = 0;
                 _netFormMismatchSince = -1;
             }
+            NetHostTurretUp = (s.Flags & PlayerNetState.Turret) != 0; // (online: the extras' word follows)
+            NetFollowTurret(ref _netTurretFlag, NetHostTurretUp, altNow); // recomp (11-27)
             // a seat that hasn't spawned on the host yet (or here) has no pose to take
             bool spawned = (s.Flags & PlayerNetState.Spawned) != 0 && LoadFlags.TestFlag(LoadFlags.Spawned);
             if (spawned && (pose || (poseTolerance > 0
@@ -585,9 +608,10 @@ namespace MphRead.Entities
         // Starts each the way the hit or pickup would have here (sound, ice layer, HUD static, burn effect), ends it by
         // leaving one frame on the timer so the game's own countdown ends it (thaw, cloak off), and otherwise keeps the
         // timers within a few frames of the host's. A turret's health follows the host's while both have one up; its death
-        // comes from the host's hit replayed on the same health.
+        // is the host's: once the host's has gone while it's still in alt form (NetFollowTurret).
         public void NetApplyExtras(in PlayerNetExtras e)
         {
+            NetHostTurretUp = e.Turret > 0;
             if (!LoadFlags.TestFlag(LoadFlags.Active) || !LoadFlags.TestFlag(LoadFlags.Spawned) || _health == 0)
             {
                 return;
@@ -698,6 +722,52 @@ namespace MphRead.Entities
             {
                 _halfturret.Health = e.Turret;
             }
+            NetFollowTurret(ref _netTurretExtras, e.Turret > 0, _netPrevAltForm); // recomp (11-27)
+        }
+
+        // recomp (11-27, owner's online match: a turret killed on the host stood here, firing blanks and soaking up aim, until
+        // Weavel unmorphed): since 11-25 a client's turret takes no share of a replayed hit (TakeDamage), so it dies at the
+        // host's word. The host's word on this seat's turret: the snapshot's Turret flag (LAN, and a host that sends it) and
+        // the extras' turret health (online); each counts only once it showed this turret up, so a host that never sends
+        // one (an older host's flag) or a split here ahead of the host (its snapshots show none yet) does nothing. Once
+        // shown up, the host still in alt form with no turret = it died there: it dies here too, the game's own way. Not on
+        // a merge: the host leaves alt form the same frame (ExitAltForm) and the form change merges here. A few snapshots'
+        // grace for a late one.
+        private struct NetTurretWatch
+        {
+            public bool Seen;
+            public int Gone;
+        }
+
+        private NetTurretWatch _netTurretFlag, _netTurretExtras;
+        public static int NetGhostTurretKills { get; set; } // (turrets this followed the host's death of; log only)
+        public static bool NetTurretFollow { get; set; } = true; // (false: A/B, -onlinetest / -lantest turretfollow=0)
+
+        private void NetFollowTurret(ref NetTurretWatch w, bool hostUp, bool hostAlt)
+        {
+            if (_health == 0 || !Flags2.TestFlag(PlayerFlags2.Halfturret) || _halfturret.Health <= 0 || !NetTurretFollow)
+            {
+                w = default;
+                return;
+            }
+            if (hostUp)
+            {
+                w.Seen = true;
+                w.Gone = 0;
+                return;
+            }
+            if (!w.Seen || !hostAlt)
+            {
+                w.Gone = 0;
+                return;
+            }
+            w.Gone += NetApplyTicks;
+            if (w.Gone >= 3 * NetApplyScale)
+            {
+                w = default;
+                NetGhostTurretKills++;
+                _halfturret.Die();
+            }
         }
 
         // ---- network play: a seat leaving and coming back mid-match (O5 rejoin) ----
@@ -794,7 +864,10 @@ namespace MphRead.Entities
     // One player as the host sees it after a frame (MphRecomp's snapshot; serialised by MphRecomp.Core Net/).
     public struct PlayerNetState
     {
-        public const byte Active = 1, Spawned = 2, AltForm = 4;
+        // Turret (11-27): Weavel's turret is up (Halfturret); set by the match host's snapshot only (MatchNet.CaptureSnapshot:
+        // NetCapture's flags are in the replays' state hashes, ReplayState.SeatHash); an older host never sets it
+        // (NetFollowTurret waits to see it)
+        public const byte Active = 1, Spawned = 2, AltForm = 4, Turret = 8;
         public byte Flags;
         public Vector3 Position;
         public Vector3 Speed;

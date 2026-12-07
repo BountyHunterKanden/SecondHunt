@@ -7,7 +7,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace MphRead
 {
-    // -roomentry [room=UNIT3_RM1] [doors=4] [nogc]: the room-entry hitches on the Odin (2026-10-02/03 MPHPerf: a door
+    // -roomentry [room=UNIT3_RM1] [doors=4] [nogc] [predecode] [holiday|holidaywarm]: the room-entry hitches on the Odin (2026-10-02/03 MPHPerf: a door
     // crossing 50-65 ms in one frame, the room swapping in 110-190 ms, both mostly sim). Walks Samus through doors
     // headless, times every step, and prints each slow one with the host meshes / textures it registered and the GCs it
     // ran, plus MphRead's own EndTransition breakdown (RoomEntity.HostTransitionTrace) and slow entity set-ups
@@ -25,6 +25,15 @@ namespace MphRead
             int doorCount = args.Skip(1).FirstOrDefault(a => a.All(Char.IsDigit)) is string d ? Int32.Parse(d) : 4;
             RoomEntity.HostTransitionGc = !args.Contains("nogc");
             Scene.HostPredecodeTextures = args.Contains("predecode");
+            // "holiday": HOLIDAY MODE's snow on, its ground snow saved under a new empty folder ("holidaywarm": the PC's own
+            // cache), so each crossing's snow made beside the door's load (HolidaySnow.PrepareCrossing/WaitCrossing) is timed too
+            if (args.Contains("holiday") || args.Contains("holidaywarm"))
+            {
+                MphRecomp.Holiday.HolidaySnow.Apply("on");
+                MphRecomp.Holiday.HolidayGround.CacheRoot = args.Contains("holidaywarm")
+                    ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MPH Recomp", "cache")
+                    : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SecondHunt-roomentry-" + Environment.ProcessId);
+            }
             using CampaignHost host = CampaignHost.Start(room, collectDrawItems: true, viewWidth: 1920, viewHeight: 1080,
                 arriving: false);
             Scene scene = host.Scene;

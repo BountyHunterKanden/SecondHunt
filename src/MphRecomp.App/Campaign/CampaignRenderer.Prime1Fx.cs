@@ -115,7 +115,9 @@ internal sealed partial class CampaignRenderer
                 {
                     Vector3 mid = c.Spot.Center.Length == 3 ? MiningPlazaCrates.V(c.Spot.Center) : c.Position;
                     if (_p1Test) Log.Info("MPHArena", $"prime1 fx test: crate {c.Spot.Id:x8} broke at {mid} ({c.Spot.DebrisCount} of {c.Spot.Debris.Count} pieces)");
-                    Prime1Once(lib, "crate_flash", mid, Prime1Fx.CrateFlashScale);
+                    if (c.Spot.Metal && c.Spot.Id == MiningPlazaCrates.ExplodingCrate) QuarryBlast(lib, c, mid);
+                    else Prime1Once(lib, "crate_flash", mid, Prime1Fx.CrateFlashScale);
+                    if (c.Spot.Metal && MiningPlazaCrates.TallCrates.ContainsKey(c.Spot.Id) && c.Exploding) QuarryTallBlast(lib, c, mid);
                 }
             }
         }

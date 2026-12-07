@@ -20,6 +20,7 @@ namespace MphRecomp.Multiplayer
         // an arena the host sends to a joiner that lacks it (no refusal: START waits until the joiner has it)
         private static bool IsShared(string arena)
         {
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(arena)) return true;
             return false;
         }
 
@@ -66,6 +67,7 @@ namespace MphRecomp.Multiplayer
         // the arena's name for messages ("spires")
         public static string Label(string arena)
         {
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(arena)) return MphRecomp.Arenas.Editor.MapShare.Label(arena).ToLowerInvariant();
             return (MatchArenas.Find(arena)?.InGameName ?? EchoesArena.Find(arena)?.InGameName ?? FirstHuntArena.Find(arena)?.InGameName ?? arena).ToLowerInvariant();
         }
 
@@ -73,7 +75,9 @@ namespace MphRecomp.Multiplayer
         // ignores it, and a JOIN without it (an older joiner) reads as null = no extra arenas
         public static void Write(BinaryWriter w)
         {
-            List<string> owned = LateNames.Concat(Owned().OrderBy(a => a, StringComparer.Ordinal)).Take(255).ToList(); // (late ones first: never cut)
+            // (9.3 T3: a custom map whose texture pack isn't here isn't named, so the host's START waits while the pack comes)
+            List<string> owned = LateNames.Concat(Owned().Where(a => !MphRecomp.Arenas.Editor.MapShare.IsToken(a) || !MphRecomp.Arenas.Editor.MapShare.PackMissing(a))
+                .OrderBy(a => a, StringComparer.Ordinal)).Take(255).ToList(); // (late ones first: never cut)
             w.Write((byte)owned.Count);
             foreach (string a in owned) w.Write(a);
         }

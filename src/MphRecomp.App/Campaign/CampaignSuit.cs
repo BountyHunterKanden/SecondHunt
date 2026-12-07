@@ -44,6 +44,7 @@ internal sealed class CampaignSuit
     {
         public int Start, Count, Pass;   // pass: 0 opaque, 1 blended, 2 additive (RenderActivity's PassOf)
         public int Spec = -1, Prog;      // its program in _specSrc (-1 = the interpreter), and the one it draws with
+        public int TintSpec = -1;        // ... in seat colours (GunPrograms.SuitTintFrag): its source in _tintSrc, -1 = the interpreter
         public bool DepthFirst => Pass == 0 && P.AlphaTest[3] != 1; // in the depth-only passes (DrawDepth)
         public GxMaterial Gx = null!;
         public GxShader.Params P = null!;
@@ -182,6 +183,13 @@ internal sealed class CampaignSuit
     readonly List<string> _specSrc = new();
     int[] _specProg = Array.Empty<int>();
     bool _interpOnly; // DrawStill (the menus' backdrop): everything on the interpreter, as it was built and judged
+    // a Samus suit in seat colours (uTint.w > 10.5, no double damage, no damage flash): each material on its own coloured
+    // program (_tintSrc), linked when first needed, at most one a frame (_tintLinkAt; the interpreter until then): a coloured
+    // suit on the interpreter cost 0.8 ms of PC GPU a frame (2026-12-03, campaign suit colours). 0 = not linked yet, -1 = failed
+    bool _tinted;
+    long _tintLinkAt;
+    readonly List<string> _tintSrc = new();
+    int[] _tintProg = Array.Empty<int>();
     bool _glFailed, _fadeOk, _glReady;
     // GL objects are made a step at a time (Warm): the program, the vertex buffer, one texture per step, then the
     // batches' texture tables -- the first draw used to make them all in one frame (250 ms, 2026-10-03 recording)
@@ -224,6 +232,15 @@ internal sealed class CampaignSuit
         {
             foreach (Batch b in list)
             {
+                if (SuitColours.IsSuit(Id) && GunPrograms.SuitTintFrag(b.P) is string tint)
+                {
+                    b.TintSpec = _tintSrc.IndexOf(tint);
+                    if (b.TintSpec < 0)
+                    {
+                        b.TintSpec = _tintSrc.Count;
+                        _tintSrc.Add(tint);
+                    }
+                }
                 string? src = GunPrograms.SuitFrag(b.P);
                 if (src == null) continue;
                 b.Spec = _specSrc.IndexOf(src);
@@ -802,7 +819,8 @@ internal sealed class CampaignSuit
     // through the interpreter, recoloured red (the materials' own programs have no tint)
     void Flash(bool on, bool seatTint = true)
     {
-        _interpOnly = on || seatTint && (SeatTint.W > 0 || DdTex != 0);
+        _tinted = !on && seatTint && SeatTint.W > 10.5f && DdTex == 0 && _tintSrc.Count > 0;
+        _interpOnly = !_tinted && (on || seatTint && (SeatTint.W > 0 || DdTex != 0));
         _tint = on ? DamageTint : seatTint ? SeatTint : Vector4.Zero;
     }
 
@@ -862,7 +880,7 @@ internal sealed class CampaignSuit
         }
         finally
         {
-            _interpOnly = false;
+            _interpOnly = _tinted = false;
             _tint = Vector4.Zero;
             End();
         }
@@ -1239,7 +1257,7 @@ internal sealed class CampaignSuit
         }
         finally
         {
-            _interpOnly = false;
+            _interpOnly = _tinted = false;
             End();
         }
     }
@@ -1379,7 +1397,21 @@ internal sealed class CampaignSuit
             }
             else GLES30.GlDisable(0x0B44);
         }
+        // a blended layer (no depth write) laid over the suit's own opaque skin is pulled forward as LayeredDraw's decals:
+        // Echoes Dark Samus's black spotted shoulder overlay over her cyan pads lost the <= test on whole triangles some
+        // frames and the cyan flashed through (owner 12-03; CampaignRetroBody.Batch.Decal is the same fix)
+        bool decal = P.Blend && !solid;
+        if (decal)
+        {
+            GLES30.GlEnable(GLES30.GlPolygonOffsetFill);
+            GLES30.GlPolygonOffset(-1f, -1f);
+        }
         GLES30.GlDrawArrays(GLES30.GlTriangles, b.Start, b.Count);
+        if (decal)
+        {
+            GLES30.GlPolygonOffset(0f, 0f);
+            GLES30.GlDisable(GLES30.GlPolygonOffsetFill);
+        }
     }
 
     int U(int prog, string n) => _u.TryGetValue((prog, n), out int l) ? l : _u[(prog, n)] = GLES30.GlGetUniformLocation(prog, n);
@@ -1452,11 +1484,12 @@ internal sealed class CampaignSuit
     void Material(Batch b, float fade, double seconds)
     {
         GxShader.Params P = b.P;
-        int prog = _interpOnly ? _prog : b.Prog;
+        int prog = _interpOnly ? _prog : _tinted ? TintProg(b) : b.Prog;
+        bool tintProg = prog != _prog && _tinted;
         // a suit recolour: each unit's colour-group map beside it (units 8-15, same wrap)
         // (none under double damage: MPH's pickup texture replaces the colours; unit 15 holds it, repeating)
         bool dd = prog == _prog && DdTex != 0;
-        bool cls = prog == _prog && _tint.W > 10.5f && b.ClsMask != 0 && !dd;
+        bool cls = (prog == _prog || tintProg) && _tint.W > 10.5f && b.ClsMask != 0 && !dd;
         int baked = cls ? Bake(b) : 0;
         Use(prog);
         if (prog == _prog)
@@ -1498,7 +1531,7 @@ internal sealed class CampaignSuit
             }
         }
         GLES30.GlUniform1i(U(prog, "uClsMask"), cls ? b.ClsMask : 0);
-        if (prog == _prog) GLES30.GlUniform1i(U(prog, "uBaked"), baked);
+        if (prog == _prog || tintProg) GLES30.GlUniform1i(U(prog, "uBaked"), baked);
         if (dd)
         {
             GLES30.GlActiveTexture(GLES30.GlTexture0 + 15);
@@ -1524,6 +1557,22 @@ internal sealed class CampaignSuit
             }
         }
         GLES30.GlActiveTexture(GLES30.GlTexture0);
+    }
+
+    // batch b's coloured program (_tinted), or the interpreter while it isn't linked: at most one link per 16 ms (about a
+    // frame; saved binaries make the next start's quick), a failed one stays on the interpreter
+    int TintProg(Batch b)
+    {
+        if (b.TintSpec < 0) return _prog;
+        if (_tintProg.Length != _tintSrc.Count) _tintProg = new int[_tintSrc.Count];
+        int p = _tintProg[b.TintSpec];
+        if (p > 0) return p;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (p < 0 || now - _tintLinkAt < System.Diagnostics.Stopwatch.Frequency / 60) return _prog;
+        p = CampaignGlCache.Program(GunPrograms.Vert, _tintSrc[b.TintSpec], $"GX coloured material {b.TintSpec + 1} of {_tintSrc.Count} (suit)");
+        _tintProg[b.TintSpec] = p != 0 ? p : -1;
+        _tintLinkAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        return p != 0 ? p : _prog;
     }
 
     // a Pieces suit (Beta Phazon) in full seat colours: its textures recoloured on the CPU piece by piece (SuitPieces) and
@@ -1871,6 +1920,7 @@ internal sealed class CampaignSuit
         _prog = 0;
         _depthProg = 0;
         _specProg = Array.Empty<int>();
+        _tintProg = Array.Empty<int>();
         _cur = 0;
         _vao = 0;
         _vbo = 0;

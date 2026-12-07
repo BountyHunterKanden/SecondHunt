@@ -72,6 +72,7 @@ namespace MphRead.Entities
             inst.AnimInfo.Flags[1] |= AnimFlags.Reverse;
             _lock = SetUpModel(meta.LockName);
             _lockTransform = Matrix4.CreateTranslation(0, meta.LockOffset, 0);
+            if (!GameState.IsFreeRoom(_scene.RoomId)) // the map maker's PLAY room keeps its room state for the match
             Debug.Assert(GameState.Mode == GameMode.SinglePlayer);
             int state = GameState.StorySave.InitRoomState(_scene.RoomId, Id, active: _data.Locked != 0);
             _autoOpen = (_data.DoorType == DoorType.MorphBall || _data.PaletteId == 8) && PlayerEntity.Main.Hunter != Hunter.Samus;

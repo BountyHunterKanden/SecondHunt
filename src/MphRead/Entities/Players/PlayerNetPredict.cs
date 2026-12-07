@@ -17,6 +17,9 @@ namespace MphRead.Entities
     {
         // tests and the option to compare (on by default)
         public static bool NetHitFeedback { get; set; } = true;
+        // (11-25, -onlinetest PREDICTOFF) host hits that confirmed predictions here, and those whose amount differed
+        public static int NetPredictConfirms { get; set; }
+        public static int NetPredictOff { get; set; }
 
         private readonly List<(int Damage, long Until, bool Head, int Token)> _netPredicted = new();
         private static int _netPredictToken;
@@ -99,6 +102,11 @@ namespace MphRead.Entities
                 any = true;
                 head |= h;
                 left -= d;
+            }
+            if (any)
+            {
+                NetPredictConfirms++;
+                if (left != 0) NetPredictOff++; // (11-25: the predicted amounts didn't add up to the host's hit)
             }
             return (any, head);
         }

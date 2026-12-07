@@ -252,6 +252,9 @@ namespace MphRead
                 saved = whole;
             }
             mirror.Complete(whole);
+            // (12-07) the feed's files are written on a worker since 12-06, so a late guest's feed can
+            // begin with the last blobs, after the loop above took the sidecar's path
+            if (began != null) sidecar = began;
             if (mode == "rejoin")
             {
                 // the second prepare can only start once the first lets go of the sidecar

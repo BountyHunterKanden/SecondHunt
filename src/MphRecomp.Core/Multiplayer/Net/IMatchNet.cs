@@ -44,6 +44,9 @@ namespace MphRecomp.Multiplayer.Net
     public static class MatchNetSide
     {
         public const byte MsgSide = 0x40;
+        // 9.3 S1 (served custom maps): a side payload from one relay slot straight to another (NetMatchSession.SendPeer /
+        // PeerReceived; the relay already forwards slot to slot). A client of an older build drops it (not from its host)
+        public const byte MsgPeerSide = 0x42;
     }
 
     // Voice O8: voice packets ride the online match transport directly (VoiceChat on OnlineMatch.Link); the match

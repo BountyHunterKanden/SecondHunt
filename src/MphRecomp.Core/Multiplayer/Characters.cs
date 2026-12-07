@@ -158,7 +158,8 @@ namespace MphRecomp.Multiplayer
             settings.Paralyzer != false && IsZeroSuit(seat) ? MphRead.Paralyzer.HealthPercent : 100;
 
         // TROOPER and DARK SAMUS: the characters that aren't a hunter's own (the EXTRA CHARACTERS rule)
-        public static bool IsExtra(MatchPlayer seat) => seat.Character != null || Of(seat.Hunter, seat.Skin) is { HasOriginal: false };
+        public static bool IsExtra(MatchPlayer seat) => seat.Character != null || seat.Hunter == Hunter.Guardian
+            || Of(seat.Hunter, seat.Skin) is { HasOriginal: false };
 
         // the ADVANCED box's EXTRA PICKUPS (MatchSettings.PirateBlaster) + EXTRA CHARACTERS (owner 2026-10-10) on a match
         // about to be sent or played: no pickups = no characters (the Trooper plays with his own blaster or not at all);
@@ -170,10 +171,12 @@ namespace MphRecomp.Multiplayer
             foreach (MatchPlayer p in s.Players)
             {
                 // a public build's match has no Zero Suit seat (a dev joiner's pick plays Samus): no Paralyzer, no 90 health
-                if (s.ExtraCharacters != false && (!IsZeroSuit(p) || Offered(ZeroSuit))) continue;
+                if (s.ExtraCharacters != false && (!IsZeroSuit(p) || Offered(ZeroSuit))
+                    && (p.Hunter != Hunter.Guardian || MphRecomp.Config.ReleaseSwitches.GuardiansInMatches)) continue; // (a public 0.6.0-beta's Guardian seat plays Samus)
                 if (!IsExtra(p)) continue;
                 p.Character = null;
                 p.Skin = null;
+                if (p.Hunter == Hunter.Guardian) p.Hunter = Hunter.Samus; // (an extra too, issue 16: plays Samus)
             }
         }
 
@@ -240,6 +243,9 @@ namespace MphRecomp.Multiplayer
                 {
                     if (!list.Contains(id, StringComparer.OrdinalIgnoreCase)) list.Add(id);
                 }
+                // then Limoki's low-poly Trooper in each look, always (owner 2026-12-05: picked "like limokis low poly dark
+                // samus even if you have the import"; TrooperStandin.Skins)
+                list.AddRange(TrooperStandin.Skins);
             }
             if (c == DarkSamus) list.Add(DarkSamusStandinSkin);
             return list;
@@ -284,6 +290,8 @@ namespace MphRecomp.Multiplayer
             ["MP4ViolaSuit"] = "VI-O-LA SUIT", ["MP4ViolaSuitIC"] = "VI-O-LA SUIT IC", ["MP4LegacySuit"] = "LEGACY SUIT",
             ["MP1PowerTrooper"] = "POWER TROOPER", ["MP1IceTrooper"] = "ICE TROOPER", ["MP1WaveTrooper"] = "WAVE TROOPER",
             ["MP1PlasmaTrooper"] = "PLASMA TROOPER",
+            ["MP1LowPolyPowerTrooper"] = "LOW-POLY POWER TROOPER", ["MP1LowPolyIceTrooper"] = "LOW-POLY ICE TROOPER",
+            ["MP1LowPolyWaveTrooper"] = "LOW-POLY WAVE TROOPER", ["MP1LowPolyPlasmaTrooper"] = "LOW-POLY PLASMA TROOPER",
             ["MP2DarkSamus"] = "ECHOES DARK SAMUS", ["MP3DarkSamus"] = "CORRUPTION DARK SAMUS", ["MP2DarkSamusFinal"] = "OVERCHARGED DARK SAMUS",
             [DarkSamusStandinSkin] = "LOW-POLY DARK SAMUS",
             ["MP3ZeroSuit"] = "CORRUPTION ZERO SUIT",

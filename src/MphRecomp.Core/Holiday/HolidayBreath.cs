@@ -7,8 +7,9 @@ using OpenTK.Mathematics;
 
 namespace MphRecomp.Holiday
 {
-    // HOLIDAY MODE's breath (owner 2026-11-20: "I like the breath puff idea too but only if outside"): every few seconds a
-    // small puff of the game's own smoke in front of each hunter's visor, only while the sky above them is open. A cosmetic
+    // HOLIDAY MODE's breath (owner 2026-11-20, changed 2026-11-30: "these need to be way smaller ... it only doesnt show if
+    // the map is entirely in doors"): every few seconds a small puff of the game's own smoke in front of each hunter's
+    // visor, anywhere on a map with open sky somewhere (its indoor parts too), never on a fully indoor map. A cosmetic
     // effect (Renderer.HostCosmetic.cs: its own pools and random numbers), so play, replays and online are unchanged.
     public static class HolidayBreath
     {
@@ -18,29 +19,39 @@ namespace MphRecomp.Holiday
         // steamSamusShip's steam lives a few seconds and grows into a cloud over the view; a breath plays its whole grow
         // and fade in this long instead (the particle's curves run over its Lifespan)
         static float _life = 1.2f;
+        // the puff's size against the effect's own (its particles' size and spread; HostCosmeticAfter)
+        static float _size = 0.4f;
 
         static readonly Random _random = new(); // (when puffs come: not the game's random numbers)
         static readonly Dictionary<int, float> _next = new();
         static readonly List<(EffectElementEntry Entry, float Born)> _puffs = new(); // (Born: a pool slot used again is someone else's)
+        // each puff particle's birth and the size this file last gave it (the effect sets its own size again each frame;
+        // a size still at ours wasn't, and isn't shrunk twice)
+        static readonly Dictionary<EffectParticle, (float Born, float Size)> _shrunk = new();
         static Scene? _scene;
 
-        public static void Frame(Scene scene, Func<Vector3, bool> roofAbove)
+        public static void Frame(Scene scene, bool mapHasSky)
         {
             if (scene != _scene)
             {
                 _scene = scene;
                 _next.Clear();
                 _puffs.Clear();
+                _shrunk.Clear();
             }
             Shorten();
+            if (!mapHasSky)
+            {
+                return;
+            }
             float now = scene.ElapsedTime;
             IReadOnlyList<PlayerEntity> players = PlayerEntity.Players;
             for (int i = 0; i < players.Count && i < PlayerEntity.PlayerCount; i++)
             {
                 PlayerEntity player = players[i];
-                // (not your own: owner 2026-11-20, only other players' breath shows)
-                if (player == null || !player.LoadFlags.TestFlag(LoadFlags.Active) || player.Health <= 0 || player.IsAltForm
-                    || player.IsMainPlayer)
+                // your own shows too (owner 2026-12-05: always in third person, back on in first person to judge the smaller
+                // puffs; replaces 11-20 "only other players' breath shows")
+                if (player == null || !player.LoadFlags.TestFlag(LoadFlags.Active) || player.Health <= 0 || player.IsAltForm)
                 {
                     continue;
                 }
@@ -55,16 +66,48 @@ namespace MphRecomp.Holiday
                 }
                 _next[i] = now + Every + (float)_random.NextDouble() * Spread;
                 Vector3 head = player.CameraInfo.Position;
-                if (roofAbove(head))
-                {
-                    continue;
-                }
                 Vector3 facing = player.CameraInfo.Facing;
-                bool main = player.IsMainPlayer;
+                // the first-person view's spot (further out, lower: in front of the visor); in third person your hunter's head
+                bool main = player.IsMainPlayer && !player.Flags2.TestFlag(PlayerFlags2.DrawnThirdPerson);
                 Vector3 at = head + facing * (main ? AheadMain : Ahead) - new Vector3(0, main ? DownMain : Down, 0);
                 if (scene.HostSpawnCosmeticEffect(_puff, Matrix4.CreateTranslation(at)) is EffectElementEntry puff)
                 {
                     _puffs.Add((puff, puff.CreationTime));
+                }
+            }
+        }
+
+        // after the cosmetic effects ran, before they're drawn (Scene.HostCosmeticAfter): the puffs at _size, their size and
+        // how far their particles drift
+        public static void After(Scene scene)
+        {
+            if (scene != _scene || _size == 1)
+            {
+                return;
+            }
+            if (_puffs.Count == 0)
+            {
+                _shrunk.Clear();
+                return;
+            }
+            foreach ((EffectElementEntry puff, float born) in _puffs)
+            {
+                if (puff.CreationTime != born)
+                {
+                    continue;
+                }
+                foreach (EffectParticle p in puff.Particles)
+                {
+                    bool fresh = !_shrunk.TryGetValue(p, out var had) || had.Born != p.CreationTime;
+                    if (fresh)
+                    {
+                        p.Speed *= _size;
+                    }
+                    if (fresh || p.Scale != had.Size)
+                    {
+                        p.Scale *= _size;
+                    }
+                    _shrunk[p] = (p.CreationTime, p.Scale);
                 }
             }
         }

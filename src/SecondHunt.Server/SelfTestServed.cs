@@ -20,9 +20,11 @@ namespace SecondHunt.Server
         // --fake-matchhost [--version | --control ...]: says the version, or ready and then waits for stop (or its stdin closing)
         public static int FakeMatchHost(string[] args)
         {
+            // (SELFTEST_MATCHHOST_VERSION: another version for the out-of-date checks, OutdatedTests)
+            string version = Environment.GetEnvironmentVariable("SELFTEST_MATCHHOST_VERSION") is { Length: > 0 } v ? v : ServedVersion;
             if (args.Contains("--version"))
             {
-                Console.WriteLine(ServedVersion);
+                Console.WriteLine(version);
                 return 0;
             }
             if (args.Contains("--arenas"))
@@ -31,7 +33,7 @@ namespace SecondHunt.Server
                 Console.WriteLine("Vault");
                 return 0;
             }
-            Console.WriteLine($"!ready {ServedVersion}");
+            Console.WriteLine($"!ready {version}");
             string? told = Environment.GetEnvironmentVariable("SELFTEST_MATCHHOST_LOG");
             while (Console.In.ReadLine() is string line && line != "stop")
             {
@@ -289,6 +291,106 @@ namespace SecondHunt.Server
             }
             await app.StopAsync();
             await app.DisposeAsync();
+        }
+
+        // 0.11.1 (owner 2026-11-23, "i just want them to have to update instead of use fallback"): with a match host, a game,
+        // join or search from an app whose sim number is older than the match host's is refused with "update"; the same
+        // version is served, a newer one (a dev build) still hosts on its phone, and a hub without a match host checks nothing
+        private static async Task OutdatedTests(string dir)
+        {
+            Check(Hub.SimOf("MPH USA/22") == 22 && Hub.SimOf("AMHP1/13") == 13 && Hub.SimOf("rom1/sim3") == null && Hub.SimOf("") == null
+                && Hub.SimOf(null) == null && Hub.SimOf("MPH USA/") == null && Hub.SimOf("MPH USA/-3") == null,
+                "outdated: the sim number is read from after the version's last /");
+            (WebApplication app, Uri uri) = await Start(Path.Combine(dir, "outdated.db"));
+            Hub hub = app.Services.GetRequiredService<Hub>();
+            string exe = Environment.ProcessPath!;
+            bool viaDotnet = Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+            hub.Served = new ServedConfig
+            {
+                Exe = exe, MaxMatches = 1,
+                Prefix = viaDotnet ? [typeof(SelfTest).Assembly.Location, "--fake-matchhost"] : ["--fake-matchhost"],
+            };
+            const string Live = "MPH USA/22";
+            Environment.SetEnvironmentVariable("SELFTEST_MATCHHOST_VERSION", Live);
+            hub.StartServed();
+            GameInfo At(string version, bool served = true)
+            {
+                GameInfo i = Info(pub: true);
+                i.Version = version;
+                i.Served = served;
+                return i;
+            }
+            FindStartReq Search(string version) => new() { Version = version, Modes = new List<string> { "Battle" }, PingMs = 40 };
+            OnlineClient cur = await Connect(uri, OnlineIdentity.Create(), "Current");
+            OnlineClient old = await Connect(uri, OnlineIdentity.Create(), "Oldapp");
+            OnlineClient dev = await Connect(uri, OnlineIdentity.Create(), "Devbuild");
+            OnlineClient eu = await Connect(uri, OnlineIdentity.Create(), "Eurom");
+            try
+            {
+                // an older app (0.5.1 = sim 13): refused on CREATE (served asked or not), on FIND GAME, on another ROM too
+                OnlineException? refused = null;
+                try
+                {
+                    await old.RequestAsync<GameMsg>(new HostGameReq { Info = At("MPH USA/13") });
+                }
+                catch (OnlineException ex)
+                {
+                    refused = ex;
+                }
+                Check(refused?.Code == Hub.OutdatedCode && refused.Message.Contains("update"),
+                    $"outdated: an older app's CREATE is refused with update ({refused?.Code}: {refused?.Message})");
+                Check(await ErrorOf(() => old.RequestAsync<GameMsg>(new HostGameReq { Info = At("MPH USA/13", served: false) })) == Hub.OutdatedCode,
+                    "outdated: an older app's player-hosted game is refused too (no fallback)");
+                Check(await ErrorOf(() => old.RequestAsync<OkMsg>(Search("MPH USA/13"))) == Hub.OutdatedCode,
+                    "outdated: an older app's FIND GAME search is refused");
+                Check(await ErrorOf(() => eu.RequestAsync<GameMsg>(new HostGameReq { Info = At("AMHP1/13") })) == Hub.OutdatedCode,
+                    "outdated: an older app on another ROM is refused (the sim number is the app's)");
+
+                // the same version: served as before; an older app trying to join it is told to update, not "different version"
+                GameMsg sg = await cur.RequestAsync<GameMsg>(new HostGameReq { Info = At(Live) });
+                Check(sg.Game.Info.Served && sg.Relay.Slot == 1, "outdated: the server's own version is served");
+                Check(await ErrorOf(() => old.RequestAsync<GameMsg>(new JoinGameReq { GameId = sg.Game.Id, Version = "MPH USA/13", Served = true }))
+                    == Hub.OutdatedCode, "outdated: an older app joining is told to update");
+                await cur.RequestAsync<OkMsg>(new LeaveGameReq());
+
+                // newer (a dev build ahead of the server): still hosts on its phone, and may search
+                GameMsg dg = await dev.RequestAsync<GameMsg>(new HostGameReq { Info = At("MPH USA/23") });
+                Check(!dg.Game.Info.Served && dg.Relay.Slot == 0, "outdated: a newer version hosts on its phone (not refused, not served)");
+                Check(await ErrorOf(() => old.RequestAsync<GameMsg>(new JoinGameReq { GameId = dg.Game.Id, Version = "MPH USA/13" })) == Hub.OutdatedCode,
+                    "outdated: an older app can't join a newer one's game either");
+                await dev.RequestAsync<OkMsg>(new LeaveGameReq());
+                Check((await dev.RequestAsync<OkMsg>(Search("MPH USA/23"))).Done, "outdated: a newer version may search");
+                await dev.RequestAsync<OkMsg>(new FindCancelReq());
+                // the same app on another ROM (the match host doesn't play it): phone-hosted as before
+                GameMsg eg = await eu.RequestAsync<GameMsg>(new HostGameReq { Info = At("AMHP1/22") });
+                Check(!eg.Game.Info.Served && eg.Relay.Slot == 0, "outdated: the same app on another ROM hosts on its phone");
+                await eu.RequestAsync<OkMsg>(new LeaveGameReq());
+                // a version without a sim number isn't judged
+                GameMsg xg = await dev.RequestAsync<GameMsg>(new HostGameReq { Info = At("x") });
+                Check(!xg.Game.Info.Served, "outdated: a version without a sim number isn't refused");
+                await dev.RequestAsync<OkMsg>(new LeaveGameReq());
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("SELFTEST_MATCHHOST_VERSION", null);
+                foreach (OnlineClient c in new[] { cur, old, dev, eu })
+                {
+                    await c.DisposeAsync();
+                }
+                await app.StopAsync();
+                await app.DisposeAsync();
+            }
+
+            // no match host (served games off): an older version hosts and searches as before
+            (WebApplication plain, Uri plainUri) = await Start(Path.Combine(dir, "outdated-plain.db"));
+            OnlineClient o2 = await Connect(plainUri, OnlineIdentity.Create(), "Oldnohost");
+            GameMsg pg = await o2.RequestAsync<GameMsg>(new HostGameReq { Info = At("MPH USA/13") });
+            Check(!pg.Game.Info.Served && pg.Relay.Slot == 0, "outdated: without a match host an older version hosts as before");
+            await o2.RequestAsync<OkMsg>(new LeaveGameReq());
+            Check((await o2.RequestAsync<OkMsg>(Search("MPH USA/13"))).Done, "outdated: without a match host an older version searches as before");
+            await o2.DisposeAsync();
+            await plain.StopAsync();
+            await plain.DisposeAsync();
         }
     }
 }

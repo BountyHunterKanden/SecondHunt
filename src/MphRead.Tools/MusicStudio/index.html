@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Second Hunt Music Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="transport">
+  <div class="group">
+    <button id="bPlay" class="big" title="Play from the start marker (Space)">&#9654;</button>
+    <button id="bStop" class="big" title="Stop; press again to go back to the song start">&#9632;</button>
+    <button id="bRec" class="big rec" title="Record what you play into the armed track (its &#9679; in the track column), else the selected one (F9)">&#9679;</button>
+    <button id="bLoop" title="Loop the song between the loop brace (Ctrl+L)">&#10227; Loop</button>
+    <button id="bFollow" title="Scroll the arrangement with the playhead">Follow</button>
+  </div>
+  <div class="group">
+    <label title="Song tempo in beats per minute">BPM <input id="tempo" type="number" min="20" max="400" step="1"></label>
+    <select id="sigN" title="Beats per bar"></select><span>/</span><select id="sigD" title="Beat unit"></select>
+  </div>
+  <div class="group"><span id="pos" class="lcd" title="Playhead: bar . beat . sixteenth">1.1.1</span></div>
+  <div class="group">
+    <label title="Grid: where notes and clips snap (hold Alt while dragging to place freely)">Grid <select id="snap"></select></label>
+    <span class="seg" title="Select or draw (B), like Ableton's draw mode">
+      <button id="bSelect" title="Select mode (B): click and box-select notes and clips, drag to move; double-click adds a note">&#11040; Select</button><button id="bDraw" title="Draw mode (B): drag to paint notes, click a note to erase it; velocity and automation lanes paint too">&#9998; Draw</button>
+    </span>
+    <button id="bAuto" title="Automation mode (A): each row shows an automation lane (volume, pan, sends, effect knobs...)">Automation</button>
+    <button id="bZoomOut" title="Zoom out (Ctrl + mouse wheel)">&minus;</button><button id="bZoomIn" title="Zoom in (Ctrl + mouse wheel)">+</button>
+  </div>
+  <div class="group">
+    <select id="quality" title="HQ: 48 kHz with smooth interpolation. DS: the DS's own 32 kHz sound, no interpolation.">
+      <option value="hq">HQ 48 kHz</option><option value="ds">DS 32 kHz</option>
+    </select>
+  </div>
+  <div class="group">
+    <button id="bUndo" title="Undo (Ctrl+Z)">&#8630;</button><button id="bRedo" title="Redo (Ctrl+Y)">&#8631;</button>
+  </div>
+  <div class="group">
+    <button id="bCut" title="Cut (Ctrl+X)">Cut</button><button id="bCopy" title="Copy (Ctrl+C)">Copy</button><button id="bPaste" title="Paste (Ctrl+V)">Paste</button><button id="bDup" title="Duplicate (Ctrl+D)">Duplicate</button>
+  </div>
+  <div class="group">
+    <button id="bKeys" title="Play notes on the computer keyboard: A W S E D F T G Y H U J K; Z/X octave, C/V velocity">&#9000; Keys</button>
+    <button id="bMidi" title="Use a MIDI keyboard (the browser asks first)">MIDI</button>
+  </div>
+  <div class="group">
+    <button id="bView" title="Switch between the arrangement and the mixer (Tab)">Mixer</button>
+  </div>
+  <div class="group grow">
+    <input id="title" title="Song title" spellcheck="false">
+    <button id="bNew" title="Start a new song from a template">New</button>
+    <button id="bOpen" title="Open a saved song">Open</button>
+    <button id="bSave" title="Save to Documents\SecondHunt Music (Ctrl+S)">Save</button>
+    <button id="bExport" title="Render the song to a WAV file">Export WAV</button>
+  </div>
+  <button id="warn" hidden title="What the DS will play differently from what you see">&#9888; 0</button>
+</div>
+<div id="main">
+  <div id="browser">
+    <input id="search" placeholder="Search instruments, songs..." spellcheck="false" title="Search every instrument by name, bank or the songs that use it">
+    <div id="blist"></div>
+    <div class="bhint">Click to listen. Drag onto a track to use it, or onto the empty space to add a track. Double-click to put it on the selected track.</div>
+  </div>
+  <div id="center">
+    <div id="arrange">
+      <div id="awrap"><canvas id="acv"></canvas></div>
+      <div id="theads">
+        <div id="theadsIn"></div>
+        <div id="thbar">
+          <button data-sec="showMix" title="Show each row's volume and pan knobs">Mixer</button>
+          <button data-sec="showSends" title="Show each row's send knobs (A, B, C... = the return tracks)">Sends</button>
+          <button data-sec="auto" title="Automation mode (A): pick each row's lane here, draw it in the arrangement">Auto</button>
+        </div>
+      </div>
+    </div>
+    <div id="mixer" hidden></div>
+    <div id="split" title="Drag to resize"></div>
+    <div id="detail">
+      <div id="dtabs">
+        <button data-tab="roll" title="Notes of the selected clip">Piano roll</button>
+        <button data-tab="track" title="The selected track's instrument, envelope, vibrato, EQ and sends, or a return track's effects">Track / effects</button>
+        <button data-tab="master" title="Song settings and the master output">Master + song</button>
+        <span id="rolltools">
+          <label title="Which automation the bottom lane edits: the mixer (plays live), effect sends, EQ, the DS sequence lanes or the tempo">Lane <select id="autoLane"></select></label>
+          <label title="Velocity of new notes">Vel <input id="newVel" type="number" min="1" max="127" value="100"></label>
+          <button id="bQuant" title="Snap the selected notes (or all) to the grid (Ctrl+U)">Quantize</button>
+          <label title="Clip name">Clip <input id="clipName" spellcheck="false"></label>
+        </span>
+      </div>
+      <div id="droll"><canvas id="rcv"></canvas></div>
+      <div id="dtrack" class="panel" hidden></div>
+      <div id="dmaster" class="panel" hidden></div>
+    </div>
+  </div>
+</div>
+<div id="status"><span id="hint"></span><span id="voices"></span></div>
+<div id="modal" hidden><div class="box"></div></div>
+<div id="ctx" hidden></div>
+<script src="slicer.js"></script>
+<script src="daw.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

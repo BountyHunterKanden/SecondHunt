@@ -31,11 +31,9 @@ internal sealed partial class CampaignRenderer
         float fac = owner.HudDisruptionFactor;
         if (owner.HudDisruptedState == 0 || fac <= 0) return;
         // where the picture is (as HyperGrade reads it: the screen isn't always framebuffer 0 at 0,0); only while it runs
-        var v = new int[4];
-        GLES30.GlGetIntegerv(0x8CA6, v, 0); // GL_DRAW_FRAMEBUFFER_BINDING
-        int screen = v[0];
-        GLES30.GlGetIntegerv(0x0BA2, v, 0); // GL_VIEWPORT
-        int vx = v[0], vy = v[1], w = v[2], h = v[3];
+        // (from GLES30's tracked state: a glGet here made the CPU wait for the GPU, 12-03)
+        int screen = GLES30.DrawFramebuffer();
+        (int vx, int vy, int w, int h) = GLES30.Viewport();
         if (w < 16 || h < 16) return;
         if (_dsProgram == 0)
         {
@@ -86,8 +84,7 @@ internal sealed partial class CampaignRenderer
             (_dsW, _dsH) = (w, h);
         }
         // the world as drawn, off the screen
-        GLES30.GlGetIntegerv(GLES30.GlScissorTest, v, 0);
-        bool scissor = v[0] != 0;
+        bool scissor = GLES30.ScissorOn();
         if (scissor) GLES30.GlDisable(GLES30.GlScissorTest);
         GLES30.GlBindFramebuffer(GLES30.GlReadFramebuffer, screen);
         GLES30.GlBindFramebuffer(GLES30.GlDrawFramebuffer, _dsFbo);

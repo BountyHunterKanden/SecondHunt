@@ -29,18 +29,29 @@ internal static class DesktopPlatform
         MphRecomp.Online.Voice.VoiceDevices.OnLoudspeaker = () => true; // no device form factor to read: "unknown = yes"
 #else
         MphRecomp.Online.Voice.VoiceDevices.OnLoudspeaker = AudioOutputWindows.OnLoudspeaker; // self duck on push to talk
+        AppPlatform.VideoEncoder = VideoEncoderWindows.Create; // a replay's video export (R7): Media Foundation (Linux: none, no EXPORT)
 #endif
         MphRecomp.App.ReplayPrepHost.Start = StartReplayPrep;
+        // the import copies' check after an update (Program.cs --keptcheck), at idle priority: the game in front keeps its frames
+        MphRecomp.Frontend.ImportGames.StartElsewhere = token =>
+        {
+            using var child = Spawn("--keptcheck", token) ?? throw new InvalidOperationException("its process didn't start");
+            try { child.PriorityClass = System.Diagnostics.ProcessPriorityClass.Idle; } catch (Exception) { }
+        };
+        // an arena import's bot move solve over worker processes (Program.cs --movesolve; one scene per process)
+        MphRecomp.Arenas.BotMoveSolver.Workers = Math.Clamp(Environment.ProcessorCount - 1, 1, 6);
+        MphRecomp.Arenas.BotMoveSolver.StartWorker = (room, k) => Spawn("--movesolve", room.ToString(), "--worker", k.ToString())?.Dispose();
     }
 
     // a replay's keyframes prepared by this app run again (Program.cs --replayprep), below normal priority so the game
     // in front keeps its frames
     static void StartReplayPrep(string replay, string sidecar)
     {
-        Spawn(replay, sidecar)?.Dispose();
+        Spawn("--replayprep", replay, "--sidecar", sidecar)?.Dispose();
     }
 
-    static System.Diagnostics.Process? Spawn(string replay, string sidecar)
+    // this app run again with these arguments (and the data folder), below normal priority
+    static System.Diagnostics.Process? Spawn(params string[] args)
     {
         try
         {
@@ -50,7 +61,7 @@ internal static class DesktopPlatform
             {
                 psi.ArgumentList.Add(typeof(DesktopPlatform).Assembly.Location);
             }
-            foreach (string arg in new[] { "--replayprep", replay, "--sidecar", sidecar, "--data", DesktopPaths.Root })
+            foreach (string arg in args.Append("--data").Append(DesktopPaths.Root))
             {
                 psi.ArgumentList.Add(arg);
             }
@@ -60,7 +71,7 @@ internal static class DesktopPlatform
         }
         catch (Exception ex)
         {
-            Log.Warn("MPHReplay", "keyframe prepare not started: " + ex.Message);
+            Log.Warn("MPHReplay", $"{args[0]} not started: " + ex.Message);
             return null;
         }
     }

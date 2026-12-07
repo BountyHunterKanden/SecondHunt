@@ -42,6 +42,43 @@ namespace MphRecomp.Replay
             return path;
         }
 
+        // a part of a replay saved as a replay of its own (ReplayClip.Cut: steps from..to of `source`, read from
+        // `sourcePath`), kept for good among the FAVORITES (pinned/), named "<when> Clip <the source's title>". Returns its path.
+        // keys: the theater's camera path as the viewer has it (ReplayDirector), kept for the clip's range; null keeps the
+        // source's own (trimmed by Cut)
+        public static string SaveClip(string dataDir, string sourcePath, ReplayFile source, int from, int to, DateTime when,
+            IReadOnlyList<DirectorKey>? keys = null)
+        {
+            ReplayFile clip = ReplayClip.Cut(source, from, to);
+            if (keys != null)
+            {
+                List<DirectorKey> kept = ReplayDirector.Within(keys, from, to);
+                if (kept.Count > 0) clip.Options[ReplayDirector.OptionKey] = ReplayDirector.Write(kept);
+                else clip.Options.Remove(ReplayDirector.OptionKey);
+            }
+            string dir = PinnedDir(dataDir);
+            Directory.CreateDirectory(dir);
+            string title = TitleOf(sourcePath);
+            if (title.Length == 0) title = $"{source.Settings.Mode} {MphRecomp.Multiplayer.MatchArenas.Find(source.Settings.Arena)?.InGameName ?? source.Settings.Arena}";
+            if (!title.StartsWith("Clip ", StringComparison.OrdinalIgnoreCase)) title = "Clip " + title;
+            string name = $"{when:yyyyMMdd-HHmmss} {Clean(title)}";
+            string path = Path.Combine(dir, name + Extension);
+            for (int i = 2; File.Exists(path); i++) path = Path.Combine(dir, $"{name} ({i}){Extension}");
+            string tmp = path + ".tmp";
+            clip.Save(tmp);
+            File.Move(tmp, path);
+            return path;
+        }
+
+        // a replay file's title: its name after the time it starts with
+        public static string TitleOf(string path)
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
+            return name.Length >= 15 && DateTime.TryParseExact(name[..15], "yyyyMMdd-HHmmss",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)
+                ? name[15..].Trim() : name;
+        }
+
         // keeps the newest `keep` recent replays (pinned ones don't count and are never touched)
         public static void Prune(string dataDir, int keep = KeepRecent)
         {
@@ -173,10 +210,15 @@ namespace MphRecomp.Replay
             try
             {
                 (ReplayFile header, int steps) = LoadHeaderCached(path);
+                // (a custom map this device lacks: the header stops before the map the file carries, so read it all once)
+                if (MphRecomp.Arenas.Editor.MapShare.IsToken(header.Settings.Arena) && !MphRecomp.Arenas.Editor.MapShare.Known(header.Settings.Arena))
+                {
+                    MphRecomp.Arenas.Editor.MapShare.FromReplay(ReplayFile.Load(path).Attachments);
+                }
                 string? refused = ReplayPlayer.CheckBeforeStart(header);
                 if (refused == null && header.Data.Length > 0)
                 {
-                    refused = ReplayData.Compare(header.Data, ReplayData.Fingerprint(header.Settings.Arena, header.Settings.Mode));
+                    refused = ReplayData.Compare(header.Data, ReplayData.Fingerprint(header.Settings.Arena, header.Settings.Mode), header.Settings.Arena);
                 }
                 refused ??= ReplayVerdict.Refused(path, header);
                 return new ReplayInfo(path, pinned, when, title, header, steps, refused);
@@ -253,8 +295,11 @@ namespace MphRecomp.Replay
         public bool PlaysHere => Refused == null;
         // from someone else (replays/shared/: a friend's shared replay, or a file opened with or shared to the app)
         public bool Shared { get; init; }
-        public bool Complete => Header?.Complete == true;
-        public int Seconds => Steps / 60;
+        // a clip (ReplayClip) ends where it was cut, not early
+        public bool Complete => Header?.Complete == true || IsClip;
+        public bool IsClip => Header != null && ReplayClip.IsClip(Header);
+        // what it shows: a clip's own length, else the whole match's
+        public int Seconds => (Steps - (Header != null ? ReplayClip.From(Header, Steps) : 0)) / 60;
         public MphRead.GameMode? Mode => Header?.Settings.Mode;
         // the arena's in-game name ("Combat Hall"), or the room name the file holds when this build doesn't know it
         public string Arena
@@ -262,6 +307,7 @@ namespace MphRecomp.Replay
             get
             {
                 if (Header == null) return "";
+                if (MphRecomp.Arenas.Editor.MapShare.IsToken(Header.Settings.Arena)) return MphRecomp.Arenas.Editor.MapShare.Label(Header.Settings.Arena);
                 return MphRecomp.Multiplayer.MatchArenas.Find(Header.Settings.Arena)?.InGameName ?? Header.Settings.Arena;
             }
         }

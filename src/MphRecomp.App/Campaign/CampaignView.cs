@@ -69,6 +69,8 @@ internal sealed partial class CampaignRenderer
     // missiles, and from a pickup beam picked off the Power Beam or with no missiles left (BuildInput,
     // .MissileToggle.cs). A read of the game thread's weapon: a frame stale at worst.
     public bool TouchMissileTogglesToPower => _host?.Player is { } p && MissileToggleWeapon(p) == MphRead.BeamType.PowerBeam;
+    // (LAST BEAM, owner 2026-11-30: from missiles it goes back to that beam, so the button names it; null = MISSILE's own)
+    public string? TouchMissileToggleLabel => _host?.Player is { } p ? ToggleLabel(MissileToggleWeapon(p)) : null;
     // a zooming weapon (the Imperialist) in hand: the touch WEAPON button reads WEAPON/ZOOM (owner 2026-10-26)
     public bool TouchCanZoom => _host?.Player is { IsAltForm: false } p && p.EquipInfo.Weapon is { } w
         && (w.Flags & MphRead.WeaponFlags.CanZoom) != 0;
@@ -94,6 +96,7 @@ internal sealed partial class CampaignRenderer
         _warpW = _warpH = 0;
         _warpBroken = false;
         RenderScaleGlReset(); // RENDER SCALE's target (CampaignRenderScale.cs)
+        TextureFilterGlReset(); // TEXTURE / HUD FILTER's samplers (CampaignRenderer.TextureFilter.cs)
         DisruptionGlReset(); // the disruption wobble's copy (CampaignRenderer.Disruption.cs)
     }
 
@@ -181,7 +184,7 @@ internal sealed partial class CampaignRenderer
         GLES30.GlFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GLES30.GlTexture2d, _warpTex, 0);
         GLES30.GlFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _warpDepth);
         int status = GLES30.GlCheckFramebufferStatus(GL_FRAMEBUFFER);
-        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, _screenFb);
         if (status != GL_FRAMEBUFFER_COMPLETE)
         {
             Log.Error("MPHView", $"warp target {w}x{h} incomplete (0x{status:X}); Panini off");
@@ -202,7 +205,7 @@ internal sealed partial class CampaignRenderer
             return;
         }
         _rsLine = 1;
-        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, _screenFb);
         GLES30.GlViewport(0, 0, _width, _height);
         var warp = PaniniWarp.FromProjection(scene.PerspectiveMatrix, _warpD);
         GLES30.GlDisable(GLES30.GlDepthTest);
@@ -261,8 +264,8 @@ internal sealed partial class CampaignRenderer
         _vmProjOn = false;
         if (_host == null) return;
         _vmProj = GunProjection(scene);
-        // (not in the fixes-only release: the gun follows the view's FOV there, as before, until the owner has checked this)
-        _vmProjOn = _vmProj != scene.PerspectiveMatrix && !MphRecomp.Config.RecompSettings.PublicBuild;
+        // (every build since 0.6.0-beta: the owner passed it, Beta 6 walk 1)
+        _vmProjOn = _vmProj != scene.PerspectiveMatrix;
     }
 
     const string WarpVertexShader = @"#version 300 es

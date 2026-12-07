@@ -108,8 +108,23 @@ internal static class DesktopLog
         return $"{BuildFlags.AppName} {BuildFlags.Version} ({(BuildFlags.Public ? "public" : "dev")} build, built {built})";
     }
 
-    public static string SystemLine() => $"Windows: {Environment.OSVersion}, {Environment.ProcessorCount} CPUs, "
+    public static string SystemLine() => $"{OsName()}: {Environment.OSVersion}, {Environment.ProcessorCount} CPUs, "
         + $"{(Environment.Is64BitProcess ? "x64" : "x86")}, .NET {Environment.Version}";
+
+    // Linux: the distribution's name and version (/etc/os-release PRETTY_NAME, "Linux Mint 22.1"), for a tester's report
+    static string OsName()
+    {
+        if (OperatingSystem.IsWindows()) return "Windows";
+        try
+        {
+            foreach (string line in File.ReadLines("/etc/os-release"))
+            {
+                if (line.StartsWith("PRETTY_NAME=", StringComparison.Ordinal)) return "Linux, " + line["PRETTY_NAME=".Length..].Trim('"');
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return "Linux";
+    }
 
     public static void Write(Log.Level level, string tag, string message)
     {

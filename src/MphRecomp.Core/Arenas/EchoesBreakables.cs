@@ -405,7 +405,7 @@ namespace MphRecomp.Arenas
 
     // Dark Water as MPH acid: 1 energy when a standing player's feet first go under a pool's surface, then every 4 MPH
     // ticks (8 steps) while they stay, invulnerability ignored (PlayerProcess's OnAcid rule)
-    public sealed class EchoesFluidEntity : EnemyInstanceEntity
+    public sealed class EchoesFluidEntity : EnemyInstanceEntity, PlayerEntity.IHurtFluid // (IHurtFluid: bots get out, PlayerAiHazard.cs)
     {
         readonly (Vector3 Min, Vector3 Max, float Surface)[] _pools;
         readonly bool[] _in = new bool[8]; // (8 players, P8)
@@ -439,6 +439,18 @@ namespace MphRecomp.Arenas
             foreach ((Vector3 min, Vector3 max, float surface) in _pools)
             {
                 if (c.X >= min.X && c.X <= max.X && c.Z >= min.Z && c.Z <= max.Z && feet < surface && feet > min.Y - 1) return true;
+            }
+            return false;
+        }
+
+        // (PlayerEntity.IHurtFluid, bots' hazard escape) as Process's rule: feet in a pool now, or a floor point in one
+        public bool HurtsPlayer(PlayerEntity player) => InPool(player);
+
+        public bool HurtsFloor(Vector3 floor)
+        {
+            foreach ((Vector3 min, Vector3 max, float surface) in _pools)
+            {
+                if (floor.X >= min.X && floor.X <= max.X && floor.Z >= min.Z && floor.Z <= max.Z && floor.Y < surface && floor.Y > min.Y - 1) return true;
             }
             return false;
         }

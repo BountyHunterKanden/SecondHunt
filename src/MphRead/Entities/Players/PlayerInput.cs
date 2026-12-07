@@ -869,6 +869,10 @@ namespace MphRead.Entities
                     {
                         Flags1 &= ~PlayerFlags1.UsedJump;
                     }
+                    // unimpl-controls: in the up/down code path, the game processes aim reset if that flag is off
+                    // unimpl-controls: the aim input disable flag is also checked by the game
+                    // recomp: under water in an Echoes arena an air press is the Gravity Boost's (PlayerEchoesMoves.cs)
+                    // recomp: map maker water: each press under water is a stroke up (PlayerEchoesMoves.cs SwimPress)
                     if (_jumpPadControlLockMin == 0 && (Controls.Jump.IsPressed || TouchJumpPressed)
                         && (!Flags1.TestFlag(PlayerFlags1.UsedJump) || HostSwimWater && EchoesSubmerged)
                         && !(HostEchoesMoves && EchoesMovesAirPress()) && !(HostSwimWater && SwimPress()))
@@ -2498,6 +2502,17 @@ namespace MphRead.Entities
             {
                 Vector3 position = Matrix.Vec3MultMtx4(Position, _standingEntCol.Inverse2);
                 Position = Matrix.Vec3MultMtx4(position, _standingEntCol.Transform);
+                // recomp (campaign): a standing biped has no gravity (_gravity 0 above), so the carry is all that keeps her on
+                // the platform, and its float round trip (last transform's inverse, then this one) can leave her a hair above
+                // the top. The sphere test skips a face the sphere ends past (CollisionDetection dot2 > radius), so she lost
+                // contact, hung over a platform moving down, got no carry and slid back until she fell onto it again (Docking
+                // Bay: off 8 of every 9 frames for ~17 frames, 1.56 u behind; Discord 2026-11-30 "standing on moving objects
+                // moves me a little", owner queue #14). One fx32 unit down keeps the contact; the push-out puts her back on
+                // the top. Matches and replays keep MPH's step. Tools -accuracy ride
+                if (_gravity == 0 && GameState.Mode == GameMode.SinglePlayer)
+                {
+                    Position = Position.AddY(-1 / 4096f);
+                }
             }
             if (!Flags1.TestFlag(PlayerFlags1.CollidingLateral))
             {

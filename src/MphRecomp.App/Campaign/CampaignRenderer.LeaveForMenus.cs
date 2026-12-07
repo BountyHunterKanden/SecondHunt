@@ -2,6 +2,16 @@ using MphRecomp.Frontend;
 
 namespace MphRecomp.App;
 
+// Leaving a game for the main menus as the app's launch does it (owner 2026-11-21: "i want to have everything instant
+// like the initial menu map loads when you load the game"). At launch the menus' arena background builds on a worker while
+// the app starts, so it's there with the title. Back from a game it began only once the menus were back, and the game's
+// last picture sat frozen 1-2 s meanwhile (Odin vc 744). So the moment the pause's "quit to the main menu?" YES is pressed
+// (PauseOverlay.QuitPressed), with ~0.3 s of YES's flash still to run before QuitToMenu:
+//   that frame's picture is kept (a GPU copy, LeaveCapture); the next frame the game's scene goes (Shutdown: MphRead is one
+//   scene at a time) and the arena's build starts on a worker (MenuArenaBackdrop.BeginEarly); the pause menu goes on
+//   drawing over the kept picture until its flash ends and QuitToMenu fires; the menus' first frame takes the build.
+// Offline games only (a LAN / online game's session keeps running until its activity goes), and only when the host says
+// leaving goes to the main menus (LeavesToMenus: not First Hunt's own menus, not the map maker).
 internal sealed partial class CampaignRenderer
 {
     // the host's: leaving this game opens the main menus (Android CampaignActivity, SecondHunt.Desktop StartGame)

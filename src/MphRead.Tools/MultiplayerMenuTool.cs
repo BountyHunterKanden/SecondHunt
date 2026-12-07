@@ -892,17 +892,25 @@ namespace MphRead
             Check(l.WirelessWins == 1 && l.LocalMatches == 2 && l.WirelessWinStreak == 0 && l.WirelessBestWinStreak == 1
                 && l.WirelessKillStreak == 3 && l.WirelessBestKillStreak == 3 && l.FavoriteWeapon == 0,
                 "a loss: the win streak ends; the kill streak runs on across matches (1 + 2 = 3); power beam takes over (3 > 2)");
-            // rank: a level-0 player beating a level-2 human gains 7, losing to a level-0 human loses 1, a teammate or bot nothing
+            // rank: LAN moves it as vanilla, also once a hub keeps the rank (owner 2026-12-03 "I want to have it be whatever vanilla
+            // mph is for now", replacing 11-28's "Online only"; the hub gets the change: docs/PROFILE_SYNC.md Phase 3)
             l.AfterMatch(M(0, false, Human(Hunter.Trace, 1, 2), Bot(Hunter.Spire, 2)), null);
-            Check(l.RankPoints == 7, $"beat a level-2 human: +7 ({l.RankPoints})");
-            l.AfterMatch(M(1, false, Human(Hunter.Trace, 0, 0)), null);
-            Check(l.RankPoints == 6, $"lost to a level-0 human: -1 ({l.RankPoints})");
+            Check(l.RankPoints == 7 && l.WirelessWins == 2, $"a LAN win over a level-2 human, no server rank: +7 ({l.RankPoints})");
+            (l.RankPoints, l.RankLevel, l.ServerRankAt) = (0, 0, DateTime.UtcNow);
+            l.AfterMatch(M(0, false, Human(Hunter.Trace, 1, 2), Bot(Hunter.Spire, 2)), null);
+            Check(l.RankPoints == 7 && l.WirelessWins == 3, $"the same once a hub keeps the rank: +7 ({l.RankPoints})");
+            l.RankPoints = 0;
             l.AfterMatch(new HunterLicense.MatchRecord(true, GameMode.BattleTeams, 95, 60, Hunter.Kanden, 0, true, 0,
                 new[] { Human(Hunter.Trace, 0, 0, team: 0), Human(Hunter.Sylux, 1, 4, team: 1) }), null);
-            Check(l.RankPoints == 21 && l.OnlineMatches == 1 && l.WifiWins == 1 && l.ArenaOpen(119),
+            Check(l.RankPoints == 15 && l.OnlineMatches == 1 && l.WifiWins == 1 && l.ArenaOpen(119),
                 $"a Wi-Fi team win: the teammate skipped, beat a legendary: +15 ({l.RankPoints}); Stasis Bunker opens");
+            // a level-0 player beating a level-2 human gains 7, losing to a level-0 human loses 1, a bot nothing
+            l.AfterMatch(M(0, true, Human(Hunter.Trace, 1, 2), Bot(Hunter.Spire, 2)), null);
+            Check(l.RankPoints == 22, $"beat a level-2 human online: +7 ({l.RankPoints})");
+            l.AfterMatch(M(1, true, Human(Hunter.Trace, 0, 0)), null);
+            Check(l.RankPoints == 21, $"lost to a level-0 human online: -1 ({l.RankPoints})");
             l.RankPoints = 840;
-            l.AfterMatch(M(0, false, Human(Hunter.Trace, 1, 4)), null);
+            l.AfterMatch(M(0, true, Human(Hunter.Trace, 1, 4)), null);
             Check(l.RankPoints == 850 && l.RankLevel == 4, $"points stop at 850, level 4 from 750 ({l.RankPoints}, level {l.RankLevel})");
             // the hunter of choice can be a character (owner 2026-11-07), counted as a hunter is: most own matches, the one
             // just played keeping a tie; a character's matches never count as its base hunter's, FavoriteHunter included (owner 11-18)
@@ -1216,6 +1224,17 @@ namespace MphRead
             Seats("three bots confirmed", true, true, true);
             if (Environment.GetEnvironmentVariable("MP_DUMP") == "1") DumpPage(s);
             LanShot(s, "lobby_full"); // (P8: MP_SHOTS=1, the 4-seat lobby for the 5-8 seat mockups)
+            if (teamPlay)
+            {
+                // issue 18 (12-03): TEAM steps orange, green, blue, purple; seats 2 and 3 on to blue and purple (DS touch
+                // px of their team pieces), then back round to orange and green
+                Go((156, 146), (156, 146), (212, 62), (212, 62));
+                Run(30);
+                if (Environment.GetEnvironmentVariable("MP_DUMP") == "1") DumpPage(s);
+                LanShot(s, "lobby_teams4");
+                Go((156, 146), (156, 146), (212, 62), (212, 62));
+                Run(30);
+            }
             Go(stars[2], stars[2], stars[1]);
             Run(30);
             Seats("stars stepped", true, true, true);
@@ -1332,6 +1351,9 @@ namespace MphRead
             taps.AddRange(new[] { (ok, 212, 173), (ok + 40, 26, 134), (ok + 60, 70, 77) });
             for (int i = 0; i < bots; i++) taps.Add((ok + 100 + 20 * i, 223, 170)); // ADD BOT
             taps.AddRange(new[] { (ok + 200, 98, 139), (ok + 210, 154, 63), (ok + 220, 212, 139), (ok + 260, 195, 41) });
+            // MP_TEAM4=1 (issue 18, 12-03): seats 2 and 3's TEAM twice each, on to blue and purple (4 teams of one)
+            if (teams && Environment.GetEnvironmentVariable("MP_TEAM4") == "1")
+                taps.AddRange(new[] { (ok + 230, 156, 146), (ok + 236, 156, 146), (ok + 242, 212, 62), (ok + 248, 212, 62) });
             string? setup = null;
             FrontendSession menus = FrontendSession.Load(Paths.FileSystem);
             menus.Log = msg => { if (msg.StartsWith("multiplayer")) Console.WriteLine($"{menus.Frame}: {msg}"); };

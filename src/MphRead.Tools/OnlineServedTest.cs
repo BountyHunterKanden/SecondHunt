@@ -51,6 +51,7 @@ namespace MphRead
             string Args(int i, string game) => $"\"{dll}\" -onlinejoin server={uri} index={i} hunter={JoinerHunters[(i - 1) % JoinerHunters.Length]} "
                 + $"time={o.Time.ToString(CultureInfo.InvariantCulture)} leave={(i == o.Players ? o.Leave : 0).ToString(CultureInfo.InvariantCulture)}"
                 + (i == 1 ? $" owner={o.Players} bots={o.Bots} level={o.Level} mode=\"{o.Mode}\" arena=\"{o.Arena}\"" : $" game={game}")
+                + (o.Maps != null ? $" maps=\"{(i == 1 ? o.Maps : Path.Combine(o.Maps, "guest" + i))}\"" : "")
                 + (o.Loss > 0 ? $" loss={(o.Loss * 100).ToString(CultureInfo.InvariantCulture)}" : "")
                 + (o.Jitter > 0 ? $" jitter={o.Jitter}" : "")
                 + (o.Replays != false ? " replays=1" + (o.Live == false ? " live=0" : "") : "")
@@ -128,14 +129,32 @@ namespace MphRead
             return game;
         }
 
+        // 9.3 S1 maps=: this joiner's map link, as the app's (MapShareLink.Default follows OnlineMatch.Current, which a
+        // tool joiner has none of)
+        private static MphRecomp.Arenas.Editor.MapShareLink? s_mapLink;
+
+        private static Timer StartMapLink(NetMatchSession net)
+        {
+            var link = new MphRecomp.Arenas.Editor.MapShareLink(() => net, MphRecomp.Arenas.Editor.MapShareLink.LobbyArena,
+                MphRecomp.Arenas.Editor.MapShare.Has, (bytes, token) => MphRecomp.Arenas.Editor.MapShare.Store(bytes, token),
+                MphRecomp.Arenas.Editor.MapShare.Bytes, MphRecomp.Arenas.Editor.MapShareLink.AddArena, MphRecomp.Arenas.Editor.MapShare.Title,
+                MphRecomp.Arenas.Editor.MapShare.Learn, MphRecomp.Arenas.Editor.MapShare.PackMissing, MphRecomp.Arenas.Editor.MapShare.PackBytes,
+                MphRecomp.Arenas.Editor.MapShare.StorePack);
+            s_mapLink = link;
+            return new Timer(_ => link.Tick(), null, MphRecomp.Arenas.Editor.MapShareLink.TickMs, MphRecomp.Arenas.Editor.MapShareLink.TickMs);
+        }
+
         // the owner's lobby: its rules and bots (one SETTINGS), then START once owner= players are in (90 s at most)
         private static bool OwnerSetup(Options o, NetMatchSession net)
         {
             GameMode mode = Enum.Parse<GameMode>(o.Mode.Replace(" ", ""), ignoreCase: true);
-            MatchSettings rules = MatchSettings.Quick(mode, MatchArenas.Find(o.Arena)!.Name, Hunter.Samus, o.Bots, o.Level);
+            // (9.3 S1: a custom map is its SHMAP_ token)
+            string arena = MphRecomp.Arenas.Editor.MapShare.IsToken(o.Arena) ? o.Arena : MatchArenas.Find(o.Arena)!.Name;
+            MatchSettings rules = MatchSettings.Quick(mode, arena, Hunter.Samus, o.Bots, o.Level);
             rules.TimeLimitSeconds = o.Time;
             var clock = Stopwatch.StartNew();
             bool sent = false;
+            string? lastWait = null;
             while (clock.ElapsedMilliseconds < 90000)
             {
                 MatchSettings? lobby = net.OwnerLobby();
@@ -148,6 +167,34 @@ namespace MphRead
                     && lobby.Players.Count(p => p.Bot) == Math.Min(o.Bots, MatchSettings.MaxSeats - o.Owner)
                     && lobby.Mode == mode && lobby.TimeLimitSeconds == o.Time)
                 {
+                    // 9.3 S1: as the app's START (OnlineMenus.TryStart): wait while the match host says someone (or itself)
+                    // still gets the custom map
+                    if (MphRecomp.Arenas.Editor.MapShare.IsToken(arena)
+                        && s_mapLink?.ServedLacking(arena) is { Count: > 0 } lacking)
+                    {
+                        string wait = MphRecomp.Arenas.Editor.MapShareLink.WaitText(arena, lacking, s_mapLink)?.Replace('\n', ' ') ?? "";
+                        if (wait != lastWait) Console.WriteLine($"joiner {o.Index}: START waits: {wait}");
+                        lastWait = wait;
+                        if (s_mapLink.ServedRefusal(arena) != null) return false;
+                        Thread.Sleep(50);
+                        continue;
+                    }
+                    // teams= (issue 18, 12-03): the owner's TEAM on each seat (OwnerEdit), START once the lobby shows them
+                    if (o.Teams != null && Enumerable.Range(0, Math.Min(o.Teams.Length, lobby.Players.Count))
+                        .Any(i => lobby.TeamAssignment()[i] != o.Teams[i]))
+                    {
+                        if (clock.ElapsedMilliseconds % 1000 < 60)
+                        {
+                            // (one seat per round, as the app's TEAM presses: each owner edit sends the whole lobby it has)
+                            int[] now = lobby.TeamAssignment();
+                            int seat = Enumerable.Range(0, Math.Min(o.Teams.Length, lobby.Players.Count)).First(i => now[i] != o.Teams[i]);
+                            net.SetTeam(seat, o.Teams[seat]);
+                            if (clock.ElapsedMilliseconds % 5000 < 60) Console.WriteLine($"joiner {o.Index}: teams now {string.Join(",", lobby.TeamAssignment())} (set {string.Join(",", lobby.Players.Select(p => p.Team))}), asking {string.Join(",", o.Teams)}");
+                        }
+                        Thread.Sleep(50);
+                        continue;
+                    }
+                    if (o.Teams != null) Console.WriteLine($"joiner {o.Index}: teams {string.Join(",", lobby.TeamAssignment())}");
                     Console.WriteLine($"joiner {o.Index}: lobby ready ({lobby.Players.Count} seats: "
                         + string.Join(", ", lobby.Players.Select(p => $"{p.Hunter}{(p.Bot ? $" bot{p.BotLevel}" : "")}")) + "), START");
                     net.SendStart();

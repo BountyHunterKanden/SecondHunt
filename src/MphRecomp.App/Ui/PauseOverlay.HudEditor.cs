@@ -23,28 +23,34 @@ internal sealed partial class PauseOverlay
             return;
         }
         HudLayout layout = HudHost;
-        _hudEditor = new HudEditor(layout, _session.DrawList.Textures, save =>
+        _hudEditor = new HudEditor(layout, _session.DrawList.Textures, Settings, CampaignRenderer.ApplyHudView, () =>
         {
-            if (save)
-            {
-                RecompSettings settings = Settings;
-                if (layout.Edits.Count == 0) settings.HudLayouts.Remove(HudLayout.AllProfile);
-                else settings.HudLayouts[HudLayout.AllProfile] = HudLayout.Clone(layout.Edits);
-                settings.Save(_settingsPath);
-                Log.Info("MPHHud", "saved " + layout.Edits.Count + " HUD edit(s)");
-            }
+            RecompSettings settings = Settings;
+            layout.SaveTo(settings);
+            settings.Save(_settingsPath);
+            Log.Info("MPHHud", "saved " + layout.Edits.Count + " HUD edit(s)");
+        }, () =>
+        {
             _hudEditor = null;
             _last = _clock.Elapsed.TotalSeconds; // (no jump in the menu's animations)
         });
     }
 
-    // the pause closed under the editor (the host resumed): its changes are dropped, as CANCEL would
+    // a dev test (CampaignRenderer.HudReticle.cs MPH_DEV_HUDEDIT): the editor at once, the reticle picked, on its RETICLE page if asked
+    public void DevOpenHudEditor(string what)
+    {
+        if (!IsOpen || _hudEditor != null) return;
+        OpenHudEditor();
+        _hudEditor?.DevPick(what);
+    }
+
+    // the pause closed under the editor (the host resumed): its unsaved changes are dropped, as EXIT would
     void EndHudEditor()
     {
         if (_hudEditor == null) return;
         HudEditor editor = _hudEditor;
         _hudEditor = null;
-        editor.Press(MenuKeys.B);
+        editor.Abandon();
     }
 
     void DrawHudEditor(int width, int height) => _hudEditor?.Draw(_drawer, width, height);

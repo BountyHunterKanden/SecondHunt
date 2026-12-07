@@ -59,6 +59,8 @@ namespace MphRecomp.Multiplayer
             ((0.85f, 0.80f, 0.16f), (0.75f, 0.40f, 0.38f), (0.95f, 1.00f, 0.25f), (0.15f, 0.38f, 0.72f)),   // 6th lemon (gold read as the Varia's own), rose, yellow, blue helmet
             ((0.22f, 0.62f, 0.18f), (0.56f, 0.37f, 0.70f), (1.00f, 0.08f, 0.30f), (0.62f, 0.12f, 0.30f)),   // 7th green, violet, red, magenta-crimson helmet
             ((0.11f, 0.12f, 0.13f), (0.78f, 0.70f, 0.40f), (0.10f, 1.00f, 0.08f), (0.55f, 0.08f, 0.05f)),   // 8th black, tan-gold, green, red helmet
+            ((0.06f, 0.25f, 0.70f), (0.42f, 0.52f, 0.66f), (0.20f, 0.80f, 1.00f), (0.02f, 0.08f, 0.30f)),   // team blue (3rd team, 2026-12-03): deep blue, steel grey, cyan, dark blue
+            ((0.70f, 0.08f, 0.40f), (0.64f, 0.48f, 0.56f), (1.00f, 0.35f, 0.78f), (0.30f, 0.03f, 0.16f)),   // team pink (4th team, 2026-12-05, was purple): deep magenta, grey-rose, pink, dark magenta
         };
 
         // The Fusion Suit follows its disc palettes' rule (body, torso/trim and helmet three different hues, the helmet the
@@ -73,6 +75,8 @@ namespace MphRecomp.Multiplayer
             ((0.85f, 0.80f, 0.16f), (0.45f, 0.20f, 0.62f), (0.95f, 1.00f, 0.25f), (0.12f, 0.45f, 0.85f)),   // 6th lemon body, violet torso, blue helmet
             ((0.22f, 0.62f, 0.18f), (0.85f, 0.62f, 0.18f), (1.00f, 0.08f, 0.30f), (0.85f, 0.12f, 0.40f)),   // 7th green body, gold torso, crimson helmet
             ((0.11f, 0.12f, 0.13f), (0.78f, 0.62f, 0.20f), (0.10f, 1.00f, 0.08f), (0.75f, 0.08f, 0.05f)),   // 8th black body, gold torso, red helmet
+            ((0.08f, 0.30f, 0.78f), (0.18f, 0.20f, 0.24f), (0.20f, 0.80f, 1.00f), (0.95f, 0.75f, 0.15f)),   // team blue: blue body, dark torso, yellow helmet
+            ((0.78f, 0.12f, 0.48f), (0.20f, 0.18f, 0.22f), (1.00f, 0.35f, 0.78f), (0.15f, 0.70f, 0.65f)),   // team pink (2026-12-05, was purple): magenta body, dark torso, teal helmet
         };
 
         const float Strength = 0.95f;

@@ -31,6 +31,10 @@ internal sealed class CharacterPictureRender
     Task<CampaignSuit?>? _load;
     Task<(byte[] Full, byte[] Head)>? _standin;
     CampaignSuit? _model;
+    // Limoki's low-poly Trooper (job.StandinTrooper): her body loaded on a worker with its idle pose's box, then drawn here
+    Task<(CampaignRetroBody?, (Vector3 Min, Vector3 Max)?)>? _trooperLoad;
+    CampaignRetroBody? _trooper;
+    (Vector3 Min, Vector3 Max) _trooperBox;
     readonly System.Diagnostics.Stopwatch _clock = new();
 
     // GL thread, every frame the menus are up
@@ -43,6 +47,12 @@ internal sealed class CharacterPictureRender
                 if (!CharacterPictures.TryTake(out CharacterPictureJob job)) return;
                 _job = job;
                 _clock.Restart();
+                if (job.StandinTrooper != LookAlikes.Look.None)
+                {
+                    LookAlikes.Look look = job.StandinTrooper;
+                    _trooperLoad = Task.Run(() => LoadTrooper(look));
+                    return;
+                }
                 if (job.DsModel != null)
                 {
                     Model? cm = ColourModel(job, out int rc);
@@ -69,6 +79,11 @@ internal sealed class CharacterPictureRender
                 }
                 Model rig = CampaignSuit.HunterModel(job.Rig); // (GL thread only)
                 _load = Task.Run(() => CampaignSuit.TryLoad(job.HdRoot, job.Skin, rig, asBuilt: false));
+                return;
+            }
+            if (_trooperLoad != null || _trooper != null)
+            {
+                StepTrooper(screenW, screenH);
                 return;
             }
             if (_standin != null)
@@ -125,6 +140,8 @@ internal sealed class CharacterPictureRender
             Log.Error(Tag, "character picture failed (the icon's rim stays): " + ex);
             _model?.DeleteGl();
             _model = null;
+            _trooper?.DeleteGl();
+            _trooper = null;
             End(false);
         }
     }
@@ -135,7 +152,107 @@ internal sealed class CharacterPictureRender
         _job = null;
         _load = null;
         _standin = null;
+        _trooperLoad = null;
     }
+
+    // a worker: her body in a look's paint (Plasma: her own red) and its idle pose's box; null body = nothing to draw
+    static (CampaignRetroBody?, (Vector3 Min, Vector3 Max)?) LoadTrooper(LookAlikes.Look look)
+    {
+        string? dir = MphRecomp.Multiplayer.TrooperStandin.Folder(AppPlatform.CacheDir);
+        if (dir == null)
+        {
+            Log.Warn(Tag, "character picture: trooper stand-in missing: " + MphRecomp.Multiplayer.TrooperStandin.LastMessage);
+            return (null, null);
+        }
+        CampaignRetroBody? body = CampaignRetroBody.TryLoadShipped(dir, "picture:" + look,
+            look == LookAlikes.Look.PlasmaTrooper ? null : (name, px) => MphRecomp.Multiplayer.TrooperStandin.Repaint(look, name, px));
+        return body == null ? (null, null) : (body, body.StillBox());
+    }
+
+    // GL thread: her pictures, framed as the stand-ins' (StandinPictures.Render: the whole height from the HD pictures'
+    // side, the head close-up on her head joint), in the seat colour's tint for a copy (as MatchSkins tints a copy's body)
+    void StepTrooper(int screenW, int screenH)
+    {
+        CharacterPictureJob job = _job!;
+        if (_trooperLoad != null)
+        {
+            if (!_trooperLoad.IsCompleted) return;
+            (CampaignRetroBody? loaded, (Vector3 Min, Vector3 Max)? box) = _trooperLoad.Result;
+            _trooperLoad = null;
+            if (loaded == null || box == null)
+            {
+                Log.Info(Tag, $"character picture: {job.Key}: no trooper stand-in to draw");
+                End(false);
+                return;
+            }
+            (_trooper, _trooperBox) = (loaded, box.Value);
+        }
+        CampaignRetroBody body = _trooper!;
+        if (body.Failed)
+        {
+            _trooper = null;
+            End(false);
+            return;
+        }
+        if (!body.Warm(4)) return;
+        if (job.Copy > 0)
+        {
+            LookAlikes.Variant v = CharacterPictures.VariantOf(job.Copy);
+            body.SeatTint = LookAlikes.BodyTint(false, v) is { } t ? new Vector4(t.R, t.G, t.B, t.W) : Vector4.Zero;
+            var l = LookAlikes.BodyLight(false, v);
+            body.SeatTint2 = new Vector4(l.R, l.G, l.B, -1);
+        }
+        _recipe ??= MenuSamus.Load();
+        float fovY = _recipe.FovY, tan = MathF.Tan(fovY * MathF.PI / 360f);
+        (Vector3 min, Vector3 max) = _trooperBox;
+        // the full body from the HD pictures' side (in front, a little to its right: -1.6, 0.02, -5.4 for a body facing -Z;
+        // her model faces +Z, checked on the PC by a turn round her: the chest bone points aside in her ready stance)
+        Vector3 mid = (min + max) / 2, facing = Vector3.UnitZ, side = Vector3.Cross(Vector3.UnitY, facing);
+        float aspect = CharacterPictures.FullW / (float)CharacterPictures.FullH;
+        Vector3 dir = (facing * 5.4f + side * 1.6f + Vector3.UnitY * 0.02f).Normalized();
+        Vector3 right = Vector3.Cross(-dir, Vector3.UnitY).Normalized(), up = Vector3.Cross(right, -dir);
+        Vector3 target = mid;
+        float half = MathF.Max(max.Y - min.Y, MathF.Max(max.X - min.X, max.Z - min.Z) / aspect) / 2 * TrooperFill;
+        if (body.StillSpan(right, up) is (float r0, float r1, float u0, float u1))
+        {
+            // her whole height; her blade, held out to the side, may run off the edge (all of it would leave her small):
+            // her chest as near the middle as the frame allows, no empty strip on either side
+            half = MathF.Max((u1 - u0) / 2, (r1 - r0) / 2 / aspect * TrooperBlade) * TrooperFill;
+            float w = half * aspect, chest = body.StillJoint("chest") is { } c ? Vector3.Dot(c, right) : (r0 + r1) / 2;
+            float rc = w * 2 >= r1 - r0 ? (r0 + r1) / 2 : Math.Clamp(chest, r0 + w, r1 - w);
+            target = right * rc + up * ((u0 + u1) / 2) + dir * Vector3.Dot(mid, dir);
+        }
+        byte[]? full = RenderWith((v, p) => body.DrawStill(v, p), target + dir * (half / tan), target, fovY, CharacterPictures.FullW, CharacterPictures.FullH);
+        byte[]? head = null;
+        if (full != null && body.StillBoneBox("head") is (Vector3 hMin, Vector3 hMax))
+        {
+            // the head bone carries her face plate and the top of her shoulders: its upper part, her crest in frame
+            Vector3 hSize = hMax - hMin, center = (hMin + hMax) / 2 + Vector3.UnitY * hSize.Y * TrooperHeadRise;
+            float radius = MathF.Max(hSize.X, MathF.Max(hSize.Y, hSize.Z)) / 2 * TrooperHead;
+            (Vector3 eye, Vector3 headAt) = CharacterPictures.HeadCamera(center, facing, radius, fovY);
+            Log.Info(Tag, $"character picture: {job.Key}: box {min} .. {max}, head {hMin} .. {hMax}, radius {radius:0.###}, full half {half:0.###}");
+            head = RenderWith((v, p) => body.DrawStill(v, p), eye, headAt, fovY, CharacterPictures.HeadW, CharacterPictures.HeadH);
+        }
+        body.DeleteGl();
+        _trooper = null;
+        GLES30.GlViewport(0, 0, screenW, screenH);
+        if (full == null || head == null)
+        {
+            End(false);
+            return;
+        }
+        CharacterPictures.Lift(full);
+        CharacterPictures.Lift(head);
+        Log.Info(Tag, $"character picture: {job.Key} (trooper stand-in) drawn in {_clock.ElapsedMilliseconds} ms");
+        _job = null;
+        Task.Run(() => CharacterPictures.Finished(job, Write(job, full, head)));
+    }
+
+    // her framing, by eye on the PC against the HD troopers' pictures
+    const float TrooperFill = 1.08f; // the full picture: her height and a little room
+    const float TrooperBlade = 0.7f; // the share of her width (blade out) the full picture keeps in when that's wider than her height
+    const float TrooperHead = 1.25f; // the head close-up's radius over her head bone's own half size
+    const float TrooperHeadRise = 0.2f; // the close-up's middle above her head bone's, a share of its height (its crest)
 
     // a colour job's DS body: a private copy of the model with that colour's recolour built on (LookAlikes' set for a
     // stand-in's look, HunterColours' 5th-8th for a vanilla hunter; MPH's own 1st-4th are its recolours 0-3), or null
@@ -199,6 +316,10 @@ internal sealed class CharacterPictureRender
     }
 
     static byte[]? Render(CampaignSuit model, MenuSamus recipe, Vector3 eye, Vector3 target, int w, int h, string[] hide, string[] opaque)
+        => RenderWith((view, proj) => model.DrawStill(recipe.Clip, recipe.Frame, view, proj, hide, opaque), eye, target, recipe.FovY, w, h);
+
+    // draw(view, proj) into a multisampled w x h picture on a clear background, read back top row first; null: it failed
+    static byte[]? RenderWith(Func<Matrix4, Matrix4, bool> draw, Vector3 eye, Vector3 target, float fovY, int w, int h)
     {
         var ids = new int[2];
         GLES30.GlGenFramebuffers(2, ids, 0);
@@ -225,8 +346,8 @@ internal sealed class CharacterPictureRender
             GLES30.GlClear(GLES30.GlColorBufferBit | GLES30.GlDepthBufferBit);
             GLES30.GlEnable(GLES30.GlDepthTest);
             Matrix4 view = Matrix4.LookAt(eye, target, Vector3.UnitY);
-            Matrix4 proj = Matrix4.CreatePerspectiveFieldOfView(recipe.FovY * MathF.PI / 180f, w / (float)h, 0.05f, 100f);
-            bool drawn = model.DrawStill(recipe.Clip, recipe.Frame, view, proj, hide, opaque);
+            Matrix4 proj = Matrix4.CreatePerspectiveFieldOfView(fovY * MathF.PI / 180f, w / (float)h, 0.05f, 100f);
+            bool drawn = draw(view, proj);
             GLES30.GlDisable(GLES30.GlDepthTest);
             GLES30.GlDisable(GLES30.GlBlend);
             GLES30.GlDepthMask(true);

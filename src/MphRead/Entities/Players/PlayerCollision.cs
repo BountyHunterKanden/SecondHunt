@@ -20,6 +20,8 @@ namespace MphRead.Entities
         // campaign Sylux: last step's ceiling test with the ride spring's lift added (the ball rests on the floor under it)
         private bool _altSpringCeiling = false;
         public static bool AltNarrowOff { get; set; } = Environment.GetEnvironmentVariable("ALTNARROW_OFF") == "1";
+        // recomp (dev): turns off the campaign Spire wedge rule (ClimbWedged) to compare without it
+        public static bool ClimbWedgeOff { get; set; } = Environment.GetEnvironmentVariable("CLIMBWEDGE_OFF") == "1";
 
         // the narrow ball's reach along a direction with height ny: sqrt(a^2 (1 - ny^2) + b^2 ny^2), a = a hair under Samus's
         // ball radius (Ice Hive's tunnel lip is 0.99 wide: at Samus's 1.0 the ball wedged between lip and back wall and crept up
@@ -619,8 +621,13 @@ namespace MphRead.Entities
                 {
                     continue;
                 }
-                float dot1 = Vector3.Dot(Position, forceField.Plane.Xyz) - forceField.Plane.W;
-                float dot2 = Vector3.Dot(PrevPosition, forceField.Plane.Xyz) - forceField.Plane.W;
+                // which side of the field the ball is on is judged from the ball's centre, not the alt form's origin.
+                // Samus's ball centre is her origin (AltColYPos 0), so vanilla never differed; Trace's origin is 0.75 below
+                // her centre (Noxus 0.5, Weavel 0.4, Kanden 0.15), so on Fault Line's floor barrier over the chasm (a
+                // horizontal field) her origin read as under it and the push sent the ball down through (Discord 12-01).
+                float sideY = IsAltForm ? Fixed.ToFloat(Values.AltColYPos) : 0;
+                float dot1 = Vector3.Dot(Position.AddY(sideY), forceField.Plane.Xyz) - forceField.Plane.W;
+                float dot2 = Vector3.Dot(PrevPosition.AddY(sideY), forceField.Plane.Xyz) - forceField.Plane.W;
                 if (dot1 < 1 && dot1 > -1 || dot2 < 1 && dot2 > -1)
                 {
                     Vector3 between = Volume.SpherePosition - forceField.Position;
@@ -638,7 +645,9 @@ namespace MphRead.Entities
                         {
                             ffResult.Plane *= -1;
                         }
+                        _forceFieldHit = true;
                         HandleCollision(ffResult);
+                        _forceFieldHit = false;
                     }
                 }
             }
@@ -666,6 +675,53 @@ namespace MphRead.Entities
         }
 
         private float _climbTouchLift = 0; // recomp: CheckCollision, HandleCollision
+
+        // recomp (campaign): the last upright wall the Spire ball's spikes touched and the step they did, and the wedge's axis
+        // and last step (NoteClimbWall, ClimbWedged)
+        private Vector3 _climbWallNormal;
+        private ulong _climbWallFrame;
+        private bool _climbWallSet;
+        private Vector3 _climbWedgeAxis;
+        private ulong _climbWedgeUntil;
+        private bool _climbWedgeSet;
+        private const int ClimbWedgeSteps = 8;
+
+        // recomp (campaign, owner 2026-12-04): a slot narrower than the Spire ball's spikes reach (Piston Cave's glass
+        // piston row, 1.36 between its walls, UNIT1_C5 ~17.3,y,-44.1) let the spikes touch both walls on alternate steps,
+        // and each touch lifted the ball, so it rose with no input and hung in the air ("launching spire upward into the
+        // air where he kind of slowly floats", player report + log, 0.5.3). Spikes touching upright walls facing opposite
+        // ways within a few steps of each other mark a wedge, and while it lasts neither of those walls lifts the ball; the
+        // spikes still push it off both. One wall, corners and floors climb as before. Matches and replays keep MPH's
+        // climb. Tools -spireclimbtest wedge
+        private void NoteClimbWall(Vector3 normal)
+        {
+            if (GameState.Mode != GameMode.SinglePlayer || MathF.Abs(normal.Y) >= 0.1f)
+            {
+                return;
+            }
+            var n = new Vector3(normal.X, 0, normal.Z).Normalized();
+            ulong frame = (ulong)_scene.FrameCount;
+            if (_climbWallSet && frame - _climbWallFrame <= ClimbWedgeSteps && Vector3.Dot(n, _climbWallNormal) < -0.9f)
+            {
+                _climbWedgeAxis = n;
+                _climbWedgeUntil = frame + ClimbWedgeSteps;
+                _climbWedgeSet = true;
+            }
+            _climbWallNormal = n;
+            _climbWallFrame = frame;
+            _climbWallSet = true;
+        }
+
+        private bool ClimbWedged(Vector3 normal)
+        {
+            if (!_climbWedgeSet || ClimbWedgeOff || GameState.Mode != GameMode.SinglePlayer || MathF.Abs(normal.Y) >= 0.1f
+                || (ulong)_scene.FrameCount > _climbWedgeUntil)
+            {
+                return false;
+            }
+            var n = new Vector3(normal.X, 0, normal.Z).Normalized();
+            return MathF.Abs(Vector3.Dot(n, _climbWedgeAxis)) > 0.9f;
+        }
 
         // recomp: in an Echoes arena a face a player can't stand on: steeper than MPH's 0.5 floor slope but not a wall, or
         // (Prime's rule) below a 0.85 slope without Echoes' floor material (CollisionFlags.Bit12, EchoesArena's import).
@@ -712,6 +768,7 @@ namespace MphRead.Entities
         // on every room load (Core EchoesMovement.Extra): off in public builds for now, on the match host, and for Tools -weavelmorphtest off
         private const float CeilingPushMax = 0.85f;
         public static bool HostCeilingPushCap = true;
+        private bool _forceFieldHit; // HandleCollision is running for a force field (the loop in CheckCollision)
 
         public void HandleCollision(CollisionResult result)
         {
@@ -1080,8 +1137,12 @@ namespace MphRead.Entities
                     {
                         factor = 0.5f / 2; // todo: FPS stuff
                     }
-                    else if (normal.Y < 0 && !IsAltForm)
+                    else if (normal.Y < 0 && !IsAltForm && !_forceFieldHit)
                     {
+                        // recomp: not under a force field. Its side test only starts once the origin is within 1 of
+                        // it, so a biped jumping at a horizontal field's edge meets it with the head already 0.7+ in, and 4x
+                        // that sent Trace 3.2 down through the floor (Discord 12-03, Subterranean's #37, -tracefaultline
+                        // ledge). A field gets vanilla's whole (1x) push-out, which leaves the head at its plane
                         factor = 2 * 2; // todo: FPS stuff
                     }
                     float push = depth * factor;
@@ -1185,6 +1246,7 @@ namespace MphRead.Entities
                         {
                             Debug.Assert(vec != position);
                             v164 = true;
+                            NoteClimbWall(result.Plane.Xyz);
                             position += result.Plane.Xyz * dot;
                             vec = new Vector3(position.X - vec.X, 0, position.Z - vec.Z).Normalized();
                             vec.X *= dot / 4;
@@ -1192,7 +1254,7 @@ namespace MphRead.Entities
                             vec.X *= _hSpeedMag + 0.1f;
                             vec.Z *= _hSpeedMag + 0.1f;
                             Speed += vec;
-                            if (result.Plane.Y > Fixed.ToFloat(-357) && (climbTouch || Speed.Y < capY))
+                            if (result.Plane.Y > Fixed.ToFloat(-357) && (climbTouch || Speed.Y < capY) && !ClimbWedged(result.Plane.Xyz))
                             {
                                 v166 = true;
                                 float yFactor = _hSpeedMag;

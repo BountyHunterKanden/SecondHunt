@@ -600,7 +600,7 @@ namespace MphRecomp.Frontend
             return ContentKeys.Display(cat, key).ToLowerInvariant();
         }
 
-        private static string HubName(string name, int tag) => StreamerPrivacy.Display(name, tag).ToLowerInvariant();
+        private static string HubName(string name, int tag) => StreamerPrivacy.Display(name, tag);
 
         // the empty states' two lines (as DrawFriends')
         private void HubNote(string first, string second, float x, float y, int tag)
@@ -774,33 +774,8 @@ namespace MphRecomp.Frontend
             if (_hubIconsMissing || beam < 0 && !blaster) return null;
             try
             {
-                return _drawMenu!.Widgets.Textures.GetOrAdd("hub weapon " + key, () =>
-                {
-                    MphRead.Hud.HudObject obj = MphRead.Hud.HudInfo.GetHudObject("_archives/localSylux/hud_weaponicon.bin");
-                    int w = obj.Width, h = obj.Height;
-                    IReadOnlyList<byte> tiled;
-                    IReadOnlyList<MphRead.ColorRgba> palette = obj.PaletteData;
-                    if (blaster) (tiled, palette) = MphRead.Entities.PlayerEntity.PirateBlasterWeaponIcon(obj);
-                    else
-                    {
-                        int image = beam < obj.AnimParams.Count ? obj.AnimParams[beam].ImageIndex : 0;
-                        tiled = obj.CharacterData.Skip(image * w * h).Take(w * h).ToArray();
-                    }
-                    byte[] idx = HudPortraits.Linear(tiled, w, h);
-                    const int s = 4;
-                    var px = new byte[w * s * h * s * 4];
-                    for (int y = 0; y < h * s; y++)
-                    {
-                        for (int x = 0; x < w * s; x++)
-                        {
-                            byte i = idx[y / s * w + x / s];
-                            if (i == 0 || i >= palette.Count) continue;
-                            int o = (y * w * s + x) * 4;
-                            px[o] = palette[i].Red; px[o + 1] = palette[i].Green; px[o + 2] = palette[i].Blue; px[o + 3] = 255;
-                        }
-                    }
-                    return (w * s, h * s, px);
-                });
+                // (the pixels: WeaponIconArt, shared with the HUD editor's weapon COMPACT style)
+                return _drawMenu!.Widgets.Textures.GetOrAdd("hub weapon " + key, () => WeaponIconArt.Build(beam, blaster));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

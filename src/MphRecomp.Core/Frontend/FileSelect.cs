@@ -284,8 +284,9 @@ namespace MphRecomp.Frontend
             CloseDialog(menu, hideAtOnce: true);
             void Create(CampaignPick pick)
             {
-                saves.CreateNew(slot + 1, pick.Hunter, pick.Character, pick.Skin);
-                Log?.Invoke($"file select: file {(char)('A' + slot)} created as {pick.Name}{(pick.Skin == null ? "" : $" ({pick.Skin})")}");
+                saves.CreateNew(slot + 1, pick.Hunter, pick.Character, pick.Skin, pick.Colour);
+                Log?.Invoke($"file select: file {(char)('A' + slot)} created as {pick.Name}{(pick.Skin == null ? "" : $" ({pick.Skin})")}"
+                    + (pick.Colour > 0 ? $" in colour {pick.Colour + 1}" : ""));
                 void ShowFile()
                 {
                     OnEnter(menu, strings);
@@ -294,9 +295,15 @@ namespace MphRecomp.Frontend
                 if (Popup == null) ShowFile();
                 else Popup.Busy(_savingText, SavingTicks, ShowFile);
             }
+            // a new file starts in the default colour; the colour is picked in the campaign pause's FILE COLOUR row (owner
+            // 12-05 walkthrough item 14: "you start as default color when you start a new campaign after you pick it and can pick
+            // your color in the campaign settings menu"; the 12-03 colour box here is gone)
             ChooseHunter(saves, slot, Create);
             return true;
         }
+
+        // (12-03's new-file colour box hook, MultiplayerMenu.AskCampaignColour; no longer asked since 12-07, owner #14 notes)
+        public Action<MenuEngine, Hunter, string?, string?, Action<int?>>? AskColour { get; set; }
 
         // the hunter box (or Samus at once while no ending has been reached), then `create`
         private void ChooseHunter(CampaignSaves saves, int slot, Action<CampaignPick> create)
@@ -700,7 +707,7 @@ namespace MphRecomp.Frontend
         private const string _huntersText = "choose the hunter for this file.";
 
         // a hunter box choice: the hunter, or an app character on its rig with the skin it wears
-        private readonly record struct CampaignPick(Hunter Hunter, string? Character, string? Skin, string Name);
+        private readonly record struct CampaignPick(Hunter Hunter, string? Character, string? Skin, string Name, int Colour = 0);
 
         // the hunters, then the Trooper (owner 2026-10-28: "i want trooper in the picker", campaign only: Weavel's rig
         // with his Wall Cling and Scout Drone, Weavel's Battlehammer affinity, no Pirate Blaster) once a Trooper body is imported.

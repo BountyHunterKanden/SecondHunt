@@ -6,6 +6,7 @@ effects, to the standard of the Shooting Gallery turret. They serve three purpos
 1. **Hard Mode (priority).** A new campaign, written by the owner.
 2. **Later: a campaign randomizer.** It puts enemies in random rooms from pools the player chooses, adds new gates,
    brings back mini bosses, and adds new enemies to rooms.
+3. **Later: a custom campaign maker.** It runs on the same system as the map maker.
 
 This is the plan. Nothing is built yet. Research done for it (2026-10-26): a survey of the code we already have and a
 survey of where each game's enemy logic can be read from. The method being copied is in
@@ -75,10 +76,12 @@ discs: see section 10.
 | Script-instance import: Prime 1 MREA/SCLY reader; Corruption MREA reader | Prime 1 and Corruption values |
 | AFSM/FSM2 state-machine reader (Prime 1/2 use these for some AI) | some MP1/MP2 enemies |
 | Prime 3: ANIM3 bitstream v2, CHAR3 events, PART/ELSC/SWHC v3 | Corruption |
+| A campaign placement file + hook. Every current extra-entity hook is gated to multiplayer. | Hard Mode, randomizer, maker |
 
 ## 4. Architecture: one system for all three uses
 
 ```
+ Hard Mode file   Randomizer (writes the same file)   Campaign maker (.shmap markers)
           \                    |                        /
            +------ Campaign placement data (per room) --+
                                |
@@ -100,6 +103,9 @@ discs: see section 10.
   - gates: doors locked until a group is cleared, the "mini boss" kind;
   - removals of the room's own enemies.
 
+  Hard Mode is just one such campaign file, written by the owner. The randomizer generates one. The campaign maker
+  stores the same data as markers in `.shmap`. The map maker's doc already says enemies come later and will use its
+  marker system. This file is that system.
 - **One spawn path.** The placement hook adds entities through `SceneSetup.HostExtraEntities`, as the turret does.
   MPH enemies go through MphRead's own `EnemySpawnEntity.SpawnEnemy`, so they behave exactly as vanilla.
 - **Network-ready state.** Campaign is single player, so no netcode now. But each Retro enemy keeps its state small
@@ -141,6 +147,7 @@ Hard Mode needs, in order:
 | **B1** | **Bosses as mini bosses**, per owner pick. Each is big and room-bound, so each gets its own scope. Big ones need a big enough room, or a built one later. | per boss |
 | **P4** | **Prime 4 spike.** Read the NSO for one chosen enemy and see what 1:1 costs. Effects, sound and script readers come first. | Owner decides go/no-go per enemy |
 | **Later: RZ** | Randomizer: pools UI, a seeded generator writing the placement file, a beatability check (the campaign's item and door graph, so new gates never softlock), mini-boss gate placement. | |
+| **Later: CM** | Campaign maker: catalogue ids as `.shmap` enemy markers, the same placer UI inside the map editor. | |
 
 **Effort, honestly.** The turret took one long session (owner, 10-26). A simple enemy should be about that size.
 A Space Pirate-class enemy with several attacks is likely two or three such sessions, and a boss more than that. MP1-3 hold about 150
@@ -1143,8 +1150,32 @@ map, `RetroEnemies` + `PlacedRetroSpawner` place it from Hard Mode (`mp2:Splinte
 - Hit pause and red flash on damage; placed-spawner cooldown 2 s; alt-form contact doesn't hurt it.
 - Taunt / step-aside clips mapped from the FSM's Taunt and Sidestep states.
 
-**Test:** `-splintertest import|parts|spawn|render` (spawn = UNIT1_RM1: sees the player, pounces, reaches and hurts
-them, takes Power Beam damage, hit reaction, dies, is removed; render = a pose sheet of the imported body).
+**Fixed 2026-11-28 after the owner's Odin check:**
+- A placed Retro enemy is in the room from its load. The placer's NEAR trigger doesn't hold it back, since Retro's
+  actors are there from the area's load and their own sight decides when they come. Owner: "they should already be
+  there and have agro". WAVE still holds them for their wave.
+- The lunge doesn't push the player. Echoes' RSO_Splinter collision handler (0x31c8) lands it through ApplyDamage
+  (0x32bc) with its 66dcaacb DamageInfo (knockback power 0) and a zero vector, and the DOL's ApplyPlayerKnockBackForce
+  (0x8015c210) pushes power x 500, so nothing. Every Splinter DamageInfo has knockback 0, and its jump-time contact
+  damage is zeroed (GetContactDamage override 0x9dd8). EchoesSplinter pushes only where the disc's 555ff80a is above 0.
+  The old push shoved Samus into the gunship's door in UNIT2_LAND and ended the fight (owner, Odin). Not ported: the
+  0.1 s steering cut Echoes still sets for a 0 push (it rests on a player flag not decoded yet).
+- Effects cost (Odin, 5 Splinters, vc 791: CPU +0.55 ms a frame in the fight, mostly the effects' draw prep, which the
+  Odin's 120 Hz draws ran twice per 60 Hz step). Cut without changing what's drawn: RetroParticles caches its element
+  lookups and reuses a Collect between steps (CollectAgain), DrawDroneFx sorts indices, TickEnemyFx looks clip events
+  up by clip. `-splintertest fxbench` checks the output hash stays the same.
+  Re-measured on vc 793 (Odin, same fight seconds): about +0.44 ms a frame, missed 120 Hz frames ~6-8% vs ~4%
+  with the effects off. The device saving (~17%) is far smaller than the PC bench's, so most of what's left is
+  probably the GL draw side of the effects, which the bench doesn't time (not yet measured on the Odin).
+
+**Test:** `-splintertest import|parts|spawn|render|fxbench`.
+- spawn runs in UNIT1_RM1. Checks: it sees the player, pounces, reaches and hurts them without moving them, takes
+  Power Beam damage, shows a hit reaction, dies and is removed. A NEAR placement out of reach spawns at once.
+- render is a pose sheet of the imported body.
+- fxbench `fx=<folder of .part> [echoes=1|p1=1|mp3=1 retro=1] [reps=] [draws=2 again=1] [kinds=1]`: every effect from a
+  fixed seed, stepped and collected; prints a hash of everything drawn, the step and Collect times, and checks
+  CollectAgain and DrawDroneFx's index sort against the plain ones. Hashes on 2026-11-28: Splinter 84337dd2fc3d95ae,
+  MP1AlphaDrone (p1) 112cac9251d6ce6d, MP1PowerTrooper 5fbce80a08ed68d3, MP1GammaDrone 92003809ae160259.
 
 ## 13. Second Echoes enemy: Grenchler (2026-11-17, PC only)
 

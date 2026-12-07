@@ -22,7 +22,8 @@ namespace MphRecomp.Frontend
             string? Character = null, // the picked character's name (D7: TROOPER, DARK SAMUS), null = the hunter
             int BestStreak = 0, // the longest run of kills (Gaming Hub)
             IReadOnlyDictionary<string, int>? WeaponKills = null, // kills per ContentKeys weapon key, the alt form's included
-            int Shots = 0); // shots fired (Gaming Hub)
+            int Shots = 0, // shots fired (Gaming Hub)
+            bool Left = false); // dropped out (LoadFlags.Active cleared: a disconnect): vanilla's rank skips it (0x02056958)
 
         // best weapon: the beam index (MphRead BeamType order, 0-8), AltForm when the alt-form kills are the most, None
         // when nothing killed
@@ -154,7 +155,7 @@ namespace MphRecomp.Frontend
                 GameState.Points[s], GameState.Time[s], GameState.Kills[s], GameState.Deaths[s], GameState.Suicides[s],
                 GameState.DamageCount[s], GameState.HeadshotKills[s], GameState.AltDamageCount[s], GameState.FriendlyKills[s],
                 GameState.OctolithStops[s], field260, field268, efficiency, weapon, character,
-                GameState.BestKillStreak[s], weaponKills, GameState.ShotsFired[s]);
+                GameState.BestKillStreak[s], weaponKills, GameState.ShotsFired[s], !p.LoadFlags.TestFlag(LoadFlags.Active));
         }
     }
 }

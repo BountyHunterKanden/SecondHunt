@@ -45,7 +45,7 @@ internal sealed partial class CampaignRetroBody
             int[] keep = Cannon.Cut[b.Material];
             if (keep.Length == 0) continue;
             _cannon.Add(new Batch { Material = b.Material, Start = at, Count = keep.Length, Pass = b.Pass, Spec = b.Spec, Gx = b.Gx, P = b.P,
-                Cull = b.Cull, BlendDepth = b.BlendDepth }); // culled as the body's parts (owner 10-18: the final form's cannon too bright)
+                Cull = b.Cull, BlendDepth = b.BlendDepth, Decal = b.Decal });// culled as the body's parts (owner 10-18: the final form's cannon too bright)
             foreach (int v in keep)
             {
                 Array.Copy(_verts, (b.Start + v) * F, all, at * F, F);

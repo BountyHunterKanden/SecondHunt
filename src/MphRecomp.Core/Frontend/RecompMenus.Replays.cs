@@ -944,7 +944,7 @@ namespace MphRecomp.Frontend
                 Icon(seats[i], x, top, d, i == r.LocalSeat, tag);
                 if (eight) TextS(HunterWord(seats[i]), tx, top - 1.4f, 0, White, tag, 0.85f);
                 else Text(HunterWord(seats[i]), tx, top - 6.9f, 0, White, tag);
-                string who = i == r.LocalSeat ? "you" : seats[i].Bot ? "bot" : (SeatName(r, i) ?? StreamerPrivacy.Name(seats[i].Nickname ?? "", r.IsOwnSeat(i))).ToLowerInvariant();
+                string who = i == r.LocalSeat ? "you" : seats[i].Bot ? "bot" : (SeatName(r, i) ?? StreamerPrivacy.Name(seats[i].Nickname ?? "", r.IsOwnSeat(i)));
                 // (drawn as the page's: the layout places an item by its middle, and seat 1's reaches into the back arrow's corner)
                 bool tappable = LicenseOf(r, i) != null;
                 float room = PlayerPitch - (tx - x) - 4, size = Math.Clamp(room / MathF.Max(_drawMenu!.Font.Measure(who), 1), SizeX, cap);
@@ -978,7 +978,7 @@ namespace MphRecomp.Frontend
             for (int i = 0; i < seats.Count && i < 8; i++)
             {
                 if (i == r.LocalSeat || seats[i].Bot) continue;
-                string name = (SeatName(r, i, tag: false) ?? StreamerPrivacy.Name(seats[i].Nickname ?? "", r.IsOwnSeat(i))).ToLowerInvariant();
+                string name = (SeatName(r, i, tag: false) ?? StreamerPrivacy.Name(seats[i].Nickname ?? "", r.IsOwnSeat(i)));
                 if (name.Length == 0) continue;
                 (float sx, float stop, float sd) = RowSeat(seats.Count, i, x, top);
                 float room = sd + 1;

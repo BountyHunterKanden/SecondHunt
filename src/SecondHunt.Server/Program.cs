@@ -23,6 +23,8 @@ namespace SecondHunt.Server
     //                  each served match's netcode (0.3.6, ServedConfig; not given = the match host's defaults)
     //                  [--served-fruity-pin on|off] [--served-fruity-hold on|off] [--served-latest-input on|off] [--served-catchup-cap <0..60>]:
     //                  Fruity Prime's player sync pieces (match host defaults: on, on, on, 5)
+    //                  [--blocked-maps <file>]: custom maps taken down (0.11.3, HubMapBlocks.cs; default blocked_maps.txt beside the db)
+    //                  [--map-cap-mb 4096]: the map list's folder (0.13.0, HubMaps.cs: maps/ beside the db)
     // SecondHuntServer admin [--db secondhunt.db] <command>   (the owner's moderation tool: see Admin.cs, deploy/admin.ps1)
     // SecondHuntServer --selftest
     // Behind Caddy (HTTPS) on the VPS: Caddy terminates TLS and forwards wss://<domain>/v1/ws here. The relay is plain
@@ -51,7 +53,9 @@ namespace SecondHunt.Server
                 args.Contains("--find-fast") ? FindConfig.Fast : null, TurnConfig.FromArgs(args, Arg));
             Hub hub = app.Services.GetRequiredService<Hub>();
             hub.Served = ServedConfig.FromArgs(args, Arg);
+            if (Arg(args, "--blocked-maps") is string blockedMaps) hub.BlockedMapsFile = blockedMaps; // (0.11.3; default: blocked_maps.txt beside the db)
             if (Int64.TryParse(Arg(args, "--replay-cap-mb"), out long replayCapMb)) hub.ReplayCapBytes = replayCapMb << 20; // (shared replays' folder)
+            if (Int64.TryParse(Arg(args, "--map-cap-mb"), out long mapCapMb)) hub.MapCapBytes = mapCapMb << 20; // (0.13.0: the map list's folder)
             hub.StartServed();
             Relay relay = app.Services.GetRequiredService<Relay>();
             // test only (MphRead.Tools -onlinetest delay=): every relayed packet waits this long, a far-away player
@@ -88,7 +92,9 @@ namespace SecondHunt.Server
             hub.Find = find ?? new FindConfig();
             hub.Turn = turn ?? new TurnConfig();
             hub.DrainFile = Admin.DrainPath(dbPath); // (served games: admin drain on)
+            hub.BlockedMapsFile = Admin.BlockedMapsPath(dbPath); // (0.11.3: custom maps taken down: HubMapBlocks.cs)
             hub.ReplayDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dbPath)) ?? ".", "replays"); // (0.9.0: shared replays)
+            hub.MapDir = MapTakedown.MapsPath(dbPath); // (0.13.0: the map list, HubMaps.cs)
             hub.ReportAlertUrl = Environment.GetEnvironmentVariable("REPORT_ALERT_URL")?.Trim() ?? ""; // HubAlerts.cs
             Console.WriteLine(hub.ReportAlertUrl.Length > 0 ? "report alerts: on" : "report alerts: off (no REPORT_ALERT_URL)");
             builder.Services.AddSingleton(store);
@@ -108,6 +114,13 @@ namespace SecondHunt.Server
             app.MapPut("/v1/replays/{id}", async (HttpContext ctx, string id) =>
                 ctx.Response.StatusCode = await hub.PutReplay(id, ctx.Request.Query["t"], ctx.Request.Body, ctx.RequestAborted));
             app.MapGet("/v1/replays/{id}", (HttpContext ctx, string id) => hub.GetReplay(ctx, id, ctx.Request.Query["t"]));
+            // the map list's files (0.13.0, HubMaps.cs): one-use tickets from the WebSocket requests; a refused upload's reason as text
+            app.MapPut("/v1/maps/{token}", async (HttpContext ctx, string token) =>
+                await MapReply(ctx, await hub.PutMap(token, ctx.Request.Query["t"], ctx.Request.Body, ctx.RequestAborted)));
+            app.MapPut("/v1/maps/{token}/pack", async (HttpContext ctx, string token) =>
+                await MapReply(ctx, await hub.PutPack(token, ctx.Request.Query["t"], ctx.Request.Body, ctx.RequestAborted)));
+            app.MapGet("/v1/maps/{token}", (HttpContext ctx, string token) => hub.GetMap(ctx, token, ctx.Request.Query["t"], pack: false));
+            app.MapGet("/v1/maps/{token}/pack", (HttpContext ctx, string token) => hub.GetMap(ctx, token, ctx.Request.Query["t"], pack: true));
             app.Map("/v1/ws", async (HttpContext ctx) =>
             {
                 if (!ctx.WebSockets.IsWebSocketRequest)
@@ -119,6 +132,16 @@ namespace SecondHunt.Server
                 await hub.Run(ws, ctx.RequestAborted);
             });
             return app;
+        }
+
+        private static async Task MapReply(HttpContext ctx, (int Status, string Text) reply)
+        {
+            ctx.Response.StatusCode = reply.Status;
+            if (reply.Text.Length > 0)
+            {
+                ctx.Response.ContentType = "text/plain; charset=utf-8";
+                await ctx.Response.WriteAsync(reply.Text);
+            }
         }
     }
 }

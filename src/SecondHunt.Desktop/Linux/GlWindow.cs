@@ -37,6 +37,8 @@ internal sealed unsafe class GlWindow : IDisposable
     {
         GLFWProvider.SetErrorCallback(OnError);
         GLFWProvider.EnsureInitialized();
+        // which GLFW was loaded: the game's own 3.4 (SecondHunt.Desktop.csproj MphLinuxGlfwName), not a system 3.3
+        Log.Info("MPHGl", $"GLFW {GLFW.GetVersionString()}");
         NativeWindow? window = null;
         foreach (Version v in new[] { new Version(4, 3), new Version(3, 3) })
         {
@@ -142,6 +144,7 @@ internal sealed unsafe class GlWindow : IDisposable
         if (context == _current) return;
         if (!eglMakeCurrent(_display, _surface, _surface, context)) throw Fail("eglMakeCurrent");
         _current = context;
+        GLES30.UseContext(context); // each screen's context keeps its own tracked GL state (GLES30 TRACKED STATE)
         if (context != _bootContext && _applied.TryGetValue(context, out int had) && had != _interval) ApplyInterval();
     }
 
@@ -165,6 +168,7 @@ internal sealed unsafe class GlWindow : IDisposable
         if (context == IntPtr.Zero) return;
         if (_current == context) MakeCurrent(_bootContext);
         _applied.Remove(context);
+        GLES30.ForgetContext(context);
         eglDestroyContext(_display, context);
     }
 

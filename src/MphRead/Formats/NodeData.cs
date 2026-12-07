@@ -184,6 +184,23 @@ namespace MphRead.Formats
             new Vector4(1, 1, 0, 1), // 5 - yellow  (hazard)
         };
 
+        // recomp: host hook (MphRecomp ModeNav, a mode's switched-off pads): the same node over another route table (no
+        // neighbour list)
+        public NodeData3(NodeData3 from, int index1, IReadOnlyList<ushort> values)
+        {
+            NodeType = from.NodeType;
+            Id = from.Id;
+            Field4 = from.Field4;
+            Count2 = 0;
+            Position = from.Position;
+            MaxDistance = from.MaxDistance;
+            Index1 = index1;
+            Index2 = index1;
+            Values = values;
+            Transform = from.Transform;
+            Color = from.Color;
+        }
+
         public NodeData3(NodeDataStruct3 raw, int index1, int index2, IReadOnlyList<ushort> values)
         {
             NodeType = (NodeType)raw.NodeType;

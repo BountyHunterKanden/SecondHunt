@@ -184,6 +184,7 @@ namespace MphRead.Entities
                 destoryed: new SfxData(Metadata.PlatformSfx[_data.ModelId, 3])
             );
             _animFlags |= PlatAnimFlags.Draw;
+            if (!GameState.IsFreeRoom(scene.RoomId)) // the map maker's PLAY room keeps its room state for the match
             Debug.Assert(GameState.Mode == GameMode.SinglePlayer);
             if (Flags.TestFlag(PlatformFlags.UseRoomState) && !Flags.TestFlag(PlatformFlags.PersistRoomState))
             {

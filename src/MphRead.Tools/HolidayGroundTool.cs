@@ -58,6 +58,50 @@ namespace MphRead
             Console.WriteLine($"prebuild: {sw.ElapsedMilliseconds} ms, {(Directory.Exists(dir) ? Directory.GetFiles(dir).Length : 0)} files, {bytes / 1024} KB in {dir}");
         }
 
+        // -holidaynosnowtest: the vanilla arenas the menus' backdrop may show with no snow saved yet (HolidayGround.NoSnowHint)
+        // are the ones the sky rule gives no ground snow in its layers. PASS: the list is exactly them
+        public static void NoSnowTest(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction())
+            {
+                return;
+            }
+            MphRecomp.Holiday.HolidaySnow.Apply("on");
+            var none = new List<string>();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            foreach (RoomMetadata meta in MphRecomp.Multiplayer.MatchArenas.All
+                .Where(r => r.Id < 1000 && !r.FirstHunt && !MphRecomp.Multiplayer.MatchSettings.IsFirstHuntArena(r.Name)
+                    && MphRecomp.Arenas.FirstHuntArena.Find(r.Name) == null))
+            {
+                var one = System.Diagnostics.Stopwatch.StartNew();
+                bool noSnow = MphRecomp.Holiday.HolidayGround.GetsNoSnow(meta);
+                Console.WriteLine($"{meta.Name,-28} {(noSnow ? "no snow" : "snow")} ({one.ElapsedMilliseconds} ms)");
+                if (noSnow) none.Add(meta.Name);
+            }
+            var hint = MphRecomp.Holiday.HolidayGround.NoSnowHint;
+            Console.WriteLine($"no ground snow: {string.Join(", ", none.Select(n => $"\"{n}\""))} ({sw.ElapsedMilliseconds} ms)");
+            bool pass = none.Count > 0 && none.OrderBy(n => n).SequenceEqual(hint.OrderBy(n => n));
+            if (!pass) Console.WriteLine($"NoSnowHint has: {string.Join(", ", hint.Select(n => $"\"{n}\""))}");
+            // nothing saved yet (as after an update changes the snow's Version): the backdrop picks only from those
+            string cache = Path.Combine(Path.GetTempPath(), "SecondHunt-nosnowtest-" + Environment.ProcessId);
+            MphRecomp.Holiday.HolidayGround.CacheRoot = cache;
+            try
+            {
+                var pool = MphRecomp.Multiplayer.MatchArenas.All.Where(r => r.Id < 1000).Select(r => r.Name).ToList();
+                var picks = MphRecomp.Holiday.HolidayGround.BackdropChoices(pool, holiday: true, out string why);
+                bool onlyNone = picks.OrderBy(n => n).SequenceEqual(none.OrderBy(n => n));
+                Console.WriteLine($"empty cache: {why}; {(onlyNone ? "picks only the snowless" : "WRONG picks: " + string.Join(", ", picks))}");
+                var off = MphRecomp.Holiday.HolidayGround.BackdropChoices(pool, holiday: false, out _);
+                Console.WriteLine($"holiday off: {(off.Count == pool.Count ? "every arena" : "WRONG, " + off.Count + " of " + pool.Count)}");
+                pass &= onlyNone && off.Count == pool.Count;
+            }
+            finally
+            {
+                try { Directory.Delete(cache, recursive: true); } catch (IOException) { }
+            }
+            Console.WriteLine(pass ? "holidaynosnowtest: PASS" : "holidaynosnowtest: FAIL");
+        }
+
         // -holidaybackdroptest [arena]: the menus' arena backdrop with holiday mode on and an empty ground snow cache, as
         // after an update (Odin 2026-11-21: Main Gyro Chamber's snow built in the menus' first frame back from a game,
         // 1.4 s). PASS: the worker's load (CampaignHost.StartMenuBackdrop) builds the sky map and ground snow, and the
@@ -110,6 +154,16 @@ namespace MphRead
                     }
                     Console.WriteLine($"first step {first:0.0} ms, worst of 4 {worst:0.0} ms");
                     pass &= map && first < 100;
+                    // holiday mode switched off and on again in the room (owner 2026-12-04, Main Quarry: "its not snowing or
+                    // doing sleigh bells anymore"): the sky map is gone while off and back with the next frame
+                    MphRecomp.Holiday.HolidaySnow.Apply("off");
+                    host.StepBackdrop();
+                    bool gone = MphRecomp.Holiday.HolidaySnow.Map == null;
+                    MphRecomp.Holiday.HolidaySnow.Apply("on");
+                    host.StepBackdrop();
+                    bool back = MphRecomp.Holiday.HolidaySnow.Map is { } m2 && m2.RoomId == host.RoomId;
+                    Console.WriteLine($"holiday off then on: sky map {(gone ? "gone" : "STILL THERE")} while off, {(back ? "back" : "MISSING")} when on again");
+                    pass &= gone && back;
                     // the snow read back from the cache is the snow that was built: every instruction's code and arguments
                     ulong h = 14695981039346656037UL;
                     int instructions = 0;
@@ -203,6 +257,59 @@ namespace MphRead
         // the game builds it: the build line, then the map shrunk to at most 100 columns ('#' all closed, 'o' some cell
         // open to the sky, '.' nothing drawn). "all": every multiplayer room, a summary line each (universal sky map,
         // owner 2026-11-21)
+        // -holidaydump <room> <out.txt>: one room's ground snow build written out (sky map, floors, left-out up-facing faces
+        // with their material, the shape's points, the snow's top) for a top-down picture (scratch python)
+        public static void Dump(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction() || args.Length < 3)
+            {
+                return;
+            }
+            MphRecomp.Arenas.EchoesArena.EnsureRegistered();
+            bool all = args[1] == "all"; // every room, one file each (<id>.txt) in the folder args[2]
+            for (int id = 0; id < 3000; id++)
+            {
+                RoomMetadata? meta;
+                try { meta = Metadata.GetRoomById(id, noThrow: true); } catch (ArgumentOutOfRangeException) { continue; }
+                if (meta == null || meta.FirstHunt || meta.Hybrid || !all && (meta.Name != args[1] && meta.InGameName != args[1] || !meta.Multiplayer && args[1] != meta.Name))
+                {
+                    continue;
+                }
+                int mask = meta.Multiplayer ? SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2)
+                    : SceneSetup.GetNodeLayer(GameMode.SinglePlayer, meta.NodeLayer, 1);
+                string path = all ? Path.Combine(args[2], $"{id}.txt") : args[2];
+                try
+                {
+                    using var to = new StreamWriter(path);
+                    to.WriteLine($"# {id} {meta.Name} {meta.InGameName}");
+                    if (!all && meta.EntityPath != null)
+                    {
+                        foreach (Entity e in Read.GetEntities(meta.EntityPath, -1, firstHunt: false))
+                        {
+                            if (e is not Entity<PlatformEntityData> pl || Metadata.GetPlatformById((int)pl.Data.ModelId) is not { } pm) continue;
+                            var pos = new List<string>();
+                            for (int q = 0; q < pl.Data.PositionCount; q++) pos.Add(pl.Data.Positions[q].ToFloatVector().ToString());
+                            var mm = Read.GetModelInstance(pm.Name).Model;
+                            var lo = new Vector3(float.MaxValue); var hi = new Vector3(float.MinValue);
+                            if (Metadata.GetModelByName(pm.Name) is { } modelMeta && modelMeta.CollisionPath != null
+                                && Collision.GetCollision(modelMeta).Info is MphCollisionInfo ci)
+                            {
+                                foreach (Vector3 cp in ci.Points) { lo = Vector3.ComponentMin(lo, cp); hi = Vector3.ComponentMax(hi, cp); }
+                            }
+                            Console.WriteLine($"  platform {e.EntityId} {pm.Name} at {e.Position} flags {pl.Data.Flags} move {pl.Data.MovementType} positions [{string.Join(" ", pos)}] offset {pl.Data.PositionOffset.ToFloatVector()} collision {lo}..{hi} scale {mm.Scale}");
+                        }
+                    }
+                    int tris = MphRecomp.Holiday.HolidayGround.DumpRoom(meta, mask, to);
+                    Console.WriteLine($"{id} {meta.Name}: {tris} snow triangles -> {path}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"{id} {meta.Name}: {ex.GetType().Name} {ex.Message}");
+                }
+                if (!all) return;
+            }
+        }
+
         public static void Sky(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction())
@@ -367,6 +474,264 @@ namespace MphRead
         // -holidayroof <room ...>: the falling snow's roof map for a room, cell by cell: the first surface down with every
         // drawn triangle counted vs with the steep and wide ones left out (as the roof map did), and which node tops each
         // cell as a letter grid ('+'/'*': the old map's roof well under the first surface) (falling snow inside, 2026-11-20)
+        // -holidaytris <room> x0 x1 z0 z1 y0 y1: every room-model triangle whose middle is in the box, by node and mesh,
+        // drawn or not (layer-off nodes, hidden meshes, sky nodes): what, if anything, the room has over a ceiling patch
+        // (owner 2026-12-01: is something missing over Weapons Complex's shafts that Incubation Vault's glass has?)
+        // -holidaynodes <room>: the room model's node tree (parent/child), on or off in the sky map's layer, mesh count and
+        // box: which room part (rm node) each sky node and each piece hangs under [0b31a5, Helm light well]
+        public static void Nodes(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction() || args.Length < 2)
+            {
+                Console.WriteLine("-holidaynodes <room>");
+                return;
+            }
+            for (int id = 0; id < 160; id++)
+            {
+                RoomMetadata? meta;
+                try { meta = Metadata.GetRoomById(id, noThrow: true); } catch (ArgumentOutOfRangeException) { break; }
+                if (meta == null || meta.Name != args[1] && meta.InGameName != args[1]) continue;
+                Model room = Read.ReadRoomModelUncached(meta);
+                room.FilterNodes(meta.Multiplayer ? SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2)
+                    : SceneSetup.GetNodeLayer(GameMode.SinglePlayer, meta.NodeLayer, 1));
+                Console.WriteLine($"{id} {meta.Name} ({meta.InGameName}) room node {meta.RoomNodeName ?? "-"}");
+                void Walk(int ni, int depth)
+                {
+                    while (ni >= 0 && ni < room.Nodes.Count)
+                    {
+                        Node node = room.Nodes[ni];
+                        Vector3 lo = new Vector3(float.MaxValue), hi = new Vector3(float.MinValue);
+                        for (int k = 0; k < node.MeshCount; k++)
+                        {
+                            Mesh mesh = room.Meshes[node.MeshId / 2 + k];
+                            float[] v = DsDisplayList.Decode(room, mesh, isRoom: true);
+                            for (int o = 0; o + 3 <= v.Length; o += DsDisplayList.Stride)
+                            {
+                                var p = new Vector3(v[o], v[o + 1], v[o + 2]) * room.Scale.X;
+                                lo = Vector3.ComponentMin(lo, p);
+                                hi = Vector3.ComponentMax(hi, p);
+                            }
+                        }
+                        string box = node.MeshCount > 0 ? $" x {lo.X:0.0}..{hi.X:0.0} y {lo.Y:0.0}..{hi.Y:0.0} z {lo.Z:0.0}..{hi.Z:0.0}" : "";
+                        Console.WriteLine($"  {new string(' ', depth * 2)}{ni} '{node.Name}'{(node.Enabled ? "" : " (off)")} meshes {node.MeshCount}{box}");
+                        Walk(node.ChildIndex, depth + 1);
+                        ni = node.NextIndex;
+                    }
+                }
+                Walk(0, 0);
+            }
+        }
+
+        // -holidayholes [all|campaign|<room>...]: every open patch of the sky map that is a hole in a drawn ceiling (its rim
+        // mostly ceiling seen from below, above the patch's own top), with the shaft walls drawn over it: how far they rise
+        // past the ceiling, the hole's size and what tops the walls [0b31a5, Helm light well vs Weapons Complex shafts]
+        public static void Holes(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction())
+            {
+                return;
+            }
+            MphRecomp.Arenas.EchoesArena.EnsureRegistered();
+            var names = args.Skip(1).ToList();
+            bool campaign = names.Contains("campaign");
+            bool all = names.Count == 0 || names.Contains("all");
+            for (int id = 0; id < 160; id++)
+            {
+                RoomMetadata? meta;
+                try { meta = Metadata.GetRoomById(id, noThrow: true); } catch (ArgumentOutOfRangeException) { break; }
+                if (meta == null || meta.FirstHunt || meta.Hybrid) continue;
+                if (!all && (campaign ? meta.Multiplayer : !names.Contains(meta.Name) && !names.Contains(meta.InGameName))) continue;
+                int mask = meta.Multiplayer ? SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2)
+                    : SceneSetup.GetNodeLayer(GameMode.SinglePlayer, meta.NodeLayer, 1);
+                MphRecomp.Holiday.HolidaySnow.RoofMap map;
+                Model skyRoom;
+                try { map = MphRecomp.Holiday.HolidayGround.SkyMap(meta, mask, out skyRoom, out _, out _); }
+                catch (Exception ex) { Console.WriteLine($"{id} {meta.Name}: {ex.GetType().Name}"); continue; }
+                if (map.W == 0 || !map.AnyOpen) continue;
+                // the drawn steep triangles (walls) with their material
+                var walls = new List<(Vector3 Lo, Vector3 Hi, string Mat)>();
+                Model room = Read.ReadRoomModelUncached(meta);
+                room.FilterNodes(mask);
+                foreach (Node node in room.Nodes)
+                {
+                    if (!MphRecomp.Holiday.HolidaySnow.Drawn(room, node)) continue;
+                    for (int k = 0; k < node.MeshCount; k++)
+                    {
+                        Mesh mesh = room.Meshes[node.MeshId / 2 + k];
+                        if (!mesh.Visible) continue;
+                        Material mat = room.Materials[mesh.MaterialId];
+                        float[] v = DsDisplayList.Decode(room, mesh, isRoom: true);
+                        int st = DsDisplayList.Stride;
+                        for (int o = 0; o + 3 * st <= v.Length; o += 3 * st)
+                        {
+                            var a = new Vector3(v[o], v[o + 1], v[o + 2]) * room.Scale.X;
+                            var b = new Vector3(v[o + st], v[o + st + 1], v[o + st + 2]) * room.Scale.X;
+                            var c = new Vector3(v[o + 2 * st], v[o + 2 * st + 1], v[o + 2 * st + 2]) * room.Scale.X;
+                            Vector3 n = Vector3.Cross(b - a, c - a);
+                            if (n.LengthSquared < 1e-8f || MathF.Abs(n.Normalized().Y) >= 0.2f) continue;
+                            walls.Add((Vector3.ComponentMin(a, Vector3.ComponentMin(b, c)), Vector3.ComponentMax(a, Vector3.ComponentMax(b, c)),
+                                $"{mat.Name}/{mat.RenderMode}"));
+                        }
+                    }
+                }
+                int w = map.W, h = map.H;
+                float cell = map.Cell;
+                var seen = new bool[w * h];
+                var lines = new List<string>();
+                int patches = 0, holes = 0;
+                float openArea = 0, holeArea = 0;
+                for (int s0 = 0; s0 < w * h; s0++)
+                {
+                    if (!map.Open[s0] || seen[s0]) continue;
+                    var patch = new List<int>();
+                    var stck = new Stack<int>();
+                    stck.Push(s0);
+                    seen[s0] = true;
+                    float top = float.MinValue;
+                    int x0 = w, x1 = 0, z0 = h, z1 = 0;
+                    var rim = new List<int>();
+                    while (stck.Count > 0)
+                    {
+                        int i = stck.Pop();
+                        patch.Add(i);
+                        int x = i % w, z = i / w;
+                        x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); z0 = Math.Min(z0, z); z1 = Math.Max(z1, z);
+                        top = MathF.Max(top, map.Top[i] / 8f);
+                        foreach ((int dx, int dz) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            int nx = x + dx, nz = z + dz, nb = nz * w + nx;
+                            if (nx < 0 || nz < 0 || nx >= w || nz >= h) { rim.Add(-1); continue; }
+                            if (map.Open[nb]) { if (!seen[nb]) { seen[nb] = true; stck.Push(nb); } continue; }
+                            rim.Add(nb);
+                        }
+                    }
+                    patches++;
+                    float area = patch.Count * cell * cell;
+                    openArea += area;
+                    int ceil = 0;
+                    var rimY = new List<float>();
+                    foreach (int r in rim)
+                    {
+                        if (r < 0 || map.Top[r] == MphRecomp.Holiday.HolidaySnow.NoRoof) continue;
+                        float ry = map.Top[r] / 8f;
+                        if (ry > top + 1f) { ceil++; rimY.Add(ry); }
+                    }
+                    float frac = rim.Count == 0 ? 0 : ceil / (float)rim.Count;
+                    if (frac < 0.75f || area < 2) continue;
+                    holes++;
+                    holeArea += area;
+                    rimY.Sort();
+                    float ceilY = rimY[rimY.Count / 2];
+                    float bx0 = map.X0 + x0 * cell, bx1 = map.X0 + (x1 + 1) * cell, bz0 = map.Z0 + z0 * cell, bz1 = map.Z0 + (z1 + 1) * cell;
+                    // the walls round the hole above its ceiling: within a cell of its box, reaching over the ceiling
+                    float wallTop = ceilY;
+                    var topMats = new Dictionary<string, int>();
+                    foreach (var wl in walls)
+                    {
+                        if (wl.Hi.X < bx0 - cell || wl.Lo.X > bx1 + cell || wl.Hi.Z < bz0 - cell || wl.Lo.Z > bz1 + cell) continue;
+                        if (wl.Hi.Y <= ceilY + 0.25f || wl.Lo.Y > ceilY + 40) continue;
+                        wallTop = MathF.Max(wallTop, wl.Hi.Y);
+                    }
+                    foreach (var wl in walls)
+                    {
+                        if (wl.Hi.X < bx0 - cell || wl.Lo.X > bx1 + cell || wl.Hi.Z < bz0 - cell || wl.Lo.Z > bz1 + cell) continue;
+                        if (wl.Hi.Y < wallTop - 0.3f || wl.Hi.Y <= ceilY + 0.25f) continue;
+                        topMats[wl.Mat] = topMats.GetValueOrDefault(wl.Mat) + 1;
+                    }
+                    float narrow = MathF.Min(bx1 - bx0, bz1 - bz0);
+                    lines.Add(FormattableString.Invariant($"    hole {area,6:0.0} sq at ({(bx0 + bx1) / 2:0.0}, {(bz0 + bz1) / 2:0.0}) box {bx1 - bx0:0.0}x{bz1 - bz0:0.0} floor<= {top:0.0} rim ceiling {ceilY:0.0} ({frac:P0}) walls to {wallTop:0.0} (+{wallTop - ceilY:0.0}, depth/narrow {(wallTop - ceilY) / MathF.Max(0.5f, narrow):0.00}) top: {string.Join(", ", topMats.OrderByDescending(kv => kv.Value).Take(3).Select(kv => kv.Key))}"));
+                }
+                if (holes == 0 && !names.Any()) continue;
+                Console.WriteLine(FormattableString.Invariant($"{id} {meta.Name} ({meta.InGameName}){(meta.Multiplayer ? " MP" : "")}: {patches} open patches {openArea:0} sq, {holes} ceiling holes {holeArea:0} sq"));
+                foreach (string l in lines) Console.WriteLine(l);
+            }
+        }
+
+        public static void Tris(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction() || args.Length < 8)
+            {
+                Console.WriteLine("-holidaytris <room> x0 x1 z0 z1 y0 y1");
+                return;
+            }
+            float F(int i) => float.Parse(args[i], System.Globalization.CultureInfo.InvariantCulture);
+            float x0 = F(2), x1 = F(3), z0 = F(4), z1 = F(5), y0 = F(6), y1 = F(7);
+            for (int id = 0; id < 160; id++)
+            {
+                RoomMetadata? meta;
+                try { meta = Metadata.GetRoomById(id, noThrow: true); } catch (ArgumentOutOfRangeException) { break; }
+                if (meta == null || meta.Name != args[1] && meta.InGameName != args[1]) continue;
+                if (Environment.GetEnvironmentVariable("MPH_SEES") is string seesY)
+                {
+                    // where snow may fall at height seesY over the box (RoofMap.SeesSky, the flakes' own test)
+                    int mk = meta.Multiplayer ? SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2)
+                        : SceneSetup.GetNodeLayer(GameMode.SinglePlayer, meta.NodeLayer, 1);
+                    var sm = MphRecomp.Holiday.HolidayGround.SkyMap(meta, mk, out _, out _, out _);
+                    float sy = float.Parse(seesY, System.Globalization.CultureInfo.InvariantCulture);
+                    for (float zz = z1; zz >= z0; zz -= 0.5f)
+                    {
+                        var row = new System.Text.StringBuilder($"  z {zz,6:F1} ");
+                        for (float xx = x0; xx <= x1; xx += 0.5f) row.Append(sm.SeesSky(new Vector3(xx, sy, zz)) ? '*' : '.');
+                        Console.WriteLine(row);
+                    }
+                }
+                Model all = Read.ReadRoomModelUncached(meta);
+                Model on = Read.ReadRoomModelUncached(meta);
+                on.FilterNodes(meta.Multiplayer ? SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2) : SceneSetup.GetNodeLayer(GameMode.SinglePlayer, meta.NodeLayer, 1)); // (the sky map's masks)
+                float sc = all.Scale.X;
+                Console.WriteLine($"{id} {meta.Name} ({meta.InGameName}) scale {sc}, {all.Nodes.Count} nodes, {all.Meshes.Count} meshes");
+                if (meta.EntityPath != null)
+                {
+                    foreach (Entity e in Read.GetEntities(meta.EntityPath, -1, firstHunt: false))
+                    {
+                        Vector3 p = e.Position;
+                        if (p.X < x0 - 6 || p.X > x1 + 6 || p.Z < z0 - 6 || p.Z > z1 + 6) continue;
+                        Console.WriteLine($"  entity {e.EntityId} {e.Type} '{e.NodeName}' layers 0x{e.LayerMask:X} at ({p.X:F1}, {p.Y:F1}, {p.Z:F1})"
+                            + (e is Entity<ObjectEntityData> o ? $" object model {o.Data.ModelId}" : "")
+                            + (e is Entity<PlatformEntityData> pl ? $" platform model {pl.Data.ModelId}" : ""));
+                    }
+                }
+                for (int ni = 0; ni < all.Nodes.Count; ni++)
+                {
+                    Node node = all.Nodes[ni];
+                    for (int k = 0; k < node.MeshCount; k++)
+                    {
+                        Mesh mesh = all.Meshes[node.MeshId / 2 + k];
+                        float[] v = DsDisplayList.Decode(all, mesh, isRoom: true);
+                        int s = DsDisplayList.Stride;
+                        int n = 0, up = 0, down = 0, steep = 0;
+                        Vector3 lo = new Vector3(float.MaxValue), hi = new Vector3(float.MinValue);
+                        for (int i = 0; i + 3 * s <= v.Length; i += 3 * s)
+                        {
+                            var a = new Vector3(v[i], v[i + 1], v[i + 2]) * sc;
+                            var b = new Vector3(v[i + s], v[i + s + 1], v[i + s + 2]) * sc;
+                            var c = new Vector3(v[i + 2 * s], v[i + 2 * s + 1], v[i + 2 * s + 2]) * sc;
+                            Vector3 m = (a + b + c) / 3;
+                            if (m.X < x0 || m.X > x1 || m.Z < z0 || m.Z > z1 || m.Y < y0 || m.Y > y1) continue;
+                            Vector3 nn = Vector3.Cross(b - a, c - a);
+                            if (nn.LengthSquared < 1e-8f) continue;
+                            if (Environment.GetEnvironmentVariable("MPH_TRIS") is string only && node.Name.Contains(only)) Console.WriteLine($"    tri {a.X:F1},{a.Y:F1},{a.Z:F1} | {b.X:F1},{b.Y:F1},{b.Z:F1} | {c.X:F1},{c.Y:F1},{c.Z:F1}");
+                            n++;
+                            float ny = nn.Normalized().Y;
+                            if (MathF.Abs(ny) < 0.2f) steep++; else if (ny > 0) up++; else down++;
+                            lo = Vector3.ComponentMin(lo, Vector3.ComponentMin(a, Vector3.ComponentMin(b, c)));
+                            hi = Vector3.ComponentMax(hi, Vector3.ComponentMax(a, Vector3.ComponentMax(b, c)));
+                        }
+                        if (n == 0) continue;
+                        Material mat = all.Materials[mesh.MaterialId];
+                        Node onNode = on.Nodes[ni];
+                        string state = $"{(node.Enabled && all.NodeParentsEnabled(node) ? "" : " FILE-OFF")}"
+                            + $"{(onNode.Enabled && on.NodeParentsEnabled(onNode) ? "" : " LAYER-OFF")}{(mesh.Visible ? "" : " HIDDEN")}"
+                            + $"{(MphRecomp.Holiday.HolidaySnow.Drawn(on, onNode) ? " counted" : " NOT-COUNTED")}";
+                        string tex = mat.TextureId >= 0 && mat.TextureId < all.Recolors[0].Textures.Count ? $"{all.Recolors[0].Textures[mat.TextureId].Format}" : "none";
+                        Console.WriteLine($"  node {ni} '{node.Name}' mesh {k} mat '{mat.Name}' alpha {mat.Alpha} poly {mat.PolygonMode} render {mat.RenderMode}"
+                            + $" cull {mat.Culling} tex {mat.TextureId}({tex}){state}: {n} tris (up {up}, down {down}, steep {steep})"
+                            + $" x {lo.X:F1}..{hi.X:F1} y {lo.Y:F1}..{hi.Y:F1} z {lo.Z:F1}..{hi.Z:F1}");
+                    }
+                }
+            }
+        }
+
         public static void Roofs(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction())

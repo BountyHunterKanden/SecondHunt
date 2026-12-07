@@ -91,6 +91,8 @@ namespace MphRead.Formats.Collision
             IReadOnlyList<ushort> pointIdxs = Read.DoOffsets<ushort>(bytes, header.PointIndexOffset, header.PointIndexCount);
             IReadOnlyList<CollisionData> data = Read.DoOffsets<CollisionData>(bytes, header.DataOffset, header.DataCount);
             IReadOnlyList<ushort> dataIdxs = Read.DoOffsets<ushort>(bytes, header.DataIndexOffset, header.DataIndexCount);
+            // "wc32" (big maps, MapCompiler): the same file with 32-bit grid cells; a face's point start gets its high
+            // bits in PaddingA (zero in every cartridge file)
             IReadOnlyList<CollisionEntry> entries = header.Type.MarshalString() == "wc32"
                 ? Read.DoOffsets<RawCollisionEntry32>(bytes, header.EntryOffset, header.EntryCount)
                     .Select(e => new CollisionEntry((int)e.DataCount, (int)e.DataStartIndex)).ToList()
@@ -450,6 +452,22 @@ namespace MphRead.Formats.Collision
         public IReadOnlyList<ushort> DataIndices { get; }
         public IReadOnlyList<CollisionEntry> Entries { get; }
         public Vector3 MinPosition { get; }
+        public int[]? HostSeenIds; // recomp: CollisionDetection's seen-stamp slot per face (12-06)
+        // recomp (12-07 [padride-exact]): the lists above as plain arrays (the same values, filled once with the seen ids) for
+        // CollisionDetection's face loops: on the Odin's AOT build each index of an IReadOnlyList was an interface call, several
+        // a face a sweep passes (most of a bot's pad ride room checks)
+        public CollisionData[]? HostData;
+        public ushort[]? HostDataIndices;
+        public Vector4[]? HostPlanes;
+        public Vector3[]? HostPoints;
+        public ushort[]? HostPointIndices;
+        public CollisionEntry[]? HostEntries;
+        // and each face's edge terms for the sphere sweep's edge test (cross X Y Z and its dot with the edge's second point, 4
+        // floats an edge from HostEdgeStart[face] * 4), worked out the first time a sweep tests the face (HostEdgeReady): the
+        // same sums as before on the same fixed points and plane, so the same bits, without a square root call every edge
+        public int[]? HostEdgeStart;
+        public float[]? HostEdges;
+        public bool[]? HostEdgeReady;
 
         public MphCollisionInfo(CollisionHeader header, IReadOnlyList<Vector3Fx> points, IReadOnlyList<Vector4Fx> planes,
             IReadOnlyList<ushort> ptIdxs, IReadOnlyList<CollisionData> data, IReadOnlyList<ushort> dataIdxs,

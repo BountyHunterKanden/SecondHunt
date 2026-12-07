@@ -852,7 +852,7 @@ namespace MphRecomp.Multiplayer.Net
             {
                 return;
             }
-            _lookTeam = team is 0 or 1 ? team : -1;
+            _lookTeam = team is >= 0 and < MatchSettings.MaxTeams ? team : -1; // (4 teams, 2026-12-03)
             _lookTeamAsk++;
             SendLook();
         }
@@ -1143,7 +1143,7 @@ namespace MphRecomp.Multiplayer.Net
             var w = new BinaryWriter(ms);
             Header(w, MsgJoin);
             w.Write(RomKey);
-            w.Write(Replay.ReplayFile.CurrentSimVersion);
+            w.Write(OnlineMatch.PlayVersion); // (the play version: OnlineMatch.PlayVersion)
             w.Write((byte)hunter);
             w.Write(nickname);
             w.Write((sbyte)rankLevel);
@@ -1220,6 +1220,45 @@ namespace MphRecomp.Multiplayer.Net
 
         private static int SideSeatOf(Joiner j) => j.SideSeat >= 0 ? j.SideSeat : j.Seat;
 
+        // host: the device on that side seat has this arena now (the host sent it: Arenas.Editor.MapShareLink)
+        public void AddArena(int seat, string arena)
+        {
+            lock (_lock)
+            {
+                if (_joiners.FirstOrDefault(j => SideSeatOf(j) == seat && !j.Left) is Joiner j) (j.Arenas ??= new HashSet<string>()).Add(arena);
+            }
+        }
+
+        // 9.3 S1 (served custom maps, Arenas.Editor.MapShareLink): a side payload straight to another relay slot (a served
+        // lobby's owner to a guest or to the match host, and back), and those that came here (from slot, payload; any thread)
+        public event Action<int, byte[]>? PeerReceived;
+
+        public void SendPeer(int slot, ReadOnlySpan<byte> payload)
+        {
+            if (slot < 0) return;
+            byte[] packet = new byte[1 + payload.Length];
+            packet[0] = MatchNetSide.MsgPeerSide;
+            payload.CopyTo(packet.AsSpan(1));
+            _net.Send(slot, packet);
+        }
+
+        // host: the relay slot of the device on that side seat (-1 = none)
+        public int SideSlot(int seat)
+        {
+            lock (_lock)
+            {
+                return _joiners.FirstOrDefault(j => SideSeatOf(j) == seat && !j.Left)?.Slot ?? -1;
+            }
+        }
+
+        // host: the side seat of the device on that relay slot (-1 = none)
+        public int SideSeatOfSlot(int slot)
+        {
+            lock (_lock)
+            {
+                return _joiners.FirstOrDefault(j => j.Slot == slot && !j.Left) is Joiner j ? SideSeatOf(j) : -1;
+            }
+        }
 
         public void SendSide(int seat, ReadOnlySpan<byte> payload)
         {
@@ -1289,6 +1328,11 @@ namespace MphRecomp.Multiplayer.Net
             if (data[0] == MatchNetVoice.MsgVoice)
             {
                 return; // (Voice O8's packets: VoiceChat reads them off the transport itself)
+            }
+            if (data[0] == MatchNetSide.MsgPeerSide)
+            {
+                PeerReceived?.Invoke(from, data[1..].ToArray()); // (9.3 S1: from any slot; its reader checks who it asked)
+                return;
             }
             if (data[0] == MatchNetSide.MsgSide)
             {
@@ -1473,7 +1517,7 @@ namespace MphRecomp.Multiplayer.Net
                     j.Back = true;
                     changed = true;
                 }
-                if (team is 0 or 1 && ask != j.TeamAsk)
+                if (team is >= 0 and < MatchSettings.MaxTeams && ask != j.TeamAsk)
                 {
                     j.TeamAsk = ask;
                     if (j.Player.Team != team)
@@ -1545,7 +1589,7 @@ namespace MphRecomp.Multiplayer.Net
                     }
                     known = null;
                 }
-                if (known == null && _hostStarted && romKey == RomKey && simVersion == Replay.ReplayFile.CurrentSimVersion)
+                if (known == null && _hostStarted && romKey == RomKey && simVersion == OnlineMatch.PlayVersion)
                 {
                     // O5 rejoin: a player of this match coming back after it left (the server gives it its slot again;
                     // or the same name from another slot)
@@ -1582,8 +1626,8 @@ namespace MphRecomp.Multiplayer.Net
                 }
                 string? refuse = romKey != RomKey
                     ? $"ROM revision differs (host {RomKey}, you {romKey}): both players need the same one"
-                    : simVersion != Replay.ReplayFile.CurrentSimVersion
-                    ? $"game version differs (host plays version {Replay.ReplayFile.CurrentSimVersion}, you {simVersion}): "
+                    : simVersion != OnlineMatch.PlayVersion
+                    ? $"game version differs (host plays version {OnlineMatch.PlayVersion}, you {simVersion}): "
                         + "update the game"
                     : _hostStarted ? "this match already started"
                     : Humans >= SeatLimit ? "this match is full"

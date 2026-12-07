@@ -518,6 +518,14 @@ namespace MphRead.Entities
             {
                 return Metadata.EmissionGreen;
             }
+            if (Team == Team.Blue) // recomp: 3rd/4th team
+            {
+                return Metadata.EmissionBlue;
+            }
+            if (Team == Team.Purple)
+            {
+                return Metadata.EmissionPurple;
+            }
             return base.GetEmission(inst, material, index);
         }
 

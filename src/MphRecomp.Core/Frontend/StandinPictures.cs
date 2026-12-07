@@ -19,6 +19,9 @@ namespace MphRecomp.Frontend
         // in the pictures' names (CharacterPictures' stem): a new framing or lighting draws them again
         public const string Stamp = "standin1";
 
+        // the picture key of the GUARDIAN slot (not a skin: a Guardian seat has none)
+        public const string GuardianPicture = "guardian";
+
         // the stand-in skins: the model each is drawn from, its colours and its pose
         public static (string Model, Hunter Rig, LookAlikes.Look Look, bool Float)? Of(string? skin) => skin?.ToLowerInvariant() switch
         {
@@ -27,6 +30,8 @@ namespace MphRecomp.Frontend
             "mp1wavetrooper" => ("Weavel_lod0", Hunter.Weavel, LookAlikes.Look.WaveTrooper, false),
             "mp1plasmatrooper" => ("Weavel_lod0", Hunter.Weavel, LookAlikes.Look.PlasmaTrooper, false),
             "darksamusstandin" => (DarkSamusStandin.ModelNames[0], Hunter.Samus, LookAlikes.Look.None, true),
+            // the Guardian's own DS body (SELECT HUNTER's GUARDIAN icon and portrait: no ROM picture of it; issue 16, 12-03)
+            GuardianPicture => ("Guardian_lod0", Hunter.Guardian, LookAlikes.Look.None, false),
             _ => null,
         };
 
@@ -37,6 +42,7 @@ namespace MphRecomp.Frontend
         public const float LiftFloor = 0.7f;
 
         private const int Super = 3; // samples per side of a picture pixel
+        private const float GuardianHeadScale = 0.8f;
         private const float HeadScale = 1.6f; // the head close-up's size over the head joint's own mesh
         private const float FovY = 30;
 
@@ -354,7 +360,9 @@ namespace MphRecomp.Frontend
             // the head joint's own vertices are about the helmet's front; the HD heads' size (95th percentile of the whole
             // head) is about twice that
             Vector3 size = hi - lo;
-            return ((lo + hi) / 2, MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 2 * HeadScale);
+            // the Guardian's head joint carries its whole head (beak and crest), not a helmet's front
+            float scale = model.Name.StartsWith("Guardian", StringComparison.Ordinal) ? GuardianHeadScale : HeadScale;
+            return ((lo + hi) / 2, MathF.Max(size.X, MathF.Max(size.Y, size.Z)) / 2 * scale);
         }
 
         // ---- the CPU rasterizer: MphRead's vertex lighting (SceneShaderSource lightShare, two lights in view space),

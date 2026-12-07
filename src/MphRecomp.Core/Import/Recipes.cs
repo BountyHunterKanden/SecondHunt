@@ -46,6 +46,9 @@ namespace MphRecomp.Import
                 Sha1 = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n")))).ToLowerInvariant(),
             };
             r.Game = r.Str("game");
+            // an arena's shipped "bots can stand here" marks are part of its import (ArenaNav): folded into the SHA-1 when
+            // there are any, so the import shows stale (BotMarks.StampRecipe; no marks = the text's own SHA-1)
+            if (kind == "arenas") r.Sha1 = MphRecomp.Arenas.BotMarks.StampRecipe(name, r.Sha1);
             return r;
         }
     }

@@ -264,7 +264,11 @@ namespace MphRead.Entities
                 {
                     return;
                 }
-                if (fallJump < 0 || toward * fallJump < across - 1)
+                // (HostBotPadThrow) a pad's throw at its top that the fall as she is won't take to her node: the jump is all
+                // she has left and can't do worse than the fall back to the pad, so she presses it, a foe in sight or not
+                // (pad 133 -> node 14: a slow drift at the top read as out of reach; Speed.Y > 0 above waited for the top)
+                bool padLast = HostBotPadThrow && !UnstickGrounded;
+                if (!padLast && (fallJump < 0 || toward * fallJump < across - 1))
                 {
                     return;
                 }
@@ -272,11 +276,11 @@ namespace MphRead.Entities
                 {
                     return; // the fall as she is comes down on a floor at the node's height: she walks the rest
                 }
-                if (!EdgePadArcClear(jump, dy, g))
+                if (!padLast && !EdgePadArcClear(jump, dy, g))
                 {
                     return;
                 }
-                if (UnstickSeesFoe())
+                if (!padLast && UnstickSeesFoe())
                 {
                     return;
                 }

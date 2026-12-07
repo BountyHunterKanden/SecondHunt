@@ -40,7 +40,7 @@ internal sealed partial class CampaignRetroBody
                 try
                 {
                     _fxCfg = BodyFx.Config.Load(Body.Dir);
-                    if (_fxCfg != null) _fxLib = RetroParticles.Load(FxDir);
+                    if (_fxCfg != null) _fxLib = RetroParticles.Load(FxDir, echoes: FxEchoes); // (Echoes enemies: CampaignRetroBody.Enemy.cs)
                     foreach (uint id in _fxCfg?.Sfx.Keys ?? (IEnumerable<uint>)System.Array.Empty<uint>())
                     {
                         string wav = Path.Combine(FxDir, BodyFx.SfxFile(id));

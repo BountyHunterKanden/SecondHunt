@@ -130,6 +130,7 @@ internal sealed partial class CampaignRenderer
             MphRead.GameMode gameMode = Enum.Parse<MphRead.GameMode>(mode!.Replace(" ", ""), ignoreCase: true);
             string arenaName = args.Get("arena") ?? "Combat Hall";
             // the arena table is plain metadata (no ROM access), so it can be resolved before the ROM paths are set
+            MphRecomp.Arenas.Editor.MapShare.Register(); // (a dev launch into a map share token: its placeholder room)
             RoomMetadata arena = MatchArenas.Find(arenaName) ?? throw new ArgumentException($"no arena {arenaName}");
             int bots = int.TryParse(args.Get("bots"), out int b) ? b : 3;
             int level = int.TryParse(args.Get("botlevel"), out int l) ? l : 1;

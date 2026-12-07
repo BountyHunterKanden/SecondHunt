@@ -20,7 +20,7 @@ internal sealed class CreditsScreen : PageScreen
     }
 
     static string Header() =>
-        $"{BuildFlags.AppName} {BuildFlags.Version} for Windows\n\n"
+        $"{BuildFlags.AppName} {BuildFlags.Version} for {(OperatingSystem.IsWindows() ? "Windows" : "Linux")}\n\n"
         + "A fan-made recompilation project built on MphRead by NoneGiven (MIT licence).\n"
         + "Metroid Prime Hunters is (c) Nintendo. This app contains no game code or data: it runs from the ROM\n"
         + "you provide. It is not affiliated with or endorsed by Nintendo.\n\n"

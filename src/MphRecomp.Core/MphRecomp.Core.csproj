@@ -30,9 +30,14 @@
          library so the app can make every derived file from the user's own games. Read by Import/Recipes.cs. -->
     <EmbeddedResource Include="..\..\recipes\**\*.json" LogicalName="recipes/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\recipes\standin\**\*.png" LogicalName="recipes/standin/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Limoki's no-import Trooper on our own rig (Multiplayer/TrooperStandin.cs; its body.gx.json rides the json line) -->
+    <EmbeddedResource Include="..\..\recipes\standin\Trooper\body.bin;..\..\recipes\standin\Trooper\body.cfg" LogicalName="recipes/standin/Trooper/%(Filename)%(Extension)" />
     <!-- The owner's pickup placements for real matches under EXTRA PICKUPS (Arenas/PlacedPickups.cs, 0.2.0): spots only
          (item names + positions), made with the dev placement editor. -->
     <EmbeddedResource Include="Arenas\Placements\*.json" LogicalName="placements/%(Filename)%(Extension)" />
+    <!-- bot move tables solved on the PC (BotMoveTable: used when the device's import gave the same graph) -->
+    <EmbeddedResource Include="Arenas\BotMoves\*.tsv" LogicalName="botmoves/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Arenas\BotBridges\*.tsv" LogicalName="botbridges/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Frontend\Art\second_hunt_logo.png" LogicalName="second_hunt_logo.png" />
     <!-- HOLIDAY MODE's sleigh bell (Music/HolidayBells.cs): the owner's private one-shot, XOR-packed, never in git
          (.gitignore); without it the app makes its own bell. -->

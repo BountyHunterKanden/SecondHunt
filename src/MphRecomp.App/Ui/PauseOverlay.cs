@@ -30,6 +30,8 @@ internal sealed partial class PauseOverlay
     public bool NetMatch { get; set; }
     // an online match (MatchSession.ConfigureMatch): the pause gets CHAT, the lobby's CHAT page on this match's connection
     public MphRecomp.Multiplayer.Net.OnlineMatch? OnlineChat { get; set; }
+    // the match's arena (CampaignLaunch): a custom map's pause has MAP INFO (docs/MAP_EDITOR.md 9.2 F)
+    public Func<string?>? Arena { get; set; }
     public event Action? Resumed, QuitToMenu, QuitToDesktop, DevTools;
     // QUIT's YES pressed: QuitToMenu follows after its flash (~0.3 s), the menu staying open meanwhile
     public event Action? QuitPressed;
@@ -54,6 +56,11 @@ internal sealed partial class PauseOverlay
     // the campaign (CampaignLaunch): who the file being played is (RecompMenus.CampaignPlays), so CAMPAIGN TROOPER/SYLUX
     // TYPE show only on his own file
     public Func<string?>? CampaignPlays { get; set; }
+    // ... and its colour now / a new one (RecompMenus.CampaignColour: the HUNTER COLOUR row, owner 2026-12-03), and who it
+    // plays, for that row's colour box (RecompMenus.CampaignWho, owner 2026-12-07)
+    public Func<int?>? CampaignColour { get; set; }
+    public Action<int>? CampaignColourSet { get; set; }
+    public Func<(MphRead.Hunter Hunter, string? Character, string? Skin)?>? CampaignWho { get; set; }
 
     public PauseOverlay(string settingsPath, string modsDir)
     {
@@ -102,9 +109,13 @@ internal sealed partial class PauseOverlay
                 _session.Settings.ReloadFrom(_settingsPath);
             }
             _session.Recomp.CampaignPlays = CampaignPlays;
+            _session.Recomp.CampaignColour = CampaignColour;
+            _session.Recomp.CampaignColourSet = CampaignColourSet;
+            _session.Recomp.CampaignWho = CampaignWho;
             _session.Recomp.InNetMatch = NetMatch;
             _session.Recomp.InOnlineMatch = NetMatch && OnlineChat != null; // the camera row greys out (RecompMenus); LAN can switch it
             _session.Recomp.PauseChat = OnlineChat is { Disposed: false } chat ? chat : null; // CHAT (RecompMenus.PausePage)
+            _session.Recomp.PauseArena = Arena?.Invoke(); // (9.2 F: MAP INFO for a custom map)
             _session.Recomp.EditTouchLayout = EditTouchLayout == null ? null : BeginEditTouchLayout;
             Editing = false;
             open(_session);
@@ -204,6 +215,7 @@ internal sealed partial class PauseOverlay
     // a touch's down / move / up / cancel (0-3): settings and CONTROLS scroll by a drag (FrontendSession.TouchCanvas)
     public void Touch(float x, float y, int kind) => HoldSounds(() => { if (HudEditing) { _hudEditor!.Touch(x, y, kind); return; } if (!Editing) _session?.TouchCanvas(x, y, kind); });
     public void ScrollWheel(float notches) { if (HudEditing) { _hudEditor!.ScrollWheel(notches); return; } if (!Editing) _session?.ScrollWheel(notches); }
+    public void Pinch(float span, int kind) { if (HudEditing) _hudEditor!.Pinch(span, kind); } // (two fingers: CUSTOMIZE HUD sizes its part)
     public void ScrollStick(float y) { if (HudEditing) { _hudEditor!.ScrollStick(y); return; } if (!Editing) _session?.ScrollStick(y); }
 
     // The menu's click for a press sounds before the press acts, so it's held until we know what the press did: one that

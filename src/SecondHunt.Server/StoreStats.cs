@@ -109,9 +109,14 @@ namespace SecondHunt.Server
                     {
                         Set(HubCategory.WinRate, rate);
                     }
-                    int stars = HubRules.After(before[l.Code], l.Place, l.Team, teams,
-                        lines.Where(o => o.Code != l.Code).Select(o => (before[o.Code], o.Place, o.Team)));
-                    Set(HubCategory.RankPoints, stars);
+                    // (0.13.1: a player whose rank the server keeps from their devices' changes isn't recounted here: their
+                    // device counted this match by the same rule and reports it, StoreRank.cs)
+                    if (!HasRankOwn(l.Code))
+                    {
+                        int stars = HubRules.After(before[l.Code], l.Place, l.Team, teams,
+                            lines.Where(o => o.Code != l.Code).Select(o => (before[o.Code], o.Place, o.Team)));
+                        Set(HubCategory.RankPoints, stars);
+                    }
                     Set(HubCategory.Points, HubRules.Overall(games, wins, Stat(l.Code, StatTotal, Kills),
                         Stat(l.Code, StatTotal, HubCategory.Headshots), rate));
                     Add(ContentKeys.Hunter, s.Hunter, 1);

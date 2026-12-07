@@ -308,6 +308,8 @@ namespace MphRead
             MphRecomp.Config.RecompSettings.PublicBuild = Environment.GetEnvironmentVariable("FE_PUBLIC") == "1";
             // FE_PAD=1: as with a controller connected (the settings tabs' L1 / R1)
             if (Environment.GetEnvironmentVariable("FE_PAD") == "1") MphRecomp.Frontend.RecompMenus.PadConnected = () => true;
+            // FE_DESKTOP=1: as the Windows build (its PC-only rows, as -fecanvas)
+            if (Environment.GetEnvironmentVariable("FE_DESKTOP") == "1") MphRecomp.Config.RecompSettings.DesktopHost = true;
             // FE_SETTINGS=<file>: a settings file (its folder also takes IMPORT GAMES' outputs: hd/, guns/, import/)
             FrontendSession session = FrontendSession.Load(root ?? Paths.FileSystem, settingsPath: Environment.GetEnvironmentVariable("FE_SETTINGS"),
                 modsDir: Environment.GetEnvironmentVariable("FE_MODS"), savesDir: Environment.GetEnvironmentVariable("FE_SAVES"));
@@ -324,6 +326,20 @@ namespace MphRead
                     log.Add($"{session.Frame}: picker {request.Kind} {request.GameId} ({String.Join(" ", request.Extensions)}) -> {importPick}");
                     picked(importPick == "cancel" ? null : new MphRecomp.Frontend.ImportPicked(Path.GetFullPath(importPick), Path.GetFileName(importPick)));
                 };
+            }
+            // FE_MAPROOT=<folder>: the map maker's share folder (public/, received/: MapShare.RootOverride); FE_PAUSEARENA=
+            // <token | "first" | a map title>: the pause menu's arena, for its MAP INFO row and card (9.2 F)
+            if (Environment.GetEnvironmentVariable("FE_MAPROOT") is string mapRoot)
+            {
+                MphRecomp.Arenas.Editor.MapShare.RootOverride = Path.GetFullPath(mapRoot);
+                MphRecomp.Arenas.Editor.MapShare.Register(force: true);
+            }
+            if (Environment.GetEnvironmentVariable("FE_PAUSEARENA") is string pauseArena)
+            {
+                var maps = MphRecomp.Arenas.Editor.MapShare.Maps;
+                session.Recomp.PauseArena = pauseArena.StartsWith("SHMAP_", StringComparison.Ordinal) ? pauseArena
+                    : (pauseArena == "first" ? maps.FirstOrDefault() : maps.FirstOrDefault(m => m.Title == pauseArena))?.Token;
+                log.Add($"pause arena {session.Recomp.PauseArena ?? "(none)"} of {maps.Count} maps");
             }
             // FE_ENDING=good|bad: back from an ending (as a campaign hands over): the menus open where ReturnPage says, the
             // credits, then the results page with sample numbers

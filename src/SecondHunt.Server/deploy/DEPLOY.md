@@ -85,7 +85,7 @@ chat). The topic is in the owner's notes, not the repo: anyone who knows it coul
 
 ## 6. Served games: the match host and its game files (server 0.8.0+, docs/DEDICATED_SERVERS.md)
 Every deploy also puts up `SecondHuntMatchHost` (one process per served match) and the unit that passes
-`--matchhost /opt/secondhunt/SecondHuntMatchHost --matchhost-data /var/lib/secondhunt/gamedata --max-matches 3`.
+`--matchhost /opt/secondhunt/SecondHuntMatchHost --matchhost-data /var/lib/secondhunt/gamedata --max-matches 5` (3 on the 1 GB plan until 2026-11-28; 5 on the 2 GB plan).
 Served matches need the owner's own extracted game files on the server, picked by name (`gamedata.txt`, names only):
 ```
 .\gamedata.ps1 -Extract <...\files\AMHE1> -Out <scratch folder>

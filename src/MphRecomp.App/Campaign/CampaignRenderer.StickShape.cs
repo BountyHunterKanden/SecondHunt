@@ -16,6 +16,8 @@ internal sealed partial class CampaignRenderer
         StickShape.Load(s);
         _scoreboardToggle = s.ScoreboardToggle;
         _spiderToggle = s.SpiderToggle;
+        _missileLastBeam = s.MissileToggleLastBeam; // (CampaignRenderer.MissileToggle.cs)
+        _weaponRing.PowerCentre = s.RingPowerCentre; // (Core WeaponRingInput.cs, MphRead PlayerWeaponRing.cs)
     }
 
     // the controller's aim stick on the aim curve (never the touch stick); LINEAR leaves it as it is

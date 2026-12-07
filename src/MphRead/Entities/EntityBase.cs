@@ -39,6 +39,18 @@ namespace MphRead.Entities
 
         protected readonly SoundSource _soundSource = new SoundSource();
 
+        // host hook: every sound this entity started on the host's mixer stops now. A host whose mixer outlives the scene
+        // (the App's GameSfxPlayer: Sfx.ShutDown's ShutDown is a no-op there) calls it on each entity as it ends the scene,
+        // as the game's scene end stops all sounds; otherwise a loop left playing (Trace's crawl as she boards the gunship,
+        // muted under the hatch prompt) was heard again in the next scene. The mixer is passed in: by then the scene's own
+        // cleanup has set Sfx.Instance to null. The two calls cover both stop rules (unforced: loops + cancellables;
+        // forced: all but no-update one-shots, which end by themselves)
+        public virtual void HostStopSounds(SfxInstanceBase sfx)
+        {
+            sfx.StopSoundFromSource(_soundSource, force: false);
+            sfx.StopSoundFromSource(_soundSource, force: true);
+        }
+
         public Matrix4 Transform
         {
             get

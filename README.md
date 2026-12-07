@@ -104,8 +104,8 @@ plaza.
   with its own morph ball. No Dark Samus imported? Pick Limoki's low-poly Dark Samus.
 - **HD Samus suits** from the _Metroid Prime Trilogy_ games you import, the beta Phazon Suit included, and **Sylux in his _Metroid Prime 4:
   Beyond_ suit**
-- Playing with someone who hasn't imported a hunter? They still see you as a stand-in: the Pirate Trooper in his skin's
-  colors, Dark Samus as Limoki's low-poly Dark Samus, and HD Samus or _Beyond_ Sylux as the original MPH Samus
+- Playing with someone who hasn't imported a hunter? They still see you as a stand-in: the Pirate Trooper as Limoki's
+  low-poly Pirate Trooper in his skin's colors, Dark Samus as Limoki's low-poly Dark Samus, and HD Samus or _Beyond_ Sylux as the original MPH Samus
   or Sylux.
 
 <p align="center">
@@ -156,6 +156,7 @@ plaza.
 <a name="in-the-works"></a>
 <p><a href="#in-the-works"><img src="docs/images/hy-h3-in-the-works.png" width="100%" alt="In the works"></a></p>
 
+These aren't in public builds yet.
 
 - **_First Hunt_**, the demo that came with the DS, as its own mode from your own cart: its menus, the Regulator and
   Morph Ball rooms, Survivor and its multiplayer arenas
@@ -211,7 +212,8 @@ Second Hunt wouldn't be where it is without these people:
   and a longer lag compensation rewind.
 - **Limoki**, for the low-poly Dark Samus model that Dark Samus seats wear when no Dark Samus is imported, and the
   morph ball to match. The app builds them from your own game files plus Limoki's edits, so none of the
-  game's art ships with it. Limoki also helped with the Second Hunt logo.
+  game's art ships with it. Limoki also made the low-poly Pirate Trooper that Trooper seats wear when no Trooper is
+  imported; it moves on Second Hunt's own skeleton and animations. Limoki also helped with the Second Hunt logo.
 - **Everyone who reported issues on GitHub** that have since been fixed or added:
   - [@MusicGoat91](https://github.com/MusicGoat91): QUIT SECOND HUNT? on the title screen ([#3](https://github.com/BountyHunterKanden/SecondHunt/issues/3)),
     typing on the on-screen keyboards with a PC keyboard ([#4](https://github.com/BountyHunterKanden/SecondHunt/issues/4)), and side mouse buttons repeating

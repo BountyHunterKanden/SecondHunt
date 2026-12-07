@@ -79,7 +79,7 @@ internal sealed partial class CampaignRenderer
     // caller), then Render's state for the HUD
     void DrawDof()
     {
-        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, _screenFb);
         GLES30.GlViewport(0, 0, _width, _height);
         GLES30.GlDisable(GLES30.GlDepthTest);
         GLES30.GlDisable(GLES30.GlStencilTest);

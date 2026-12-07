@@ -37,6 +37,7 @@ namespace MphRecomp.Campaign
             for (int i = 0; i < seats; i++)
             {
                 snap.Seats[i] = PlayerEntity.Players[i].NetCapture();
+                snap.Seats[i].Flags |= PlayerEntity.Players[i].NetTurretFlag; // (11-27: Weavel's turret up, NetFollowTurret)
                 snap.Points[i] = (short)GameState.Points[i];
                 snap.Kills[i] = (short)GameState.Kills[i];
                 snap.Deaths[i] = (short)GameState.Deaths[i];

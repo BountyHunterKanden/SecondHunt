@@ -103,6 +103,7 @@ namespace MphRead.Entities
             // after a player (a bot standing still while fighting isn't stuck)
             public NodeData3? AuditTarget => _node40;
             public NodeData3? AuditPrev => _node44;
+            public NodeData3? AuditGoal => _node3C;
             public bool AuditFighting => Flags2.TestFlag(AiFlags2.TargetPlayer);
             public bool AuditSees => UnstickSeesFoe();
             // following nodes this step (the travel driver ran), as against a fight's own moves
@@ -112,7 +113,8 @@ namespace MphRead.Entities
 
             public string AuditMove() => $"wall {_player._horizColTimer} grounded {_player.Flags1.TestFlag(PlayerFlags1.Grounded)} f118 {Field118} speed {_player.Speed.X:0.00},{_player.Speed.Y:0.00},{_player.Speed.Z:0.00} "
                 + $"hold {AuditOnHold} n3c {_node3C?.Id} at {(long)_scene.FrameCount - _unstickTravelAt} travel {AuditTravel} unstick {BotUnstickOn} prevInRange {(_node44 != null && IsNodeInRange(_node44))} "
-                + $"clock {_unstickFrames} climb {_unstickClimb} climbs {_unstickClimbs} drift {_unstickDrift} counts {HostUnstickCounts[0]},{HostUnstickCounts[1]},{HostUnstickCounts[2]},{HostUnstickCounts[3]} guard {_edgeGuard}/{HostEdgeGuardCount}";
+                + $"clock {_unstickFrames} climb {_unstickClimb} climbs {_unstickClimbs} drift {_unstickDrift} counts {HostUnstickCounts[0]},{HostUnstickCounts[1]},{HostUnstickCounts[2]},{HostUnstickCounts[3]} guard {_edgeGuard}/{HostEdgeGuardCount}"
+                + $" kind {_navKind} mv {_mpMove?.ToString() ?? "-"} lead {_mpLead} mpj {_mpJump} std {_player.Flags1.TestFlag(PlayerFlags1.Standing)}";
 
             // a teleport (the audit's Put) starts the stuck fix's clock again: in a match a bot never jumps spots, but the audit
             // puts it down within 2 units of where the last link ended, and the carried clock fired a jump at once (a test artifact)

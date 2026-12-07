@@ -720,6 +720,8 @@ namespace MphRecomp.Frontend
         // the chosen arena stays chosen when the list changes
         private void RefreshArenas()
         {
+            MphRecomp.Arenas.Editor.MapShare.Register();
+            _shareVersion = MphRecomp.Arenas.Editor.MapShare.Version;
             List<RoomMetadata> imported;
             try
             {
@@ -858,6 +860,7 @@ namespace MphRecomp.Frontend
 
         private string ArenaName(int index)
         {
+            if (index == _setup.Arena && _hostMap != null && Lan is { IsHost: false }) return ArenaWord(MphRecomp.Arenas.Editor.MapShare.Label(_hostMap));
             int room = ArenaRooms[index];
             if (room == RandomArena) return Word("random");
             RoomMetadata? meta = Metadata.GetRoomById(room, noThrow: true);
@@ -870,6 +873,8 @@ namespace MphRecomp.Frontend
 
         private string MapSize(int index)
         {
+            // (9.3 T3: the guest's own progress while the host's map or its texture pack comes)
+            if (index == _setup.Arena && Lan is { IsHost: false } && MphRecomp.Arenas.Editor.MapShareLink.Default.Line(brief: true) is string coming) return coming;
             if (index == _setup.Arena && _hostMap != null && Lan is { IsHost: false }) return "";
             int room = ArenaRooms[index];
             if (!ArenaSize.TryGetValue(room, out int size))
@@ -944,7 +949,7 @@ namespace MphRecomp.Frontend
                 int id = r < 4 ? _players[r] : _seats8.Strings[r - 4];
                 if (id < 0) continue;
                 string name = !seat.Used || waiting ? "" : seat.Bot ? BotWord(seat)
-                    : seat.Remote ? (seat.Name ?? "").ToLowerInvariant() : StreamerPrivacy.Name(_setup.Nickname, mine: true);
+                    : seat.Remote ? (seat.Name ?? "") : StreamerPrivacy.Name(_setup.Nickname, mine: true);
                 if (r < 4) s.Fill(id, name);
                 else s.Set(id, name); // (seats 5-8: our strings)
             }
@@ -1681,6 +1686,7 @@ namespace MphRecomp.Frontend
                 int ch = FindItem(p, it => HasWidget(_file!, it, choice[h]) && MathF.Abs(it.X - SeatX[seat]) < 2);
                 si.Portrait[HunterOrder[h]] = ch;
             }
+            si.Portrait[Hunter.Guardian] = GuardianPortrait(p, seat); // (issue 16: a copy of Samus's, CharacterPicker.cs)
             si.Name = FindItem(p, it => it.IsText && MathF.Abs(it.X - nameX[seat]) < 2 && it.Y > 40 && it.Y < 120);
             int ItemCalling(int call) => FindItem(p, it => Calls(it).Contains(call));
             // the arrows themselves (a bot's check also makes their calls on Left / Right: matching by call alone found
@@ -1736,13 +1742,28 @@ namespace MphRecomp.Frontend
 
         private int UsedSeats => _setup.Seats.Count(s => s.Used);
 
-        // both teams need one or two players (0x213715C); P8: with 5-8 seats, one to four
+        // both teams need one or two players (0x213715C); P8: with 5-8 seats, one to four. Ours since 2026-12-03 (SecondHunt
+        // issue 18, owner "I want all kind of unbalanced teams allowed" + "4 teams of 2"): any split, two or more teams
         private bool TeamsLegal()
         {
             if (!_setup.TeamPlay) return true;
-            int a = _setup.Seats.Count(s => s.Used && s.Team == 0), b = _setup.Seats.Count(s => s.Used && s.Team == 1);
-            int most = UsedSeats > 4 ? 4 : 2;
-            return a >= 1 && a <= most && b >= 1 && b <= most;
+            return _setup.Seats.Where(s => s.Used).Select(s => s.Team).Distinct().Count() >= 2;
+        }
+
+        // the lobby's teams: four (0 orange, 1 green, 2 blue, 3 purple), Capture two (its arenas' two bases)
+        private static int LobbyTeams => MatchSettings.TeamsFor(CurrentMode.Solo == GameMode.Capture ? GameMode.Capture : GameMode.BattleTeams);
+
+        // a seat's team piece: MPH's orange one (TeamA) for orange, and turned blue / purple for the 3rd / 4th team
+        // (MenuEngine.SetItemHue, the hues of HunterColours' team sets), the green one (TeamB) for green
+        private static void ShowTeam(MenuEngine menu, SeatItems si, Seat seat, bool on, Action<int, bool> vis)
+        {
+            int team = seat.Team;
+            vis(si.TeamA, on && team is 0 or 2 or 3);
+            vis(si.TeamB, on && team == 1);
+            if (si.TeamA < 0) return;
+            if (team == 2) menu.SetItemHue(si.TeamA, 220);
+            else if (team == 3) menu.SetItemHue(si.TeamA, 320); // pink (2026-12-05, was purple 285)
+            else menu.ClearItemHue(si.TeamA);
         }
 
         private void Lobby(MenuEngine menu, bool entering = false)
@@ -1752,6 +1773,7 @@ namespace MphRecomp.Frontend
             for (int s = 0; s < _seats!.Length; s++)
             {
                 Seat seat = _setup.Seats[s];
+                if (seat.Team >= LobbyTeams) seat.Team %= LobbyTeams; // (Capture: two teams; 2026-12-03)
                 SeatItems si = _seats![s];
                 foreach ((Hunter h, int item) in si.Portrait) Show(menu, item, seat.Used && seat.Hunter == h);
                 bool editing = seat.Used && (s == 0 || !seat.Ready); // the hunter arrows (a bot's until it's confirmed)
@@ -1761,8 +1783,7 @@ namespace MphRecomp.Frontend
                 Show(menu, si.Check, seat.Used && seat.Bot && !seat.Ready);
                 Show(menu, si.Remove, seat.Used && seat.Bot);
                 for (int k = 0; k < 3; k++) Show(menu, si.Stars[k], seat.Used && seat.Bot && seat.Ready && seat.Level == k);
-                Show(menu, si.TeamA, seat.Used && _setup.TeamPlay && seat.Team == 0);
-                Show(menu, si.TeamB, seat.Used && _setup.TeamPlay && seat.Team == 1);
+                ShowTeam(menu, si, seat, seat.Used && _setup.TeamPlay, (item, on) => Show(menu, item, on));
                 Show(menu, si.Name, seat.Used);
             }
             LayoutSeats8(menu, (item, visible) => Show(menu, item, visible)); // (P8: two rows past 4)
@@ -1810,8 +1831,9 @@ namespace MphRecomp.Frontend
             else if (b is 147 or 148 or 153 or 154 or 161 or 162 or 169 or 170)
             {
                 int seat = SeatOr(b < 153 ? 0 : b < 161 ? 1 : b < 169 ? 2 : 3);
-                // the shown team button switches to the other team
-                _setup.Seats[seat].Team = 1 - _setup.Seats[seat].Team;
+                // the shown team button switches to the next team (ours, 2026-12-03: orange, green, blue, purple; Capture
+                // two, as vanilla's other team)
+                _setup.Seats[seat].Team = (_setup.Seats[seat].Team + 1) % LobbyTeams;
             }
             else if (b is 149 or 155 or 157 or 163 or 165 or 171) return true; // no-ops (a portrait's "arrived hidden")
             else if (b == 146)
@@ -2061,7 +2083,7 @@ namespace MphRecomp.Frontend
         private string MenuName(MatchResults.Player p, bool mine) =>
             p.Bot && p.Character != null ? p.Character.ToLowerInvariant() // D7: a TROOPER / DARK SAMUS bot by its character
             : p.Bot && BotNames.TryGetValue(p.Hunter, out string? bot) ? Word(bot)
-            : StreamerPrivacy.Name(p.Nickname, mine).ToLowerInvariant(); // (STREAMING: mine = the local seat)
+            : StreamerPrivacy.Name(p.Nickname, mine); // (STREAMING: mine = the local seat)
 
         private void Results(MenuEngine menu, bool entering = false)
         {
@@ -2089,10 +2111,15 @@ namespace MphRecomp.Frontend
                 MatchResults.Player? p = shown[row];
                 PutString(s, ResultNameString(row), p == null ? "" : MenuName(p, p.Seat == r.LocalSeat));
                 // the white name without team play, else the team's colour; the local player's is Selected
-                int keep = p == null ? -1 : !r.Teams ? 0 : 1 + Math.Clamp(p.Team, 0, 1);
+                // (recomp 2026-12-06, owner's screenshot: the 3rd / 4th team's names came out green: the orange name turned
+                // blue / pink, as the lobby's team pieces are, ShowTeam)
+                int keep = p == null ? -1 : !r.Teams ? 0 : p.Team == 1 ? 2 : 1;
                 for (int k = 0; k < 3; k++)
                 {
                     int item = ResultNameItems(row)[k];
+                    if (k == 1 && p != null && r.Teams && p.Team == 2) menu.SetItemHue(item, 220);
+                    else if (k == 1 && p != null && r.Teams && p.Team == 3) menu.SetItemHue(item, 320);
+                    else if (k == 1) menu.ClearItemHue(item);
                     if (!entering) continue;
                     ShowAtEntry(menu, item, k == keep);
                     if (k == keep && p!.Seat == r.LocalSeat) _selectWhenIn = item;
@@ -2127,7 +2154,7 @@ namespace MphRecomp.Frontend
             foreach ((int m, int item) in _medal) ShowAtEntry(menu, item, m == medal);
             ShowAtEntry(menu, _lightning, lightning);
             if (lightning) menu.Host?.OnSound(menu, LightningSound, "results lightning");
-            ShowAtEntry(menu, _teamDivide, r.Teams); // (P8: 5-8 rows, one team above it, the other below)
+            ShowAtEntry(menu, _teamDivide, ResultsSplit(r)); // (P8: 5-8 rows, one team above it, the other below; 2026-12-03: two teams that fit their halves only)
             Log?.Invoke($"multiplayer: results {r.Mode}, {r.Rows.Count} players, local place {place + 1}{(tied ? " (tied)" : "")}");
         }
 
@@ -2215,6 +2242,7 @@ namespace MphRecomp.Frontend
         private int _joinLobbyVersion; // the LanSession.LobbyVersion the joiner's lobby shows
         private int _shareVersion;     // the arenas the host sends that the list has (a shared-arena list version)
         private static string? _hostMap; // LAN joiner: the host's arena while it isn't on this list yet (the map still coming)
+        private string? _shareLine; // LAN joiner: the map's progress last shown (9.3 T3)
         private int _lanTick, _hostRetry;
         // CREATE OR JOIN's AVAILABLE GAMES rows: the red bars (calls 95-98) and their texts ("game1".."game4")
         private readonly int[] _rowBar = { -1, -1, -1, -1 }, _rowText = { -1, -1, -1, -1 };
@@ -2323,7 +2351,7 @@ namespace MphRecomp.Frontend
 
         private static string RowName(LanHostInfo[] hosts, int k)
         {
-            string name = hosts[k].Name.ToLowerInvariant();
+            string name = hosts[k].Name;
             if (name.Length > 10) name = name[..10];
             bool twin = hosts.Where((h, i) => i != k && h.Name.Equals(hosts[k].Name, StringComparison.OrdinalIgnoreCase)).Any();
             if (hosts[k].Running) return "rejoin " + (name.Length > 6 ? name[..6] : name); // (your seat in its match)
@@ -2387,6 +2415,8 @@ namespace MphRecomp.Frontend
             RoomMetadata? room = MatchArenas.Find(s.Arena);
             int arena = room == null ? -1 : Array.IndexOf(ArenaRooms, room.Id);
             if (arena >= 0) _setup.Arena = arena;
+            // (the host's map isn't on the list yet: its name shows, not the arena before it)
+            _hostMap = arena < 0 && MphRecomp.Arenas.Editor.MapShare.IsToken(s.Arena) ? s.Arena : null;
             for (int i = 0; i < _setup.Seats.Length; i++)
             {
                 MatchPlayer? p = i < s.Players.Count ? s.Players[i] : null;
@@ -2500,8 +2530,7 @@ namespace MphRecomp.Frontend
                 foreach ((Hunter h, int item) in si.Portrait) Vis(item, used && seat.Hunter == h);
                 foreach (int item in new[] { si.ArrowFrame, si.Left, si.Right, si.Check, si.Remove }) Vis(item, false);
                 for (int k = 0; k < 3; k++) Vis(si.Stars[k], used && seat.Bot && seat.Level == k);
-                Vis(si.TeamA, used && _setup.TeamPlay && seat.Team == 0);
-                Vis(si.TeamB, used && _setup.TeamPlay && seat.Team == 1);
+                ShowTeam(menu, si, seat, used && _setup.TeamPlay, Vis);
                 Vis(si.Name, used);
             }
             LayoutSeats8(menu, Vis); // (P8: two rows past 4)
@@ -2630,6 +2659,13 @@ namespace MphRecomp.Frontend
                 return;
             }
             if (_joinState != 2 || lan == null || lan.IsHost) return;
+            // 9.3 T3: the map's progress shows in the arena box's size slot (MapSize); refilled when it changes
+            string? coming = MphRecomp.Arenas.Editor.MapShareLink.Default.Line(brief: true);
+            if (coming != _shareLine)
+            {
+                _shareLine = coming;
+                FillStrings();
+            }
             if (lan.PeerLeft)
             {
                 Log?.Invoke("multiplayer: lan: the host left");
@@ -2637,6 +2673,12 @@ namespace MphRecomp.Frontend
                 Popup?.Inform("the host left.");
                 menu.GoTo(CreateJoinPage);
                 return;
+            }
+            // (the host's map came in: the list gets it, and the lobby shows it again)
+            if (_joinShown && (MphRecomp.Arenas.Editor.MapShare.Version != _shareVersion || MphRecomp.Arenas.Editor.MapShare.Dirty))
+            {
+                RefreshArenas();
+                _joinLobbyVersion = -1;
             }
             if (!_joinShown && lan.Settings != null)
             {
@@ -2902,7 +2944,7 @@ namespace MphRecomp.Frontend
                 2 => new[] { mine[0], mine[1], "" },
                 _ => mine.Take(3).ToArray(),
             };
-            s.Set(_sYourName, StreamerPrivacy.Name(_setup.Nickname, mine: true).ToLowerInvariant());
+            s.Set(_sYourName, StreamerPrivacy.Name(_setup.Nickname, mine: true));
             for (int k = 0; k < 3; k++)
             {
                 // STREAMING: addresses hidden = this device's and the typed one read "hidden"
@@ -2911,7 +2953,7 @@ namespace MphRecomp.Frontend
             }
             bool whole = TryAddress(_typed, out IPAddress? ip);
             LanHostInfo? heard = whole ? Lan?.Hosts.FirstOrDefault(h => h.Address.Address.Equals(ip)) : null;
-            string name = heard?.Name.ToLowerInvariant() ?? "";
+            string name = heard?.Name ?? "";
             s.Set(_sHostName, name.Length > 10 ? name[..10] : name);
             foreach (int item in new[] { _okItem, _okHighlight })
             {
@@ -3033,7 +3075,16 @@ namespace MphRecomp.Frontend
         private void Start(MenuEngine menu)
         {
             if (!(UsedSeats > 1 && _setup.Seats.All(s => !s.Used || s.Ready) && TeamsLegal())) return;
-            if (LackingArena() is { Count: > 0 } lacking)
+            List<string> lacking = LackingArena();
+            if (lacking.Count > 0 && MphRecomp.Arenas.Editor.MapShare.IsToken(Metadata.GetRoomById(ArenaRooms[_setup.Arena], noThrow: true)?.Name))
+            {
+                // 9.3 T3: a custom map the host sends: START waits while it (and its texture pack) reaches them, then starts
+                string token = Metadata.GetRoomById(ArenaRooms[_setup.Arena])!.Name;
+                Popup?.BusyWhile(MphRecomp.Arenas.Editor.MapShareLink.WaitText(token, lacking)!,
+                    () => MphRecomp.Arenas.Editor.MapShareLink.WaitText(token, LackingArena()), () => Start(menu), () => { });
+                return;
+            }
+            if (lacking.Count > 0)
             {
                 // (owner 2026-10-10, N27: a player without the arena would fail to load it and the match start without them)
                 string arena = ExtraArenas.Label(Metadata.GetRoomById(ArenaRooms[_setup.Arena])!.Name);
@@ -4368,7 +4419,7 @@ namespace MphRecomp.Frontend
                     AskHow(false);
                     return;
                 }
-                popup.Ask(StreamerPrivacy.HideName ? "import the name\nfrom the save too?" : $"import the name\n{name.ToLowerInvariant()}\nfrom the save too?",
+                popup.Ask(StreamerPrivacy.HideName ? "import the name\nfrom the save too?" : $"import the name\n{name}\nfrom the save too?",
                     AskHow);
             }
             // one imported license at a time (owner 2026-11-07): the next import takes the last one's data out first
@@ -4475,6 +4526,31 @@ namespace MphRecomp.Frontend
             return true;
         }
 
+        // server 0.13.1 keeps the online rank: its card's online numbers taken at a fresh login, plus this device's changes it
+        // hasn't got yet (HunterLicense.ServerRank.cs)
+        public void TakeServerRank(HunterLicense card, IReadOnlyCollection<MphRecomp.Online.RankChange>? sent)
+        {
+            int points = _license.RankPoints, matches = _license.OnlineMatches;
+            bool changed = _license.TakeServerRank(card, sent);
+            _setup.Rank = _license.RankLevel;
+            _license.Save(_profileDir);
+            if (changed) Log?.Invoke($"multiplayer: the server's online rank taken: rank points {points} -> {_license.RankPoints}, online matches {matches} -> {_license.OnlineMatches}");
+        }
+
+        // these rank changes reached the server (or nobody needs them: no server keeps this player's rank)
+        public void RankSent(IEnumerable<string> ids)
+        {
+            if (_license.RankSent(ids)) _license.Save(_profileDir);
+        }
+
+        // the rank changes for a license upload (marked sent, saved so a fold never merges one the server may have)
+        public List<MphRecomp.Online.RankChange> RankChanges()
+        {
+            List<MphRecomp.Online.RankChange> send = _license.RankChanges();
+            if (send.Count > 0) _license.Save(_profileDir);
+            return send;
+        }
+
         // TRY CONTROLS (RecompMenus.ZoomAim.cs): nothing counted for the license -- a match armed and left without RESULTS
         // keeps its counter hooked, so the try run's kills and time would land in it; every real match arms its own anew
         public static void DisarmMatch() => _kills = null;
@@ -4510,8 +4586,11 @@ namespace MphRecomp.Frontend
                 return;
             }
             double seconds = kills?.Seconds ?? 0;
+            // rank (rank audit 2026-12-03, vanilla 0x02056928): an opponent who dropped out isn't counted (vanilla skips a
+            // seat without LoadFlags.Active; its place here is only the game's default 3). Level -1 = not counted
             var others = r.Rows.Where(p => p.Seat != r.LocalSeat).OrderBy(p => p.Seat)
-                .Select(p => new HunterLicense.Opponent(p.Hunter, p.Place, p.Bot, p.Team, p.Bot || p.Seat >= _seatRanks.Length ? -1 : _seatRanks[p.Seat]))
+                .Select(p => new HunterLicense.Opponent(p.Hunter, p.Place, p.Bot, p.Team,
+                    p.Bot || p.Left || p.Seat >= _seatRanks.Length ? -1 : _seatRanks[p.Seat]))
                 .ToList();
             var match = new HunterLicense.MatchRecord(_lastWifi, r.Mode, _lastArenaRoom, seconds, local.Hunter, local.Place, r.Teams,
                 local.Team, others, local.Character, _lastSkin);

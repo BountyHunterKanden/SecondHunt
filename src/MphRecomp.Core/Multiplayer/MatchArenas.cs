@@ -59,6 +59,7 @@ namespace MphRecomp.Multiplayer
         // many players (Metadata.GetMultiplayerEntityLayer, as SceneSetup does).
         public static ArenaCensus Census(RoomMetadata arena, GameMode mode, int players = 4)
         {
+            if (MphRecomp.Arenas.Editor.MapShare.Census(arena.Name, mode) is ArenaCensus shared) return shared;
             if (_census.TryGetValue((arena.Name, mode, players), out ArenaCensus cached))
             {
                 return cached;

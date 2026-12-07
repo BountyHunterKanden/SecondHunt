@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using MphRecomp.Frontend;
+using MphRecomp.Import;
 using MphRecomp.Multiplayer;
 using SixLabors.ImageSharp;
 
@@ -149,12 +150,12 @@ namespace MphRead
             }
 
             // the lobby seat (1-3, not that one) whose bot arrows show (the lobby's arrows: 174 + 3 * seat left, +1 right)
-            public int BotSeatShowingArrows(int not)
+            public int BotSeatShowingArrows(params int[] not)
             {
                 MenuPage page = S.Menu.Page!;
                 for (int seat = 1; seat < 4; seat++)
                 {
-                    if (seat == not) continue;
+                    if (not.Contains(seat)) continue;
                     int call = BotRight(seat);
                     for (int i = 0; i < page.Items.Count; i++)
                     {
@@ -248,8 +249,8 @@ namespace MphRead
             Check(h.Page == MultiplayerMenu.HunterPage, $"SELECT HUNTER (page {h.Page})");
             // a new cart: Samus, Kanden, Spire, Trace lit; Noxus, Sylux, Weavel dark; TROOPER + DARK SAMUS lit (Weavel's
             // icon copied twice), no greyed copies
-            Check(h.CountShown("weavel") == 2 && h.CountShown("weaveloff") == 1,
-                $"TROOPER + DARK SAMUS lit beside the seven (weavel icons {h.CountShown("weavel")}, weaveloff {h.CountShown("weaveloff")})");
+            Check(h.CountShown("weavel") == 3 && h.CountShown("weaveloff") == 1,
+                $"TROOPER + DARK SAMUS + GUARDIAN lit beside the seven (weavel icons {h.CountShown("weavel")}, weaveloff {h.CountShown("weaveloff")})");
             h.Shot("select");
             // TROOPER: the first tap shows its info box, the second opens the chooser
             var trooper = MultiplayerMenu.HunterIconTap(7);
@@ -260,7 +261,7 @@ namespace MphRead
             h.Shot("trooper_info");
             h.Tap(trooper.X, trooper.Y);
             var ch = h.S.Multiplayer.ChooserProbe;
-            Check(ch != null && ch.Value.Skins.SequenceEqual(new[] { "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper" }),
+            Check(ch != null && ch.Value.Skins.SequenceEqual(new[] { "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper" }.Concat(MphRecomp.Multiplayer.TrooperStandin.Skins)),
                 $"second tap: TROOPER's chooser ({(ch == null ? "none" : ch.Value.Title + ": " + String.Join(", ", ch.Value.Skins))})");
             h.Shot("trooper_chooser");
             // B closes it; the page stays
@@ -277,6 +278,13 @@ namespace MphRead
             // a tap outside the box closes it
             h.Tap(60, 160);
             Check(h.S.Multiplayer.ChooserProbe == null && h.Page == MultiplayerMenu.HunterPage, "a tap outside closes the chooser");
+            // GUARDIAN (issue 16): its info box, no chooser
+            var guardian = MultiplayerMenu.HunterIconTap(9);
+            h.Tap(guardian.X, guardian.Y);
+            texts = h.Texts();
+            Check(texts.Contains("GUARDIAN") && texts.Any(t => t.Contains("MORPH BALL")) && h.S.Multiplayer.ChooserProbe == null,
+                $"GUARDIAN's info box: {String.Join(" | ", texts.Where(t => t.Length > 0).Take(12))}");
+            h.Shot("guardian_info");
             // Samus: ORIGINAL first, then her suits
             var samus = MultiplayerMenu.HunterIconTap(0);
             h.Tap(samus.X, samus.Y);
@@ -301,7 +309,7 @@ namespace MphRead
             Check(badge.R > 0, $"seat 0's skin badge at {badge.X:0},{badge.Y:0} r {badge.R:0.#}");
             h.Tap(badge.X, badge.Y);
             ch = h.S.Multiplayer.ChooserProbe;
-            Check(ch != null && ch.Value.Skins.Count == 4 && ch.Value.Focus == 2, $"seat 0's badge: the chooser on its skin ({(ch == null ? "none" : ch.Value.Title + ", focus " + ch.Value.Focus)})");
+            Check(ch != null && ch.Value.Skins.Count == 4 + MphRecomp.Multiplayer.TrooperStandin.Skins.Length && ch.Value.Focus == 2, $"seat 0's badge: the chooser on its skin ({(ch == null ? "none" : ch.Value.Title + ", focus " + ch.Value.Focus)})");
             h.Shot("lobby_chooser");
             h.Tap(128, 185);
             Check(h.S.Multiplayer.ChooserProbe == null && h.Page == MultiplayerMenu.LobbyPage, "a tap outside closes the lobby chooser");
@@ -334,12 +342,23 @@ namespace MphRead
                 if (!darkBot) h.TapCall(BotRight(bot2));
             }
             Check(darkBot, $"seat {bot2}'s bot: its arrows reach DARK SAMUS (named \"dark samus\")");
+            // a third stepped to GUARDIAN (issue 16)
+            h.Tap(223, 170);
+            int bot3 = h.BotSeatShowingArrows(bot1, bot2);
+            bool guardianBot = false;
+            for (int n = 0; n < 12 && bot3 > 0 && !guardianBot; n++)
+            {
+                guardianBot = h.Texts().Contains("guabot");
+                if (!guardianBot) h.TapCall(BotRight(bot3));
+            }
+            Check(guardianBot, $"seat {bot3}'s bot: its arrows reach GUARDIAN (named \"guabot\")");
             h.Shot("lobby_bots");
             // START GAME: the setup carries each seat's look
             foreach ((int x, int y, int wait) in new[] { (98, 139, 10), (154, 63, 10), (212, 139, 40), (195, 41, 140) }) h.Tap(x, y, wait);
             MatchSettings? settings = h.Setup == null ? null : MatchSetupText.Read(h.Setup);
             string looks = settings == null ? "no START GAME" : String.Join(" | ", settings.Players.Select(p => $"{p.Hunter}/{p.Character}/{p.Skin}/{p.Nickname}"));
-            Check(settings != null && settings.Players.Count == 3
+            Check(settings != null && settings.Players.Count == 4
+                && settings.Players.Any(p => p is { Bot: true, Hunter: Hunter.Guardian, Character: null, Nickname: "GUABOT" })
                 && settings.Players[0] is { Hunter: Hunter.Weavel, Character: "trooper", Skin: "MP1WaveTrooper" }
                 && settings.Players.Any(p => p is { Bot: true, Hunter: Hunter.Weavel, Character: "trooper", Skin: "MP1PlasmaTrooper", Nickname: "TROOPER" })
                 && settings.Players.Any(p => p is { Bot: true, Hunter: Hunter.Samus, Character: "darksamus", Nickname: "DARK SAMUS" }
@@ -370,7 +389,12 @@ namespace MphRead
                 && page.Items[i].GetState((int)MenuState.Idle) is { WidgetIndex: >= 0 } idle
                 && h.S.Menu.File.Widgets[idle.WidgetIndex].ModelPath.EndsWith("\\" + widget + "_Model.bin", StringComparison.OrdinalIgnoreCase), -1);
             int samusPic = Picture("choicesamus"), weavelPic = Picture("choiceweavel");
-            Check(samusPic >= 0 && weavelPic >= 0, $"fades: seat 0's Samus / Weavel pictures (items {samusPic}, {weavelPic})");
+            // GUARDIAN's: the copy of Samus's (issue 16), the last one
+            int guardianPic = Enumerable.Range(0, page.Items.Count).LastOrDefault(i => i != samusPic && MathF.Abs(page.Items[i].X - 10) < 1
+                && page.Items[i].GetState((int)MenuState.Idle) is { WidgetIndex: >= 0 } idle
+                && h.S.Menu.File.Widgets[idle.WidgetIndex].ModelPath.EndsWith("\\choicesamus_Model.bin", StringComparison.OrdinalIgnoreCase), -1);
+            Check(samusPic >= 0 && weavelPic >= 0 && guardianPic > samusPic,
+                $"fades: seat 0's Samus / Weavel / GUARDIAN pictures (items {samusPic}, {weavelPic}, {guardianPic})");
             // a picture item's alpha this frame: its ROM look, or a skin's body picture (the texture's key names the skin)
             float Alpha(int item, string? skin)
             {
@@ -401,19 +425,24 @@ namespace MphRead
             string Show(List<float[]> rows) => String.Join(" ", rows.Where((_, i) => i % 4 == 0).Select(r => "(" + String.Join("/", r.Select(a => a.ToString("0.00"))) + ")"));
             static bool Rises(List<float[]> rows, int k) => rows[0][k] < 0.5f && rows[^1][k] > 0.95f;
             static bool Falls(List<float[]> rows, int k) => rows[0][k] > 0.5f && rows[^1][k] == 0;
-            // Samus -> DARK SAMUS (left, the same picture item): Dark Samus fades in over vanilla Samus fading out
-            var rowsA = Step(174, (samusPic, "DarkSamus"), (samusPic, null));
-            Check(Rises(rowsA, 0) && Falls(rowsA, 1), $"fades: Samus -> DARK SAMUS: in / Samus out {Show(rowsA)}");
+            // Samus -> GUARDIAN (left, wraps; its own item): the Guardian fades in, vanilla Samus out
+            var rowsG = Step(174, (guardianPic, StandinPictures.GuardianPicture), (samusPic, null));
+            Check(Rises(rowsG, 0) && Falls(rowsG, 1), $"fades: Samus -> GUARDIAN: in / Samus out {Show(rowsG)}");
+            // GUARDIAN -> DARK SAMUS (left): Dark Samus fades in, the Guardian out as itself
+            var rowsA = Step(174, (samusPic, "DarkSamus"), (guardianPic, StandinPictures.GuardianPicture));
+            Check(Rises(rowsA, 0) && Falls(rowsA, 1), $"fades: GUARDIAN -> DARK SAMUS: in / GUARDIAN out {Show(rowsA)}");
             // DARK SAMUS -> TROOPER (Samus's item out, Weavel's in): Dark Samus fades out as herself, never vanilla Samus
             var rowsB = Step(174, (weavelPic, "Trooper"), (samusPic, "DarkSamus"), (samusPic, null));
             Check(Rises(rowsB, 0) && Falls(rowsB, 1) && rowsB.All(r => r[2] == 0), $"fades: DARK SAMUS -> TROOPER: in / Dark Samus out / no vanilla Samus {Show(rowsB)}");
             // TROOPER -> DARK SAMUS: the Trooper fades out as itself, never vanilla Weavel
             var rowsC = Step(175, (samusPic, "DarkSamus"), (weavelPic, "Trooper"), (weavelPic, null));
             Check(Rises(rowsC, 0) && Falls(rowsC, 1) && rowsC.All(r => r[2] == 0), $"fades: TROOPER -> DARK SAMUS: in / Trooper out / no vanilla Weavel {Show(rowsC)}");
-            // DARK SAMUS -> Samus (right, wraps; the same item): vanilla Samus fades in, Dark Samus out
-            var rowsD = Step(175, (samusPic, null), (samusPic, "DarkSamus"));
+            // DARK SAMUS -> GUARDIAN -> Samus (right, wraps; Samus's item): vanilla Samus fades in, the Guardian out
+            h.TapCall(175, wait: 30);
+            var rowsD = Step(175, (samusPic, null), (guardianPic, StandinPictures.GuardianPicture));
             Check(Rises(rowsD, 0) && Falls(rowsD, 1),
-                $"fades: DARK SAMUS -> Samus: in / Dark Samus out {Show(rowsD)}");
+                $"fades: GUARDIAN -> Samus: in / GUARDIAN out {Show(rowsD)}");
+            h.TapCall(174, wait: 30);
             h.TapCall(174, wait: 30); // (DARK SAMUS again, for Reload)
         }
 
@@ -447,14 +476,14 @@ namespace MphRead
             var h = new Harness(dir, "nomodels");
             h.ToSelectHunter();
             Check(h.Page == MultiplayerMenu.HunterPage, $"no models: SELECT HUNTER (page {h.Page})");
-            Check(h.CountShown("weavel") == 2 && h.CountShown("weaveloff") == 1,
-                $"no models: TROOPER + DARK SAMUS lit on their stand-ins (weavel icons {h.CountShown("weavel")}, weaveloff {h.CountShown("weaveloff")})");
+            Check(h.CountShown("weavel") == 3 && h.CountShown("weaveloff") == 1,
+                $"no models: TROOPER + DARK SAMUS + GUARDIAN lit on their stand-ins (weavel icons {h.CountShown("weavel")}, weaveloff {h.CountShown("weaveloff")})");
             h.Shot("select_nomodels");
             var trooper = MultiplayerMenu.HunterIconTap(7);
             h.Tap(trooper.X, trooper.Y);
             h.Tap(trooper.X, trooper.Y);
             var ch = h.S.Multiplayer.ChooserProbe;
-            Check(ch != null && ch.Value.Skins.SequenceEqual(new[] { "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper" }),
+            Check(ch != null && ch.Value.Skins.SequenceEqual(new[] { "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper" }.Concat(MphRecomp.Multiplayer.TrooperStandin.Skins)),
                 $"no models: TROOPER picks its look-alikes ({(ch == null ? "none" : String.Join(", ", ch.Value.Skins))})");
             h.S.Press(MenuKeys.B);
             h.Run(10);
@@ -514,6 +543,14 @@ namespace MphRead
         // the mockup's renders as the device's pictures (the names CharacterPictures.For looks for)
         internal static void FillPictures(string hd, string pictures)
         {
+            // GUARDIAN's (issue 16): drawn from its DS model, as a device's picture host does (StandinPictures)
+            if (StandinPictures.Load(StandinPictures.GuardianPicture) is { } guardian)
+            {
+                (byte[] full, byte[] headPx) = StandinPictures.Draw(guardian, StandinPictures.GuardianPicture);
+                string g = Path.Combine(pictures, $"{StandinPictures.GuardianPicture}_{StandinPictures.Stamp}_{CharacterPictures.Look}");
+                PngOut.Write(g + "_full.png", full, CharacterPictures.FullW, CharacterPictures.FullH);
+                PngOut.Write(g + "_head.png", headPx, CharacterPictures.HeadW, CharacterPictures.HeadH);
+            }
             string? renders = FindUp(AppContext.BaseDirectory, Path.Combine("testdata", "picker_renders"));
             if (renders == null) return;
             foreach (string folder in Directory.EnumerateDirectories(hd))

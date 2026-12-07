@@ -115,7 +115,9 @@ namespace MphRead
             if (nodePath != null)
             {
                 nodeData = ReadNodeData.ReadData(Paths.Combine(@"", nodePath));
-                if (nodeData.Simple)
+                // recomp: host hook (the routes without a mode's switched-off jump pads, MphRecomp ModeNav)
+                if (HostNodeData != null && nodeData != null) nodeData = HostNodeData(roomId, mode, nodeData);
+                if (nodeData != null && nodeData.Simple)
                 {
                     for (int i = 0; i < entities.Count; i++)
                     {
@@ -216,6 +218,8 @@ namespace MphRead
         // recomp: a host's own entities for a room, added to the ones its entity file gives (e.g. Echoes arenas' weapon
         // crates): (scene, room id, the room's entities) -> the list to load; default null (nothing added)
         public static Func<Scene, int, IReadOnlyList<EntityBase>, IReadOnlyList<EntityBase>>? HostExtraEntities { get; set; }
+        // recomp: host hook: a room's node data as it loads, for the match's mode (MphRecomp ModeNav); null = as read
+        public static Func<int, GameMode, NodeData, NodeData>? HostNodeData { get; set; }
 
         public static void InitHunterSpawns(Scene scene, IReadOnlyList<EntityBase> entities, bool initialize)
         {
@@ -318,6 +322,10 @@ namespace MphRead
                         && Features.AlternateHunters1P)
                     {
                         suitColor = PlayerEntity.Main.Recolor == 0 ? 1 : 0;
+                    }
+                    if (hunter == Hunter.Guardian && GuardianWeaponSkins)
+                    {
+                        suitColor = GuardianWeaponSkin(spawner.Data.Fields.S09.HunterWeapon);
                     }
                     PlayerEntity.Create(hunter, suitColor);
                     if (initialize)
@@ -583,6 +591,17 @@ namespace MphRead
                 {
                     return;
                 }
+                if (_hostOnlyHunter is Hunter only) // recomp: HostLoadHudView's one hunter
+                {
+                    Read.HostKeepLoads = true;
+                    try
+                    {
+                        LoadHunterResources(only, scene);
+                        LoadCommonHunterResources(scene);
+                    }
+                    finally { Read.HostKeepLoads = false; }
+                    return;
+                }
                 long hunterStart = System.Diagnostics.Stopwatch.GetTimestamp(); // recomp: HostHunterResourceMs
                 Read.HostKeepLoads = true; // recomp: the hunters' models and effects outlive the scene (Read.ClearCache)
                 try
@@ -605,6 +624,27 @@ namespace MphRead
         // recomp: how long the last room load spent on the eight hunters' models and effects (match load timing, logged by
         // the App's "MPHCampaign started" line and -matchloadtime)
         public static double HostHunterResourceMs { get; private set; }
+
+        // recomp: the main-menu HUD editor's view (MphRecomp CampaignHost.StartHudView; owner 2026-11-29: "why do we have to
+        // load a map? why cant we just display all these elements on a blank screen"): what a room load gives its players
+        // (one hunter's models and effects, the weapons' and HUD's resources), with no room, room music, sound or camera
+        // sequence. The caller adds its one player before and calls Scene.OnLoad after. A scene with no room runs no
+        // match rules (Scene.OnUpdateFrame skips GameState.ProcessFrame and UpdateScene): no clock, no GAME OVER
+        public static void HostLoadHudView(Scene scene, Hunter hunter, GameMode mode = GameMode.Battle)
+        {
+            GameState.Mode = mode; // (the editor's MODE pick: that mode's HUD parts, owner 2026-11-29)
+            Weapons.Current = Weapons.WeaponsMP;
+            Extract.LoadRuntimeData();
+            _hostOnlyHunter = hunter;
+            try { LoadResources(scene); }
+            finally { _hostOnlyHunter = null; }
+            CamSeqEntity.ClearData();
+            CamSeqEntity.Current = null;
+            CameraSequence.Current = null;
+            CameraSequence.Intro = null;
+        }
+
+        private static Hunter? _hostOnlyHunter;
 
         // recomp: a scene with no players (the menus' arena backdrop, MphRecomp CampaignHost.StartMenuBackdrop) skips the
         // eight hunters' models and effects, most of a room load's time (2026-11-21: ~375 of ~460 ms on a desktop CPU);
@@ -1221,6 +1261,20 @@ namespace MphRead
         // before a room loads and CampaignHost gives the player the hop from it. Off brings back MphRead's helper jump
         // pads and the lowered Sic Transit energy tank that the hop replaced; on keeps those rooms vanilla
         public static bool CampaignAltHop { get; set; } = true;
+
+        // recomp (owner 2026-12-03): the campaign's GUARDIAN SKINS setting (RecompSettings.GuardianWeaponSkins; the App sets
+        // it). On, a story Guardian wears the unused recolour that matches its weapon: pal_02's purple and cyan for the
+        // Judicator, pal_03's gold for the Volt Driver, pal_04's fire orange for the Magmaul (the 3 weapons the game gives
+        // Guardians their own weaknesses for, PlayerEntity.InitEnemyHunter). Others, and off: vanilla's pal_01
+        public static bool GuardianWeaponSkins { get; set; }
+
+        public static int GuardianWeaponSkin(uint weapon) => (BeamType)weapon switch
+        {
+            BeamType.Judicator => 1,
+            BeamType.VoltDriver => 2,
+            BeamType.Magmaul => 3,
+            _ => 0
+        };
 
         // recomp: the other hunters' campaign helpers, settled for the next release (owner 2026-11-10). Upstream's list:
         // github.com/NoneGiven/MphRead/wiki/Adventure-Mode-Alterations-for-Other-Hunters

@@ -23,6 +23,11 @@ namespace MphRead
         public static void Run(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
+            if (args.Length >= 2 && args[1] == "wedge")
+            {
+                Wedge();
+                return;
+            }
             static float[] Parse(string t) => Array.ConvertAll(t.Split(','), x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture));
             string room = Environment.GetEnvironmentVariable("SPIRECLIMB_ROOM") ?? "MP3 PROVING GROUND";
             string? spotEnv = Environment.GetEnvironmentVariable("SPIRECLIMB_SPOT");
@@ -113,6 +118,76 @@ namespace MphRead
                     + $" {(ok ? "PASS" : "FAIL")}");
             }
             Console.WriteLine($"[spireclimb] {(pass ? "PASS" : "FAIL")}");
+        }
+
+        // -spireclimbtest wedge: the campaign Spire ball in Piston Cave's glass piston row (UNIT1_C5), a slot 1.36 wide between
+        // its walls (z -44.785 and -43.426), where both walls' spikes lifted it with no input and it hung under the upper
+        // piston (player report 2026-12-04, 0.5.3). Each case rolls the ball along the row from the floor before it (x 20.3,
+        // toward -X) and then lets go, for Samus and Spire. Holding the stick, Spire may climb what it pushes into (the next
+        // piston's side), as anywhere; let go, it must come back down: PASS when, from 60 steps after letting go, Spire is
+        // never higher than SPIRECLIMB_WEDGE_TOP (default 7, over the pistons' own carry) nor 0.5 over Samus in the same
+        // window. CLIMBWEDGE_OFF=1 runs without the fix (the float: FAIL). SPIRECLIMB_TRACE=1
+        private static void Wedge()
+        {
+            float topMax = float.TryParse(Environment.GetEnvironmentVariable("SPIRECLIMB_WEDGE_TOP"), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float tm) ? tm : 7;
+            bool trace = Environment.GetEnvironmentVariable("SPIRECLIMB_TRACE") == "1";
+            var start = new Vector3(20.3f, 3.2f, -44.1f);
+            int[] rollSteps = { 20, 40, 60, 90, 120, 180 };
+            string? holdEnv = Environment.GetEnvironmentVariable("SPIRECLIMB_WEDGE_HOLD");
+            Vector3? hold = null;
+            if (holdEnv != null)
+            {
+                float[] hv = Array.ConvertAll(holdEnv.Split(','), x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture));
+                hold = new Vector3(hv[0], 0, hv[1]).Normalized();
+            }
+            bool pass = true;
+            foreach (int roll in rollSteps)
+            {
+                float[] tops = new float[2];
+                string[] ends = new string[2];
+                Hunter[] hunters = { Hunter.Samus, Hunter.Spire };
+                for (int h = 0; h < 2; h++)
+                {
+                    using CampaignHost host = CampaignHost.Start("UNIT1_C5", hunter: hunters[h], arriving: false);
+                    PlayerEntity me = host.Player;
+                    for (int f = 0; f < 60; f++) host.Step(default);
+                    me.Teleport(start, new Vector3(-1, 0, 0), host.Scene.GetNodeRefContaining(start));
+                    me.PrevPosition = start;
+                    for (int f = 0; f < 30 || MphRead.Formats.CameraSequence.Current != null && f < 1800; f++) host.Step(default);
+                    host.Step(new CampaignInput { Buttons = CampaignButtons.Morph });
+                    for (int f = 0; f < 300 && !(me.IsAltForm && !me.IsMorphing); f++) host.Step(default);
+                    float top = float.MinValue;
+                    for (int f = 0; f < roll + 400 && me.Health > 0; f++)
+                    {
+                        // the stick toward -X from the camera's axes, as a player steering down the row does
+                        var fwd = new Vector3(me.CameraInfo.Field48, 0, me.CameraInfo.Field4C);
+                        var right = -new Vector3(me.CameraInfo.Field50, 0, me.CameraInfo.Field54);
+                        var move = new System.Numerics.Vector2(Vector3.Dot(-Vector3.UnitX, right), Vector3.Dot(-Vector3.UnitX, fwd));
+                        if (move.Length() > 1) move /= move.Length();
+                        if (hold != null && f >= roll)
+                        {
+                            // SPIRECLIMB_WEDGE_HOLD=x,z: after the roll, keep steering toward that world direction (a
+                            // player climbing on purpose); prints the top while held, no PASS/FAIL
+                            move = new System.Numerics.Vector2(Vector3.Dot(hold.Value, right), Vector3.Dot(hold.Value, fwd));
+                            if (move.Length() > 1) move /= move.Length();
+                        }
+                        host.Step(new CampaignInput { Move = f < roll || hold != null ? move : default });
+                        if (f >= roll + (hold != null ? 0 : 60)) top = MathF.Max(top, me.Position.Y);
+                        if (trace && f % 15 == 0)
+                        {
+                            Console.WriteLine($"[spirewedge] {hunters[h]} roll {roll} f{f} pos {me.Position.X:0.00},{me.Position.Y:0.00},{me.Position.Z:0.00} speed.y {me.Speed.Y:0.000}");
+                        }
+                    }
+                    tops[h] = top;
+                    ends[h] = $"{me.Position.X:0.00},{me.Position.Y:0.00},{me.Position.Z:0.00} hp {me.Health}";
+                }
+                // (a run that dies before the window has no top: nothing to compare, as the crushers are the same for both)
+                bool ok = tops[1] <= topMax && (tops[0] == float.MinValue || tops[1] <= tops[0] + 0.5f);
+                pass &= ok;
+                Console.WriteLine($"[spirewedge] roll {roll} steps: Samus top after {tops[0]:0.00} end {ends[0]} | Spire top after {tops[1]:0.00} end {ends[1]} {(ok ? "PASS" : "FAIL")}");
+            }
+            Console.WriteLine($"[spirewedge] {(pass ? "PASS" : "FAIL")}");
         }
     }
 }

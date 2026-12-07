@@ -21,6 +21,8 @@ internal sealed partial class CampaignRenderer
     long _hsTickAt;     // Stopwatch ticks at the last sim step
     Vector3 _hsDrift;   // the wind's drift so far (MPH units)
     int _hsRoom = -1;
+    bool _hsFalls = true; // flakes fall in this room (HolidaySnow.FallsIn)
+    bool _hsFarOnly;      // only far out, past everything drawn (HolidaySnow.FallsFarOnly: Head Shot)
     Vector3[]? _hsFlakes;
     float[]? _hsFall;
     int _hsTex;         // our flake (a soft round dot), a GL texture
@@ -32,6 +34,8 @@ internal sealed partial class CampaignRenderer
         if (_hsRoom != _host.RoomId)
         {
             _hsRoom = _host.RoomId;
+            _hsFalls = HolidaySnow.FallsIn(_hsRoom);
+            _hsFarOnly = HolidaySnow.FallsFarOnly(_hsRoom);
             _hsTime = 0;
             _hsDrift = Vector3.Zero;
         }
@@ -65,7 +69,7 @@ internal sealed partial class CampaignRenderer
     {
         if (pass != SuitPass.Additive || !HolidaySnow.Enabled || _host == null || scene != _host.Scene) return;
         if (_p1Fx is { } lib && lib.Flakes.Length > 0) return; // the room's own Shorelines snow
-        if (HolidaySnow.Map is not { } map || map.RoomId != _host.RoomId || _hsRoom != _host.RoomId) return;
+        if (HolidaySnow.Map is not { } map || map.RoomId != _host.RoomId || _hsRoom != _host.RoomId || !(_hsFalls || _hsFarOnly)) return;
         if (!FxGl()) return;
         if (_hsTex == 0 || !_u.ContainsKey("holidaysnow")) MakeHolidayFlake();
         if (_hsFlakes == null)
@@ -111,7 +115,7 @@ internal sealed partial class CampaignRenderer
             if (Vector3.Dot(d, fwd) <= 0) continue;
             float dist = d.Length;
             if (dist >= fogFar) continue;
-            if (!map.SeesSky(at)) continue;
+            if (_hsFarOnly ? !map.FarOut(at) : !map.SeesSky(at)) continue;
             float a = MathF.Min(1, (fogFar - dist) / (fogFar - fogNear));
             Quad(ref n, vp, at - ax + ay, at + ax + ay, at - ax - ay, at + ax - ay, new Vector4(1, 1, 1, a));
         }

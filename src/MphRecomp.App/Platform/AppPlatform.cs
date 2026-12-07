@@ -22,6 +22,10 @@ public static class AppPlatform
     // (Windows <data>/Screenshots, Android Pictures/SecondHunt): where it went, or null. Worker threads.
     public static Func<byte[], int, int, string, string?> SaveScreenshot { get; set; } = (_, _, _, _) => null;
 
+    // a replay's video export (R7, VideoEncoder.cs): the system's H.264 + AAC encoder for one MP4 (Windows: Media
+    // Foundation; Android: MediaCodec). Null = none here (Linux): the replay bar shows no EXPORT. Called on a worker thread.
+    public static Func<VideoExportSpec, IVideoEncoder>? VideoEncoder { get; set; }
+
     // the runtime's own counters for the perf log (Android: ART's "art.gc.gc-count" / "art.gc.gc-time"); 0 if none
     public static Func<string, long> RuntimeStat { get; set; } = _ => 0;
 }

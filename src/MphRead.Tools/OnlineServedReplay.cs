@@ -134,9 +134,13 @@ namespace MphRead
                     }
                     var output = new List<string>();
                     string dll = typeof(OnlineMatchTool).Assembly.Location;
-                    using Process p = Start(Environment.ProcessPath!, $"\"{dll}\" -replayplay \"{path}\"", output);
+                    // (9.3 S1: a custom map's recording carries the map; the child keeps it in a folder of its own)
+                    string maps = Path.Combine(dir, $"maps_joiner{_index}_{Environment.ProcessId}");
+                    string mapsArg = MphRecomp.Arenas.Editor.MapShare.IsToken(file.Settings.Arena) ? $" \"maps={maps}\"" : "";
+                    using Process p = Start(Environment.ProcessPath!, $"\"{dll}\" -replayplay \"{path}\"{mapsArg}", output);
                     p.WaitForExit();
                     p.WaitForExit(); // (the end of its output)
+                    try { if (Directory.Exists(maps)) Directory.Delete(maps, recursive: true); } catch (IOException) { }
                     lock (output)
                     {
                         verdict = output.LastOrDefault(l => l.Trim().Length > 0)?.Trim() ?? "(no output)";

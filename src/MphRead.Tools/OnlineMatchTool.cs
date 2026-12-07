@@ -83,8 +83,12 @@ namespace MphRead
             public bool Served; // served=1 (docs/DEDICATED_SERVERS.md D1): the host has no seat; players= joiners play every human seat
             public bool ServedHub; // served=hub (D3, OnlineServedTest.cs): the server runs the match (SecondHuntMatchHost); joiner 1 owns the lobby
             public int Owner; // -onlinejoin owner=<players>: open a served game and run its lobby (OnlineServedTest.cs)
+            public bool ListStore; // 9.3 L1 liststore=1 (with maps= and a local hub): the maps=<dir>/public copies are put in the hub's map list folder first (maps/ beside the db), so a served match host reads the lobby's map from the server's store, not from the owner
+            public string? Maps; // 9.3 S1 maps=<dir>: this device's map maker folder (MapShare.RootOverride; -onlinetest: joiner 1's, the others get <dir>/guest<i>, empty)
             public int Matches = 1; // served=hub matches=<n>: PLAY AGAIN after each match, n in all
             public bool OwnerLeave; // served=hub ownerleave=1: the owner leaves after the first match (the next slot owns it)
+            public List<(string Name, string Value)> Rules = new(); // rule.<Name>=<value>: any MatchSettings property, e.g. rule.FriendlyFire=true
+            public int? Damage; // dmg=0|1|2 (11-24): the match's damage level (low, medium, high); every device's BOARD deaths must agree
             public int? Goal; // goal=<points>: the match's point goal (0 = none, ends on time only); default = the mode's
             public float Leave;
             public float HostLeave;
@@ -97,6 +101,11 @@ namespace MphRead
             public float? PosLimit; // poslimit=<units>: ClientPosition.Limit (4)
             public int Hz = 60; // hz=30|20: the host's snapshot rate (60)
             public bool Strafe;
+            // player-hosted Fruity sync (owner 2026-11-27, OnlineMatch.FallbackFruity): hostshoot=1 = the host's own seat hunts and
+            // shoots (Brain) until 3 s before the end, and every joiner must have drawn each of its shots from the host's shot
+            // events, 0 dropped; hostreplay=1 = the host records the match (ReplayRecorder, as the app's host) and a fresh
+            // process plays it back exact (-replayplay)
+            public bool HostShoot, HostReplay;
             public float Rejoin; // rejoin=<s>: the last joiner vanishes then (no BYE) and comes back as a restarted app
             public float RejoinWait = 2;
             // askrejoin=1 with rejoin= and served=hub (11-22, the owner's C run): the rejoiner quits as the app's QUIT does,
@@ -129,8 +138,10 @@ namespace MphRead
             public bool Push; // duel=1 push=1 (2026-10-19, knockback shake online): the runner stands still, the shooter fires
                               // missiles (they push); both joiners log the runner's motion for 2 s after each hit (PushWatch)
             public string Fwd = ""; // client switches passed on to each joiner process (smoothfp=, ...)
+            public int[]? Teams; // teams=0,1,2,3 (served=hub, issue 18 12-03): the owner sets each seat's team before START
             public bool SmoothOff; // smooth=0: guests snap the other players to each snapshot as before (Net/RemoteSmoothing.cs)
             public bool AltFixOff; // altfix=0: guests correct a ball's height as before (ClientPrediction.AltHeightFix)
+            public float TurretKill; // turretkill=<s> (11-27, GHOSTTURRETS): the host kills each Weavel turret up that long (its Die(), as a killing hit)
             public bool Ball; // ball=1 (2026-10-19, alt form bouncing online): the joiners play in alt form (morph, then roll at their target)
             public bool? Replays; // served=hub replays=0|1 (default on): each joiner gets the match host's recording, played back exact (OnlineServedReplay.cs)
             public bool? Live; // live=0|1 (default on with replays): the match host streams it in as it's made, each joiner's mirror ends whole (LIVE joiner N: OK); live=0 for a hub whose match host is older than 11-21
@@ -153,6 +164,8 @@ namespace MphRead
                 case "bots": o.Bots = Int32.Parse(value); break;
                 case "mode": o.Mode = value; break;
                 case "arena": o.Arena = value; break;
+                case "maps": o.Maps = value; break;
+                case "liststore": o.ListStore = value is "1" or "on" or "yes"; break;
                 case "time": o.Time = Single.Parse(value, CultureInfo.InvariantCulture); break;
                 case "level": o.Level = Int32.Parse(value); break;
                 case "delay": o.Delay = Int32.Parse(value); break;
@@ -166,9 +179,13 @@ namespace MphRead
                 case "external": o.External = value != "0"; break;
                 case "served": o.Served = value != "0"; o.ServedHub = value == "hub"; break;
                 case "owner": o.Owner = Int32.Parse(value); break;
+                case "teams": o.Teams = value.Split(',').Select(Int32.Parse).ToArray(); o.Fwd += " teams=" + value; break;
                 case "matches": o.Matches = Int32.Parse(value); break;
                 case "ownerleave": o.OwnerLeave = value != "0"; break;
                 case "goal": o.Goal = Int32.Parse(value); break;
+                case "dmg": o.Damage = Int32.Parse(value); break;
+                case "predictscale": PlayerEntity.NetPredictScaled = value != "0"; o.Fwd += " predictscale=" + value; break; // 0 = the raw beam damage predicted (11-25 A/B)
+                case var r when r.StartsWith("rule."): o.Rules.Add((arg[5..eq], value)); break; // rule.<MatchSettings property>=<value> (11-25)
                 case "leave": o.Leave = Single.Parse(value, CultureInfo.InvariantCulture); break;
                 case "hostleave": o.HostLeave = Single.Parse(value, CultureInfo.InvariantCulture); break;
                 case "hostcrash": o.HostLeave = Single.Parse(value, CultureInfo.InvariantCulture); o.HostCrash = true; break;
@@ -181,6 +198,8 @@ namespace MphRead
                 case "replays": o.Replays = value != "0"; break;
                 case "live": o.Live = value != "0"; break;
                 case "ball": o.Ball = value != "0"; break;
+                case "turretkill": o.TurretKill = Single.Parse(value, CultureInfo.InvariantCulture); break;
+                case "turretfollow": PlayerEntity.NetTurretFollow = value != "0"; o.Fwd += " turretfollow=" + value; break; // 0 = A/B: a guest keeps a turret the host lost (11-27)
                 case "duel": if (value is "runner" or "shooter") o.DuelRole = value; else o.Duel = value != "0"; break;
                 case "push": o.Push = value != "0"; break;
                 case "gap": o.Gap = value != "0"; break;
@@ -205,6 +224,8 @@ namespace MphRead
                 case "poslimit": o.PosLimit = Single.Parse(value, CultureInfo.InvariantCulture); ClientPosition.Limit = o.PosLimit.Value; break;
                 case "hz": o.Hz = Int32.Parse(value); if (o.Hz is not (60 or 30 or 20)) throw new ArgumentException("hz= is 60, 30 or 20"); break;
                 case "strafe": o.Strafe = value != "0"; break;
+                case "hostshoot": o.HostShoot = value != "0"; break;
+                case "hostreplay": o.HostReplay = value != "0"; break;
                 case "rejoin": o.Rejoin = Single.Parse(value, CultureInfo.InvariantCulture); break;
                 case "rejoinwait": o.RejoinWait = Single.Parse(value, CultureInfo.InvariantCulture); break;
                 case "askrejoin": o.AskRejoin = value != "0"; o.Fwd += " askrejoin=" + value; break;
@@ -243,7 +264,7 @@ namespace MphRead
 
         private static string RomKey => LanSession.RomKeyFor(Paths.MphKey);
         // what must match to join (GameInfo.Version): the ROM and the game logic
-        private static string VersionKey => $"{RomKey}/{ReplayFile.CurrentSimVersion}";
+        private static string VersionKey => MphRecomp.Multiplayer.Net.OnlineMatch.VersionKey(RomKey);
 
         private static T Wait<T>(System.Threading.Tasks.Task<T> task) => task.GetAwaiter().GetResult();
 
@@ -317,6 +338,17 @@ namespace MphRead
                     + (turnServer != null ? $" --turn-static \"{turnServer.Url}|{TurnTestServer.User}|{TurnTestServer.Password}\"" : ""),
                     serverOut);
                 uri = new Uri($"ws://127.0.0.1:{http}/v1/ws");
+                if (o.ListStore && o.Maps != null)
+                {
+                    string store = Path.Combine(dbDir, "maps");
+                    Directory.CreateDirectory(store);
+                    foreach (string f in Directory.GetFiles(Path.Combine(o.Maps, "public"), "*.shmap"))
+                    {
+                        string token = MphRecomp.Arenas.Editor.MapShare.Token(File.ReadAllBytes(f));
+                        File.Copy(f, Path.Combine(store, token + ".shmap"), overwrite: true);
+                        Console.WriteLine($"liststore: {token} in the hub's map list folder");
+                    }
+                }
                 if (!WaitHealthy(http))
                 {
                     Console.WriteLine("FAIL onlinetest: the server didn't start");
@@ -408,6 +440,18 @@ namespace MphRead
             MatchSettings template = MatchSettings.Quick(mode, arena.Name, Hunter.Samus, o.Bots, o.Level);
             template.Players[0].Nickname = "PC host";
             template.TimeLimitSeconds = o.Time;
+            if (o.Damage is int damageLevel)
+            {
+                template.DamageLevel = damageLevel;
+            }
+            foreach ((string name, string value) in o.Rules)
+            {
+                System.Reflection.PropertyInfo prop = typeof(MatchSettings).GetProperty(name)
+                    ?? throw new ArgumentException($"no MatchSettings.{name}");
+                Type type = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+                prop.SetValue(template, Convert.ChangeType(value, type, CultureInfo.InvariantCulture));
+                Console.WriteLine($"rule {name}={value}");
+            }
             if (o.Goal is int goal)
             {
                 template.PointGoal = goal;
@@ -488,8 +532,10 @@ namespace MphRead
                 Wait(online.DisposeAsync().AsTask().ContinueWith(_ => 0));
                 return;
             }
-            // fruity=1 here too: this host plays the match host's part with Fruity Prime's sync on (seek= needs the host here)
+            // fruity=1 here too: this host plays the match host's part with Fruity Prime's sync on (seek= needs the host here),
+            // as a player-hosted app game has it (OnlineMatch.HostAsync: the template's FruitySync, kept for PLAY AGAIN)
             if (o.FruityP1 && net.Settings != null) net.Settings.FruitySync = true;
+            if (o.FruityP1 && net.Template != null) net.Template.FruitySync = true;
             net.SendStart();
             Wait(online.RequestAsync<OkMsg>(new StartGameReq { Started = true }));
             MatchSettings settings = net.Settings!;
@@ -499,7 +545,9 @@ namespace MphRead
             if (_raise != null) settings.PickupEquipRaise = _raise;
             Console.WriteLine("host: seats " + string.Join(", ", settings.Players.Select((p, i) =>
                 $"{i}:{p.Hunter}{(p.Recolor > 0 ? $"/{p.Recolor}" : "")}{(p.Bot ? " bot" : p.Remote ? $" {p.Nickname}" : " local")}")));
+            var hostRec = o.HostReplay ? new MphRecomp.Replay.ReplayRecorder(settings, "tools") : null;
             CampaignHost host = CampaignHost.StartMatch(settings);
+            hostRec?.Started(host, "online");
             if (o.Looks)
             {
                 lines.Add(SeatLooksTest.Looks(settings));
@@ -515,8 +563,12 @@ namespace MphRead
             int backTaken = 0, backDealt0 = 0, backHealth = 0;
             RealTime(host, () =>
             {
-                driver.Step(o.Strafe ? Strafe(host) : o.External ? Brain(host) : new CampaignInput { SelectWeapon = BeamType.None });
+                CampaignInput stepInput = o.Strafe ? Strafe(host) : o.External || o.HostShoot && host.Frame < (o.Time - 3) * 60 ? Brain(host)
+                    : new CampaignInput { SelectWeapon = BeamType.None };
+                driver.Step(stepInput);
+                hostRec?.Step(stepInput, host.Scene);
                 SampleExtras(settings.Players.Count);
+                if (o.TurretKill > 0) KillTurrets(settings.Players.Count, (int)(o.TurretKill * 60));
                 if (o.Seek != null && settings.Players.Count > 1)
                 {
                     for (int s = _seekRise && o.Served ? 0 : _seekSeat; s < (_seekRise ? settings.Players.Count : _seekSeat + 1); s++) SeekLog("host seat " + s, host, PlayerEntity.Players[s]);
@@ -664,6 +716,30 @@ namespace MphRead
                 + (driver.SeatsGone > 0 ? $", {driver.SeatsGone} seat(s) dropped" : ""));
             Console.WriteLine($"host: rejoins {net.Rejoins}, dropped seats back {driver.SeatsBack}");
             Console.WriteLine($"host: lives (Fruity P4, {(FruitySync.On ? "on" : "off")}): stale-life packets dropped {net.LifeDrops}, neutral inputs at a new life {host.LifeHolds}");
+            if (o.TurretKill > 0)
+            {
+                Console.WriteLine($"host: turretkill= killed {_turretKills} turret(s)");
+                if (_turretKills == 0) lines.Add("FAIL turretkill=: the host killed no turret (no Weavel split for that long)");
+            }
+            lines.Add($"HOSTSHOTS {PlayerEntity.NetHostShotsLogged(settings.LocalSeat)}"); // (logged as events; hostshoot=1: each joiner took them all)
+            if (hostRec != null)
+            {
+                // hostreplay=1: the host's recording of its own match, played back exact in a fresh process
+                hostRec.End(host.Ended);
+                string path = Path.Combine(Path.GetTempPath(), $"onlinetest-host-{Guid.NewGuid():N}.mphreplay");
+                hostRec.File.Save(path);
+                var played = new List<string>();
+                using (Process p = Start(Environment.ProcessPath!, $"\"{dll}\" -replayplay \"{path}\"", played))
+                {
+                    if (!p.WaitForExit(600000)) p.Kill();
+                    p.WaitForExit();
+                    string last;
+                    lock (played) last = played.LastOrDefault(l => !String.IsNullOrWhiteSpace(l))?.Trim() ?? "";
+                    Console.WriteLine($"host: replay ({hostRec.File.Steps.Count} steps) in a fresh process: [exit {p.ExitCode}] {last}");
+                    lines.Add(p.ExitCode == 0 ? "HOSTREPLAY exact" : $"FAIL host replay not exact: [exit {p.ExitCode}] {last}");
+                }
+                try { File.Delete(path); } catch (IOException) { }
+            }
             lines.Add("SEATSGONE " + driver.SeatsGone);
             lines.Add("REJOINS " + net.Rejoins);
             lines.Add("SEATSBACK " + driver.SeatsBack);
@@ -683,6 +759,23 @@ namespace MphRead
             Wait(online.RequestAsync<OkMsg>(new StartGameReq { Started = false }));
             Wait(online.RequestAsync<OkMsg>(new LeaveGameReq()));
             Wait(online.DisposeAsync().AsTask().ContinueWith(_ => 0));
+        }
+
+        // hostshoot=1: null = the joiner's copy of the host's seat (seat 0) took every shot the host logged as an event, none dropped
+        private static string? HostShotsProblem(List<string> host, List<string> joiner, bool away)
+        {
+            string? h = host.FirstOrDefault(l => l.StartsWith("HOSTSHOTS "));
+            string? seat = joiner.FirstOrDefault(l => l.StartsWith("SEATSHOTS "))?.Split(' ').FirstOrDefault(t => t.StartsWith("0:"));
+            if (h == null || seat == null) return "has no HOSTSHOTS / SEATSHOTS seat 0";
+            int fired = Int32.Parse(h[10..], CultureInfo.InvariantCulture);
+            string[] f = seat[2..].Split('/');
+            int drawn = Int32.Parse(f[0], CultureInfo.InvariantCulture), fromEvents = Int32.Parse(f[1], CultureInfo.InvariantCulture);
+            int dropped = Int32.Parse(f[2], CultureInfo.InvariantCulture), taken = Int32.Parse(f[3], CultureInfo.InvariantCulture);
+            int newest = Int32.Parse(f[4], CultureInfo.InvariantCulture);
+            if (fired < 10) return $"the host's seat logged only {fired} shots (hostshoot=1 wants it shooting)";
+            // (away: the rejoin=/wifi= joiner, gone a while, misses the shots fired then but takes the newest)
+            return (away ? taken > 0 : taken == fired) && newest == fired && dropped == 0 ? null
+                : $"took {taken} of the host seat's {fired} shots (newest {newest}; drew {drawn}, {fromEvents} from events, {dropped} dropped)";
         }
 
         private static void Verdict(Options o, List<string> host, List<List<string>> joiners)
@@ -907,6 +1000,29 @@ namespace MphRead
                 {
                     problems.Add($"joiner {i + 1} {scores} vs host {hostScores}");
                 }
+                // 11-24 (Discord "says i was killed but still alive"): no seat died on this device while the host kept it alive
+                string? falseDeaths = lines.FirstOrDefault(l => l.StartsWith("FALSEDEATHS "));
+                if (falseDeaths != null && falseDeaths != "FALSEDEATHS 0")
+                {
+                    problems.Add($"joiner {i + 1} {falseDeaths} (a death here that differs from the host's)");
+                }
+                // hostshoot=1 (player-hosted Fruity sync, 2026-11-27): this joiner drew every shot the host's own seat fired, from
+                // the host's shot events (SEATSHOTS seat 0: fired here / of those from events / events dropped / taken / newest)
+                if (o.HostShoot && !left && o.HostLeave == 0 && HostShotsProblem(host, lines, (o.Rejoin > 0 || o.Wifi > 0) && i == joiners.Count - 1) is string shotProblem)
+                {
+                    problems.Add($"joiner {i + 1} {shotProblem}");
+                }
+                string? turretSplits = lines.FirstOrDefault(l => l.StartsWith("TURRETSPLITS "));
+                if (turretSplits != null && !turretSplits.StartsWith("TURRETSPLITS 0 "))
+                {
+                    problems.Add($"joiner {i + 1} {turretSplits} (Weavel's turret took a host hit's share a second time)");
+                }
+                // 11-27 (owner's online match: a turret killed on the host stood here, firing, until Weavel unmorphed)
+                string? ghostTurrets = lines.FirstOrDefault(l => l.StartsWith("GHOSTTURRETS "));
+                if (ghostTurrets != null && !ghostTurrets.StartsWith("GHOSTTURRETS 0 "))
+                {
+                    problems.Add($"joiner {i + 1} {ghostTurrets} (a turret up here that the host no longer has)");
+                }
                 // the held-Select live scoreboard as the joiner draws it
                 string? board = lines.FirstOrDefault(l => l.StartsWith("BOARD "));
                 string? hostBoard = host.FirstOrDefault(l => l.StartsWith("BOARD "));
@@ -954,6 +1070,14 @@ namespace MphRead
                 return;
             }
             UseImports();
+            if (o.Maps != null)
+            {
+                // (9.3 S1: this device's custom maps; MapShare.Register starts the map link, as the app does)
+                MphRecomp.Arenas.Editor.MapShare.RootOverride = Path.GetFullPath(o.Maps);
+                Directory.CreateDirectory(o.Maps);
+                MphRecomp.Arenas.Editor.MapShare.Register(force: true);
+                Console.WriteLine($"joiner {o.Index}: maps in {o.Maps}: {MphRecomp.Arenas.Editor.MapShare.Maps.Count} public copies");
+            }
             var uri = new Uri(o.Server!);
             string name = $"PC {o.Index}";
             _ballBrain = o.Ball;
@@ -1020,6 +1144,7 @@ namespace MphRead
             }
             NetMatchSession net = NetMatchSession.Client(Link(o, relay, o.Index, online), RomKey);
             net.IsOwner = o.Owner > 0; // (a served game's lobby owner: OnlineServedTest.cs)
+            using Timer? mapTicks = o.Maps == null ? null : StartMapLink(net);
             net.LinkAlive = () => relay.RelayAlive; // (as OnlineMatch: reconnect tells our own network from the host's)
             // O5b: as OnlineMatch does in the app: the server names a new host when this one leaves or drops
             net.CanMigrate = online.ServerAtLeast(OnlineMatch.MigrateSinceServer);
@@ -1123,6 +1248,7 @@ namespace MphRead
                     gap?.Step(host.Frame, seat);
                     if (_pushDuel) PushWatch(host, o.Index);
                     SampleExtras(net.Settings.Players.Count);
+                    SampleGhostTurrets(net.Settings.Players.Count);
                     if (o.Seek != null) SeekLog($"joiner {o.Index}", host, host.Player);
                     if (_omegaShots) OmegaShotLog($"joiner {o.Index}", host); // (11-22: every joiner, the shooter's too)
                     int health = host.Player.Health;
@@ -1229,6 +1355,10 @@ namespace MphRead
                     + $"/{PlayerEntity.NetShotEventsTaken[s]}/{PlayerEntity.NetShotNewest(s)}")));
                 Console.WriteLine($"joiner {o.Index}: " + HitClaims.GuestLine());
                 Console.WriteLine($"CLAIMSUNHEARD {seat}:{HitClaims.Unheard}");
+                Console.WriteLine($"FALSEDEATHS {PlayerEntity.NetFalseDeaths}"); // seats killed here that lived on the host (11-24)
+                Console.WriteLine($"TURRETSPLITS {PlayerEntity.NetTurretSplits} deaths {PlayerEntity.NetTurretDeaths}"); // (11-25)
+                Console.WriteLine(GhostTurretsLine()); // (11-27)
+                Console.WriteLine($"PREDICTOFF {PlayerEntity.NetPredictOff} of {PlayerEntity.NetPredictConfirms}"); // (11-25, report only: two hits in one snapshot can differ)
                 Console.WriteLine($"joiner {o.Index}: " + PickupClaims.GuestLine());
                 Console.WriteLine(Scores(net.Settings.Players.Count, host.Scene));
                 // (the order from the points as they stand, as the next frame's board and MatchResults.Capture have it: the
@@ -1398,7 +1528,7 @@ namespace MphRead
                     continue;
                 }
                 int place = GameState.Standings[i];
-                if (place > 1)
+                if (place >= GameState.MaxTeams) // (issue 18, 12-03: up to four teams, places 0-3; was > 1)
                 {
                     return $"seat {i} has team place {place}";
                 }
@@ -1448,6 +1578,61 @@ namespace MphRead
                 if (e.Cloak > 0) _extraFrames[3]++;
                 if (e.DoubleDamage > 0) _extraFrames[4]++;
                 if (e.Turret > 0) _extraFrames[5]++;
+            }
+        }
+
+        // 11-27 (owner's online match): seat-frames a Weavel turret stood here while the host, Weavel still in alt form there,
+        // had none (it died there); a run past half a second counts as a ghost turret (the host's word: NetHostTurretUp from
+        // the extras, NetHostAltForm from the snapshot; a split or merge here ahead of the host isn't one: no alt form there)
+        private static readonly int[] _ghostRun = new int[16]; // (MaxPlayers is the match's seat count)
+        private static int _ghostTurrets, _ghostFrames, _ghostLongest;
+
+        // turretkill= (host): frames each seat's turret has been up, and the turrets killed
+        private static readonly int[] _turretUp = new int[16];
+        private static int _turretKills;
+        internal static int TurretKills => _turretKills;
+
+        internal static void KillTurrets(int seats, int after)
+        {
+            for (int i = 0; i < seats && i < PlayerEntity.MaxPlayers && i < _turretUp.Length; i++)
+            {
+                PlayerEntity p = PlayerEntity.Players[i];
+                if (!p.Flags2.TestFlag(PlayerFlags2.Halfturret) || p.Halfturret.Health <= 0)
+                {
+                    _turretUp[i] = 0;
+                }
+                else if (++_turretUp[i] >= after)
+                {
+                    _turretUp[i] = 0;
+                    _turretKills++;
+                    Console.WriteLine($"host: turretkill= seat {i} {p.Hunter}'s turret ({p.Halfturret.Health} health)");
+                    p.Halfturret.Die();
+                }
+            }
+        }
+
+        internal static string GhostTurretsLine() => $"GHOSTTURRETS {_ghostTurrets} frames {_ghostFrames} longest {_ghostLongest}"
+            + $" followed {PlayerEntity.NetGhostTurretKills}";
+
+        internal static void SampleGhostTurrets(int seats)
+        {
+            for (int i = 0; i < seats && i < PlayerEntity.MaxPlayers && i < _ghostRun.Length; i++)
+            {
+                PlayerEntity p = PlayerEntity.Players[i];
+                bool ghost = p.Health > 0 && p.Flags2.TestFlag(PlayerFlags2.Halfturret) && p.Halfturret.Health > 0
+                    && p.NetHostAltForm && !p.NetHostTurretUp;
+                if (!ghost)
+                {
+                    _ghostRun[i] = 0;
+                    continue;
+                }
+                _ghostFrames++;
+                _ghostLongest = Math.Max(_ghostLongest, ++_ghostRun[i]);
+                if (_ghostRun[i] == 30)
+                {
+                    _ghostTurrets++;
+                    Console.WriteLine($"[ghost] seat {i} {p.Hunter}: turret up here ({p.Halfturret.Health} health), gone on the host");
+                }
             }
         }
 

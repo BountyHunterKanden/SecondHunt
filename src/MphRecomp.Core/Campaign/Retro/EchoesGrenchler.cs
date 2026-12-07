@@ -93,14 +93,13 @@ namespace MphRecomp.Campaign.Retro
         Vector3 _vel;
         Vector3 _chargeStart, _chargeTarget, _maneuverGoal;
 
-        static readonly Dictionary<string, Dictionary<string, float>> _durations = new(StringComparer.OrdinalIgnoreCase);
-
         public EchoesGrenchler(int id, RetroEnemyConfig config, Vector3 position, float yaw, Scene scene, int seed = 0, EntityBase? owner = null)
             : base(new EnemyInstanceEntityData(EnemyType.HitZone, owner!), NodeRef.None, scene)
         {
             if (config.Fsm == null) throw new InvalidDataException($"{config.Dir}: no {EnemyImportKind.FsmFile}");
             Id = id;
             Config = config;
+            RetroClipLengths.Warm(BodyDir); // its clip lengths read on a worker now, not in the step a clip first ends
             Position = _home = position;
             Yaw = yaw;
             _rng = new Random(seed != 0 ? seed : id * 7919 + 23);
@@ -186,19 +185,7 @@ namespace MphRecomp.Campaign.Retro
 
         float Duration(string clip)
         {
-            Dictionary<string, float> d;
-            lock (_durations)
-            {
-                if (!_durations.TryGetValue(BodyDir, out d!))
-                {
-                    d = new Dictionary<string, float>(StringComparer.Ordinal);
-                    if (NativeBody.Exists(BodyDir))
-                    {
-                        foreach ((string k, HdGun.Anim a) in NativeBody.Load(BodyDir).Data.Anims) d[k] = a.Duration;
-                    }
-                    _durations[BodyDir] = d;
-                }
-            }
+            Dictionary<string, float> d = RetroClipLengths.Get(BodyDir); // (read on a worker since this enemy was made)
             return d.TryGetValue(clip, out float t) ? t : 1;
         }
 

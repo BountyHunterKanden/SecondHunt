@@ -2,10 +2,13 @@
   "game": "mp1",
   "discId": "GM8E01",
   "pak": "metroid5.pak",
-  "nav": "2026-11-21: the bots' graph is built with ArenaNav's human scan (fine floor scan, footing, long on-foot jumps); re-import to get it",
+  "nav": "2026-12-04: the bots' graph is built with ArenaNav's human scan (fine floor scan, footing, long on-foot jumps), now for Main Quarry too (the 11-21 note was here, but Main Quarry isn't a Prime1Room, so its import kept the old scan and the walkway had no nodes); re-import to get it. 2026-12-05: no route node within 0.8 m of a deadly drop (no floor under that spot above the kill height), and no link for a walk that falls far and ends under a floor it would land on first (anywhere over the hunter's body, 0.5 m); the bot route graph matches the shipped bot move table",
   "pakSha1": "00b67ea763983fc13960a10e6847690374c578fc",
+  "locks": "2026-12-02: Prime's own door lock (model 6e5d6796, Prime1DoorLock) drawn on every sealed door; re-import to get it",
+  "audioPak": "AudioGrp.pak",
+  "audioPakSha1": "157e0841155cc7b699176dd7afc746c7048dbc28",
   "scale": 0.5925926,
-  "crane": "the booth console swings the crane, drawn as the animated crane 00020020 in its three parts posed from both rotate clips (wire + magnet swing); its first swing breaks wall 00020017 when the magnet touches it (MainQuarryCrane); crane/wall sounds + the clips' clank (3539), wall dust + pieces + shake, Prime crate fx (prime1_fx); stacked crates break with the one below (Dead>Deactivate)",
+  "crane": "the booth console swings the crane, drawn as the animated crane 00020020 in its three parts posed from both rotate clips (wire + magnet swing); its first swing breaks wall 00020017 when the magnet touches it (MainQuarryCrane); crane/wall sounds + the clips' clank (3539), wall dust + pieces + shake, Prime crate fx (prime1_fx); stacked crates break with the one below (Dead>Deactivate); 2026-12-05: the tall blue-light crates' blast fx (PART 63fea929, tall_blast)",
   "crates": [],
   "pads": []
 }

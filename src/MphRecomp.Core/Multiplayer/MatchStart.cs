@@ -16,6 +16,11 @@ namespace MphRecomp.Campaign
         public static CampaignHost StartMatch(MatchSettings settings, bool collectDrawItems = false,
             int viewWidth = 256, int viewHeight = 192)
         {
+            // (9.3 S1: a custom map that came in during the lobby, not listed yet: its placeholder room first)
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(settings.Arena) && MatchArenas.Find(settings.Arena) == null)
+            {
+                MphRecomp.Arenas.Editor.MapShare.Register(force: true);
+            }
             settings.Validate();
             if (MatchSettings.IsFirstHuntArena(settings.Arena))
             {
@@ -30,6 +35,7 @@ namespace MphRecomp.Campaign
             // same float results on every device (replays and LAN play across devices; MphRead/Utility/DetMath.cs)
             DetMathF.HostDeterministic = true;
             PlayerEntity.HostClaimOneHit = settings.ClaimOneHit ?? true;
+            PlayerEntity.HostGuardianAltForm = true; // a Guardian seat morphs (Samus's ball, the game's own Guardian values; PlayerGuardian.cs)
             BeamProjectileEntity.HostBodySplashOnce = settings.BodySplashOnce ?? true;
             PlayerEntity.HostBotDropOff = settings.BotDropOff ?? true; // (bots over a drop-down node: PlayerAiDropOff.cs)
             PlayerEntity.HostBotSteadyAim = settings.BotSteadyAim ?? false; // (on: a bot's shake moves its view only, formats 57-58)
@@ -53,13 +59,20 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUnderGiveUp = settings.BotUnderGiveUp ?? true; // (PlayerAiUnstick.cs BotUnstick)
             PlayerEntity.HostBotGrateItems = settings.BotGrateItems ?? true; // (PlayerAiUnstick.cs BotItemSkipped)
             PlayerEntity.HostBotItemNoGain = settings.BotItemNoGain ?? true; // (PlayerAiUnstick.cs BotItemTick)
+            PlayerEntity.HostBotHazardEscape = settings.BotHazardEscape ?? true; // (PlayerAiHazard.cs)
+            PlayerEntity.HostBotTunnelRoll = settings.BotTunnelRoll ?? true; // (PlayerAiTunnel.cs)
+            MphRecomp.Arenas.MiningPlazaCrates.Blast = settings.CrateBlast ?? true; // (Main Quarry's exploding crate)
+            MphRecomp.Arenas.MiningPlazaCrates.TallBlast = settings.TallCrateBlast ?? true; // (Main Quarry's tall crates)
+            MphRecomp.Arenas.MainQuarryCrane.Magnet = settings.QuarryMagnet ?? true; // (Main Quarry's crane magnet + pad 3)
+            MphRecomp.Arenas.Prime1Platform.Sink = settings.SinkPlatform ?? true; // (Monitor Station's sinking platform)
+            MphRecomp.Arenas.Prime1Platform.Rise = settings.PlatformRise ?? true; // (... only while someone is on it)
             PlayerEntity.HostBotNodeOccupied = settings.BotNodeOccupied ?? true; // (PlayerAi.cs Nodes checks)
             MphRecomp.Arenas.EchoesTurret.LeaverFootprint = settings.TurretLeaverFootprint ?? true; // (EchoesTurret.cs LeaverOut)
             PlayerEntity.HostSeatSafe = settings.TurretSeatSafe ?? true; // (PlayerEntity.TakeDamage)
             PlayerEntity.HostTurretBotNav = settings.TurretBotNav ?? true; // (PlayerEchoesSeat TurretErrand, EchoesTurretBots.Go)
             PlayerEntity.HostPickupEquipRaise = settings.PickupEquipRaise ?? true; // (PlayerProcess.cs PickUpWeapon)
             PlayerEntity.HostPickupOneTaker = settings.PickupOneTaker ?? true; // (PlayerProcess.cs PickUpItems)
-            MphRecomp.Arenas.MiningPlazaCrates.PendingHealth = settings.CrateHealthPending ?? !MphRecomp.Config.RecompSettings.PublicBuild; // (MiningPlazaCrates.PickDrops; off in the fixes-only release until the owner has checked it)
+            MphRecomp.Arenas.MiningPlazaCrates.PendingHealth = settings.CrateHealthPending ?? true; // (MiningPlazaCrates.PickDrops; every build since 0.6.0-beta, owner passed it, Beta 6 walk 5)
             PlayerEntity.HostBotEdgeJump = settings.BotEdgeJump ?? true; // (PlayerAiEdgeJump.cs)
             PlayerEntity.HostBotEdgePadJump = settings.BotEdgePadJump ?? true;
             PlayerEntity.HostBotReleaseControls = settings.BotReleaseControls ?? true; // (PlayerAi.cs ProcessInput)
@@ -67,6 +80,9 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUpLifts = settings.BotUpLifts ?? true; // (PlayerAiEdgeJump.cs IsLift)
             PlayerEntity.HostBotArriveTick = settings.BotArriveTick ?? true; // (PlayerAi.cs Func2140584)
             PlayerEntity.HostBotEdgeHold = settings.BotEdgeHold ?? true; // (PlayerAiEdgeJump.cs EdgeHold)
+            PlayerEntity.HostBotPadThrow = settings.BotPadThrow ?? true; // (PlayerAiPadThrow.cs PadThrowGuard)
+            PlayerEntity.HostBotMovePlay = settings.BotMovePlay ?? false; // (PlayerAiMovePlay.cs; its table: EchoesMovement.Extra) off unless asked: no measured gain yet (12-03), the owner's call
+            PlayerEntity.HostBotGoalReach = settings.BotGoalReach ?? false; // (PlayerAiGoalReach.cs; imported arenas only) off unless asked (owner 12-06 "Off for now"): it clears no-route goals but three arenas' idle flags rose (docs/BOT_MATCH_BEHAVIOUR_PLAN.md Phase 3 step 1)
             PlayerEntity.HostHitClaims = settings.HitClaims ?? true; // (only a host's remote seats keep shots: Net/HitClaims.cs)
             bool lighterBlaster = settings.LighterBlaster ?? true; // (the blaster's bolt damage: PirateBlaster.cs)
             bool blasterBuff = settings.BlasterBuff ?? true; // (10 / 14 again and 4 UA a bolt, 2026-11-07)
@@ -126,6 +142,7 @@ namespace MphRecomp.Campaign
                 player.HostDronePadArc = settings.DronePadArc ?? true;
                 player.HostDroneSwitchRule = settings.DroneSwitchRule ?? true;
                 player.HostDroneWaitsOnFoot = settings.DroneWaitsOnFoot ?? true;
+                player.HostDroneWaitsResetOnSpawn = settings.DroneWaitsResetOnSpawn ?? true;
                 player.ResetHitClaims(); // (its shots numbered from 1: Net/HitClaims.cs)
                 player.HostDroneBodyHeadshots = settings.DroneBodyHeadshots ?? true;
                 player.HostDroneBodySplash = settings.DroneBodySplash ?? true;
@@ -160,6 +177,10 @@ namespace MphRecomp.Campaign
                 // (a nameless bot: its character's name for TROOPER / DARK SAMUS, D7, LookAlikes.cs)
                 string? character = LookAlikes.On ? LookAlikes.CharacterName(seat) : null;
                 GameState.Nicknames[i] = seat.Nickname ?? (seat.Bot ? character ?? seat.Hunter.ToString() : $"Player{i + 1}");
+                // the scoreboard's rank stars (PlayerHud / PlayerScoreboard8 draw GameState.Stars): each seat's Hunter License
+                // level as the lobby carried it (0-4); a bot or an unknown level shows the first (rank audit, 2026-12-03:
+                // nothing set it before, so every player showed one star)
+                GameState.Stars[i] = seat.Bot ? 0 : System.Math.Clamp(seat.RankLevel, 0, 4);
                 // STREAMING (SHOW NAME off): this device's own seat, never a name match (a replay sets its own: MatchReplay)
                 GameState.HiddenNames[i] = i == settings.LocalSeat && !seat.Bot && !(settings.ServedHost && !settings.IsClient);
             }
@@ -183,6 +204,7 @@ namespace MphRecomp.Campaign
             // and the owner's baked pickup placements in any arena, with EXTRA PICKUPS (old replays: none)
             MphRecomp.Arenas.PlacedPickups.Setup(settings);
             string room = settings.Arena;
+            room = MphRecomp.Arenas.Editor.MapShare.Prepare(room, System.Linq.Enumerable.Any(settings.Players, p => p.Bot));
             double setupMs = System.Diagnostics.Stopwatch.GetElapsedTime(loadStart).TotalMilliseconds;
             scene.AddRoom(room, settings.Mode, settings.Players.Count);
             double roomMs = System.Diagnostics.Stopwatch.GetElapsedTime(loadStart).TotalMilliseconds;

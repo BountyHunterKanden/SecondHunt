@@ -16,6 +16,9 @@ namespace MphRead
         private static void Main(string[] args)
         {
             ConsoleSetup.Run();
+            // player-hosted online games on Fruity sync (OnlineMatch.FallbackFruity): off in the Tools unless MPH_FALLBACK_FRUITY=1,
+            // so the online tests keep their old netcode until the host-leave fix (phase B); -onlinetest fruity=1 sets it per run
+            MphRecomp.Multiplayer.Net.OnlineMatch.FallbackFruityOverride = Environment.GetEnvironmentVariable("MPH_FALLBACK_FRUITY") == "1";
             if (args.Length >= 1 && args[0] == "-savetest") { SaveTest.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-configtest") { ConfigTest.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-settingstest") { SettingsSafetyTest.Run(args); return; }
@@ -55,6 +58,8 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-lookalikes") { LookAlikeTest.Run(args); return; } // D5 look-alikes (Look-alikes thread)
             if (args.Length >= 1 && args[0] == "-blasterpickup") { BlasterPickupTool.Run(args); return; } // Pirate Blaster pickup art
             if (args.Length >= 1 && args[0] == "-dsstandin") { DarkSamusStandinTool.Run(args); return; } // Dark Samus stand-in recipe (Limoki)
+            if (args.Length >= 1 && args[0] == "-trooperstandin") { TrooperStandinTool.Run(args); return; } // Trooper stand-in (Limoki), own rig + moves
+            if (args.Length >= 1 && args[0] == "-mmsurvey") { MapMakerSurvey.Run(args); return; } // MAP MAKER E1 survey
             if (args.Length >= 1 && args[0] == "-standinghittest") { StandingBodyHitTest.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-shockcoilheadtest") { ShockCoilHeadTest.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-splitcredittest") { SplitCreditTest.Run(); return; }
@@ -63,14 +68,24 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-seatabilitiestest") { SeatAbilitiesTest.Run(); return; } // Trooper abilities online
             if (args.Length >= 1 && args[0] == "-pirateblastertest") { PirateBlasterTest.Run(args); return; } // Pirate Blaster
             if (args.Length >= 1 && args[0] == "-altpickuptest") { AltPickupTest.Run(args); return; } // beam pickup in alt form
+            if (args.Length >= 1 && args[0] == "-rankstarstest") { RankStarsTest.Run(); return; } // scoreboard rank stars (rank audit 12-03)
             if (args.Length >= 1 && args[0] == "-placetest") { PlacementTest.Run(args); return; } // Pickup placement editor
+            if (args.Length >= 1 && args[0] == "-oobfloor") { OobFloorProbe.Run(args); return; } // drawn vs collision floor (thread 6d511f)
+            if (args.Length >= 1 && args[0] == "-walltest") { WallTest.Run(args); return; } // placer invisible walls (thread 6d511f)
+            if (args.Length >= 1 && args[0] == "-modeofftest") { ModeOffTest.Run(args); return; } // placer "Off in a mode" + Gyro elevator carriers (thread 8ca935)
+            if (args.Length >= 1 && args[0] == "-botmarkstest") { BotMarksTest.Run(args); return; } // placer "Bot paths" marks: editor, no-bot cut, stand re-import (thread 5f02d3)
+            if (args.Length >= 1 && args[0] == "-navtime") { NavTimeTest.Run(args); return; } // bot graph on every core, same bytes (owner 12-02)
+            if (args.Length >= 1 && args[0] == "-navcook") { NavCookTest.Run(args); return; } // [bot-cook-check] 12-06: bot graph scan stages + seeds check (NavCookTest.cs)
             if (args.Length >= 1 && args[0] == "-botprobe") { BotProbe.Run(args); return; } // Bots batch 10-23: jitter/hops/walls/roam pitch
             if (args.Length >= 1 && args[0] == "-matchloadtime") { MatchLoadTimeTest.Run(args); return; } // Match start ms
             if (args.Length >= 1 && args[0] == "-botpacetest") { BotPaceTest.Run(args); return; } // Bot difficulty vs vanilla
             if (args.Length >= 1 && args[0] == "-althoptest") { AltHopTest.Run(args); return; } // campaign alt-form hop (owner 11-07)
+            if (args.Length >= 1 && args[0] == "-cutscenemovetest") { CutsceneMoveTest.Run(args); return; } // no moving in cutscenes (owner 11-25)
             if (args.Length >= 1 && args[0] == "-spireclimbtest") { SpireClimbTest.Run(args); return; } // Spire climbs straight up (11-13)
             if (args.Length >= 1 && args[0] == "-quarrycranetest") { QuarryCraneTest.Run(args); return; } // Prime 1 Main Quarry crane (11-16)
+            if (args.Length >= 1 && args[0] == "-quarrymagnettest") { QuarryMagnetTest.Run(args); return; } // Main Quarry crane magnet + pad 3 (12-07)
             if (args.Length >= 1 && args[0] == "-quarrystacktest") { QuarryStackTest.Run(args); return; } // Main Quarry stacked crates (11-20)
+            if (args.Length >= 1 && args[0] == "-platformsinktest") { PlatformSinkTest.Run(args); return; } // Monitor Station sinking platform (12-01)
             if (args.Length >= 1 && args[0] == "-lockjawhovertest") { LockjawHoverTest.Run(args); return; } // Lockjaw bombs in the air (11-15)
             if (args.Length >= 1 && args[0] == "-weavelmorphtest") { WeavelMorphCeilingTest.Run(args); return; } // Weavel morphing beside a low overhang (11-22)
             if (args.Length >= 1 && args[0] == "-sideviewtest") { SideViewTest.Run(args); return; } // side-view mode P0 (owner 11-12)
@@ -85,6 +100,7 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-teamhittest") { TeamHitTest.Run(args); return; } // Friendly-fire hurt sound
             if (args.Length >= 1 && args[0] == "-noderefsnaptest") { NodeRefSnapTest.Run(args); return; } // joiner room part after a snap
             if (args.Length >= 2 && args[0] == "-tracevis") { TraceVisTool.Run(args); return; } // why a player went undrawn, from a replay
+            if (args.Length >= 1 && args[0] == "-playersightprobe") { PlayerSightProbe.Run(args); return; } // players in plain sight the draw leaves out (bot match, every bot's view)
             if (args.Length >= 1 && args[0] == "-darksamustest") { DarkSamusTest.Run(args); return; }   // Dark Samus's native bodies (D14 hold)
             if (args.Length >= 1 && args[0] == "-armcannontest") { ArmCannonTest.Run(args); return; }   // first-person arm cannons cut from the native bodies
             if (args.Length >= 1 && args[0] == "-dronefxtest") { DroneFxTest.Run(args); return; }   // the Scout Drone's Prime 1 shot effects (BodyFx + RetroParticles)
@@ -105,6 +121,8 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-dsdump") { HdRigTool.DsDump(args); return; }
             if (args.Length >= 1 && args[0] == "-rigstudio") { RigStudio.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-posestudio") { PoseStudio.Run(args); return; }
+            if (args.Length >= 1 && args[0] == "-musicmakertest") { MusicMakerTest.Run(args); return; }   // music maker checks (md5 of vanilla songs, ...)
+            if (args.Length >= 1 && args[0] == "-musicstudio") { MusicStudio.Run(args); return; }   // music maker studio page (docs/MUSIC_MAKER.md), port 8768
             if (args.Length >= 2 && args[0] == "-hdball") { HdBallLook.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-dsview") { DsView.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-rigscan") { RigScan.Run(args); return; }
@@ -128,13 +146,21 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-fxpool") { CampaignSim.FxPool(args); return; }
             if (args.Length >= 1 && args[0] == "-bossfx") { CampaignSim.BossFx(args); return; }
             if (args.Length >= 1 && args[0] == "-roomentry") { CampaignSim.RoomEntry(args); return; }
+            if (args.Length >= 1 && args[0] == "-bellcheck") { HolidayBellsTest.Run(args); return; } // holiday sleigh bells: campaign picks ring on the right ticks
             if (args.Length >= 1 && args[0] == "-holidayscan") { HolidayTool.Scan(args); return; } // holiday mode: vanilla snow placement + snow surfaces
+            if (args.Length >= 1 && args[0] == "-hudviewtest") { HudViewTest.Run(args); return; } // HUD editor: the menu view with no map
             if (args.Length >= 1 && args[0] == "-holidayground") { HolidayGroundTool.Run(args); return; } // holiday ground snow: floor materials of snowy rooms
             if (args.Length >= 1 && args[0] == "-holidaylayers") { HolidayGroundTool.Layers(args); return; } // holiday ground snow: undrawn roof nodes per MP room
             if (args.Length >= 1 && args[0] == "-holidayprebuild") { HolidayGroundTool.Prebuild(args); return; } // holiday ground snow: every arena built ahead, timed
+            if (args.Length >= 1 && args[0] == "-menushotstest") { MenuShotsTest.Run(args); return; } // menu backdrop: the owner's baked shots cover the pool, match the Odin file
             if (args.Length >= 1 && args[0] == "-holidaybackdroptest") { HolidayGroundTool.BackdropTest(args); return; } // holiday snow built on the menu backdrop's worker, not its first frame
+            if (args.Length >= 1 && args[0] == "-holidaynosnowtest") { HolidayGroundTool.NoSnowTest(args); return; } // holiday: the menu backdrop's no-snow arena list matches the sky rule
+            if (args.Length >= 1 && args[0] == "-holidaydump") { HolidayGroundTool.Dump(args); return; } // holiday ground snow: one room's build written out for a top-down picture
             if (args.Length >= 1 && args[0] == "-holidaysky") { HolidayGroundTool.Sky(args); return; } // holiday snow: a room's sky map as built, or every MP room's summary
             if (args.Length >= 1 && args[0] == "-holidayroof") { HolidayGroundTool.Roofs(args); return; } // holiday falling snow: a room's roof map, what tops each cell
+            if (args.Length >= 1 && args[0] == "-holidaytris") { HolidayGroundTool.Tris(args); return; } // holiday snow: every room triangle in a box, drawn or not
+            if (args.Length >= 1 && args[0] == "-holidaynodes") { HolidayGroundTool.Nodes(args); return; } // holiday snow: a room's node tree, which room part each sky node hangs under
+            if (args.Length >= 1 && args[0] == "-holidayholes") { HolidayGroundTool.Holes(args); return; } // holiday snow: every sky-map hole in a drawn ceiling, its shaft walls
             if (args.Length >= 1 && args[0] == "-fxobjects") { CampaignSim.FxObjects(args); return; }
             if (args.Length >= 1 && args[0] == "-escapemusic") { CampaignSim.EscapeMusic(args); return; }
             if (args.Length >= 1 && args[0] == "-bossskip") { CampaignSim.BossSkipRun(args); return; }
@@ -145,8 +171,10 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-landingperf") { CampaignSim.LandingPerf(args); return; }
             if (args.Length >= 1 && args[0] == "-suitrow") { CampaignSim.SuitRow(args); return; }
             if (args.Length >= 2 && args[0] == "-trooperrow") { CampaignSim.TrooperRow(args); return; }
+            if (args.Length >= 1 && args[0] == "-filecolourrow") { CampaignSim.FileColourRow; return; } // campaign pause FILE COLOUR (new-game colours)
             if (args.Length >= 1 && args[0] == "-syluxrow") { CampaignSim.SyluxRow(); return; }
             if (args.Length >= 1 && args[0] == "-campaignhud") { CampaignSim.Hud(args); return; }
+            if (args.Length >= 1 && args[0] == "-textcheck") { CampaignSim.TextCheck(args); return; } // every string through the HUD text code (issue 22 PT-BR)
             if (args.Length >= 1 && args[0] == "-huddialog") { CampaignSim.HudDialogs(args); return; }
             if (args.Length >= 1 && args[0] == "-dialogtouch") { CampaignSim.DialogTouch(args); return; }
             if (args.Length >= 1 && args[0] == "-menutapcheck") { MenuTapCheck.Run(args); return; }
@@ -154,6 +182,8 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-primehud") { PrimeHudTool.Run(args); return; } // Prime-style HUD (PlayerPrimeHud.cs)
             if (args.Length >= 1 && args[0] == "-wave1hud") { Wave1HudTool.Run(args); return; } // wave 1 HUD fixes, widescreen (Wave1HudTool.cs)
             if (args.Length >= 1 && args[0] == "-campaignship") { CampaignShipTest.Run(args); return; }
+            if (args.Length >= 1 && args[0] == "-traceshipsound") { TraceShipSoundTest.Run(args); return; } // crawl loop after boarding
+            if (args.Length >= 1 && args[0] == "-tracefaultline") { TraceFaultLineTest.Run(args); return; } // Fault Line barrier + floor
             if (args.Length >= 1 && args[0] == "-cartsave") { CartSaveTool.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-gyrotest") { GyroTest.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-viewtest") { ViewTest.Run(args); return; }
@@ -167,13 +197,18 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-replaytest") { ReplayTest.Test(args); return; }
             if (args.Length >= 1 && args[0] == "-replayplay") { ReplayTest.PlayFile(args); return; }
             if (args.Length >= 1 && args[0] == "-replaycullprobe") { CullProbe.Run(args); return; } // aim view pop-in: pieces the turned view needs vs the draw list
+            if (args.Length >= 1 && args[0] == "-replayportalprobe") { PortalProbe.Run(args); return; } // 11-28 [ec3f69c8]: room parts in view the portal walk left out (Quake map house)
             if (args.Length >= 1 && args[0] == "-replayhudseats") { ReplayTest.HudSeats(args); return; } // 11-22: a replay watched from each seat: turret text, mode score, dead view turn
             if (args.Length >= 1 && args[0] == "-replayevents") { ReplayTest.Events(args); return; } // hits, deaths, HUD messages, indicators
             if (args.Length >= 1 && args[0] == "-replayhpbox") { ReplayTest.HealthBox(args); return; } // opponent health box log
             if (args.Length >= 1 && args[0] == "-replaygrapple") { ReplayTest.GrappleTrace(args); return; } // Echoes grapple states + each pick
+            if (args.Length >= 1 && args[0] == "-replaymatchtest") { ReplayTest.MatchTest(args); return; } // 12-06 [bot-match-test]: the match test on a replay (BotProbeMatchTest.cs)
+            if (args.Length >= 1 && args[0] == "-replaysteptime") { ReplayTest.StepTime(args); return; } // 12-06: each step's parts timed (Renderer.HostStepTimer)
             if (args.Length >= 1 && args[0] == "-replaybotskf") { ReplayTest.BotTraceKeyframes(args); return; } // 11-06: -replaybots from a device's keyframes
             if (args.Length >= 1 && args[0] == "-replaybots") { ReplayTest.BotTrace(args); return; } // match review 11-04: bot positions + AI states over a stretch
             if (args.Length >= 1 && args[0] == "-replayseat") { ReplayTest.SeatTrace(args); return; } // 11-06: one seat (bot or person) + the Echoes turret over a stretch
+            if (args.Length >= 1 && args[0] == "-gyroprobe") { GyroChamberProbe.Run(args); return; } // 12-01: Main Gyro Chamber replay positions/shots without the arena-file check
+            if (args.Length >= 1 && args[0] == "-replayhazard") { ReplayTest.HazardTrace(args); return; } // 12-01: bots standing on lava / acid
             if (args.Length >= 1 && args[0] == "-replayweapons") { ReplayTest.WeaponTrace(args); return; } // 11-12: one seat's weapon, Omega slot, FIRE held
             if (args.Length >= 1 && args[0] == "-replaynetdump") { ReplayNetDump.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-replaymock") { ReplayMockTool.Run(args); return; }
@@ -195,6 +230,9 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-replaykeyframetest") { ReplayTest.KeyframeTest(args); return; } // thread B portable keyframes
             if (args.Length >= 1 && args[0] == "-replaydrawtest") { ReplayTest.DrawTest(args); return; } // FAST SEEK: the picture after a prepared keyframe
             if (args.Length >= 1 && args[0] == "-replaypreptest") { ReplayTest.PrepTest(args); return; } // thread B prepared keyframes (seek)
+            if (args.Length >= 1 && args[0] == "-replaycliptest") { ReplayTest.ClipTest(args); return; } // replay clipping (issue 18)
+            if (args.Length >= 1 && args[0] == "-replaydirectortest") { ReplayTest.DirectorTest(args); return; } // replay theater camera path (issue 18)
+            if (args.Length >= 1 && args[0] == "-videoexporttest") { ReplayTest.VideoExportTest(args); return; } // replay video export (R7)
             if (args.Length >= 1 && args[0] == "-replayaftermatch") { ReplayTest.AfterMatchTest(args); return; } // thread B viewer after a played match
             if (args.Length >= 1 && args[0] == "-echoesarena") { EchoesArenaTool.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-spiderball") { SpiderBallTool.Run(args); return; } // docs/SPIDER_BALL.md dev check
@@ -262,11 +300,13 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-profilepacktest") { ProfilePackTest.Run(); return; } // the .shprofile file (PROFILE_SYNC Phase 1)
             if (args.Length >= 1 && args[0] == "-cloudsavetest") { CloudSaveTest.Run(args); return; } // CLOUD SAVE (PROFILE_SYNC Phase 2)
             if (args.Length >= 1 && args[0] == "-restorelicensetest") { RestoreLicenseTest.Run(); return; } // after RESTORE: the online card onto this license (PROFILE_SYNC Phase 0)
+            if (args.Length >= 1 && args[0] == "-serverranktest") { ServerRankTest.Run(args); return; } // the online rank owned by the server (PROFILE_SYNC Phase 3)
             if (args.Length >= 1 && args[0] == "-mpmenu") { MultiplayerMenuTool.Run(args); return; } // Vanilla multiplayer menu
             if (args.Length >= 1 && args[0] == "-extrarules") { ExtraRulesTest.Run(args); return; } // Extra pickups + Extra characters rules
             if (args.Length >= 1 && args[0] == "-culturetest") { CultureTest.Run(); return; } // non-invariant locales (Realme crash log, 2026-10-16)
             if (args.Length >= 1 && args[0] == "-updatelaunchtest") { UpdateLaunchTest.Run(args); return; } // launch update check (Update checker, 2026-10-11)
             if (args.Length >= 1 && args[0] == "-pickertest") { PickerTest.Run(args); return; } // Character + skin picker (D9)
+            if (args.Length >= 1 && args[0] == "-sectionrowstest") { SectionRowsTest.Run(args); return; } // section pages keep their rows on moves / drags (12-07)
             if (args.Length >= 1 && args[0] == "-hintdump") { HintDumpTool.Run(args); return; } // F2: every settings value's hint
             if (args.Length >= 1 && args[0] == "-bootskip") { BootSkipTest.Run(args); return; } // STARTUP skip settings
             if (args.Length >= 1 && args[0] == "-dmgind") { DamageIndicatorTool.Run(args); return; } // damage direction indicator (DamageIndicatorTool.cs)
@@ -283,6 +323,7 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-fegrooves") { FrontendGrooves.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-femenusamus") { MenuSamusTool.Run(args); return; }
             if (args.Length >= 1 && args[0] == "-standinpics") { StandinPicturesTool.Run(args); return; } // stand-in character pictures (StandinPictures)
+            if (args.Length >= 1 && args[0] == "-guardianskins") { GuardianSkinsTool.Run(args); return; } // story Guardians: weapons + the 6 recolours drawn
             if (args.Length >= 1 && args[0] == "-portraits") { PortraitTool.Run(args); return; } // HUD hunter portraits (custom characters' pictures)
             if (args.Length >= 1 && args[0] == "-badgecolours") { BadgeColoursTool.Run(args); return; } // every hunter x 8 lobby colours + auto badge pairs (badge eyedropper page)
             if (args.Length >= 1 && args[0] == "-menuartds") { MenuArtDsTool.Run(args); return; } // menu art from the DS bodies (StandinPictures.MenuArt)

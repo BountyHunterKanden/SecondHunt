@@ -185,7 +185,11 @@ public static unsafe class GLES30
     public static void GlBindBuffer(int target, int buffer) => p_glBindBuffer(target, buffer);
 
     static delegate* unmanaged<int, int, void> p_glBindFramebuffer;
-    public static void GlBindFramebuffer(int target, int framebuffer) => p_glBindFramebuffer(target, framebuffer);
+    public static void GlBindFramebuffer(int target, int framebuffer)
+    {
+        p_glBindFramebuffer(target, framebuffer);
+        if (target != GlReadFramebuffer) TrackDrawFramebuffer(framebuffer); // (TRACKED STATE, below)
+    }
 
     static delegate* unmanaged<int, int, void> p_glBindRenderbuffer;
     public static void GlBindRenderbuffer(int target, int renderbuffer) => p_glBindRenderbuffer(target, renderbuffer);
@@ -262,7 +266,12 @@ public static unsafe class GLES30
     public static void GlDeleteBuffers(int n, int[] buffers, int offset) { fixed (int* p = buffers) p_glDeleteBuffers(n, p + offset); }
 
     static delegate* unmanaged<int, int*, void> p_glDeleteFramebuffers;
-    public static void GlDeleteFramebuffers(int n, int[] framebuffers, int offset) { fixed (int* p = framebuffers) p_glDeleteFramebuffers(n, p + offset); }
+    public static void GlDeleteFramebuffers(int n, int[] framebuffers, int offset)
+    {
+        fixed (int* p = framebuffers) p_glDeleteFramebuffers(n, p + offset);
+        Tracked t = State; // deleting the bound framebuffer binds 0 (GL ES 3.0 4.4.1)
+        for (int i = 0; i < n; i++) if ((t.Known & KnownFb) != 0 && framebuffers[offset + i] == t.DrawFb && t.DrawFb != 0) t.DrawFb = 0;
+    }
 
     static delegate* unmanaged<int, void> p_glDeleteProgram;
     public static void GlDeleteProgram(int program) => p_glDeleteProgram(program);
@@ -314,13 +323,21 @@ public static unsafe class GLES30
     }
 
     static delegate* unmanaged<int, void> p_glDisable;
-    public static void GlDisable(int cap) => p_glDisable(cap);
+    public static void GlDisable(int cap)
+    {
+        p_glDisable(cap);
+        if (cap == GlScissorTest) TrackScissor(false);
+    }
 
     static delegate* unmanaged<int, int, int, void> p_glDrawArrays;
     public static void GlDrawArrays(int mode, int first, int count) => p_glDrawArrays(mode, first, count);
 
     static delegate* unmanaged<int, void> p_glEnable;
-    public static void GlEnable(int cap) => p_glEnable(cap);
+    public static void GlEnable(int cap)
+    {
+        p_glEnable(cap);
+        if (cap == GlScissorTest) TrackScissor(true);
+    }
 
     static delegate* unmanaged<int, void> p_glEnableVertexAttribArray;
     public static void GlEnableVertexAttribArray(int index) => p_glEnableVertexAttribArray(index);
@@ -599,7 +616,113 @@ public static unsafe class GLES30
         => p_glVertexAttribPointer(index, size, type, B(normalized), stride, offset);
 
     static delegate* unmanaged<int, int, int, int, void> p_glViewport;
-    public static void GlViewport(int x, int y, int width, int height) => p_glViewport(x, y, width, height);
+    public static void GlViewport(int x, int y, int width, int height)
+    {
+        p_glViewport(x, y, width, height);
+        Tracked t = State;
+        (t.Vx, t.Vy, t.Vw, t.Vh) = (x, y, width, height);
+        t.Known |= KnownViewport;
+    }
+
+    // ---------------------------------------------------------------- TRACKED STATE
+    // (2026-12-03, owner "Yes, fix them") The draw framebuffer, the viewport and the scissor test as this
+    // binding last set them, so an effect that runs every frame can read them without glGetIntegerv: on a threaded
+    // driver a glGet makes the CPU wait for the driver to catch up (one scissor read cost ~1.8 ms a frame on the
+    // GTX 1650). Every renderer in this layer draws through this class, so the record follows every change. Kept per
+    // GL context: Android has one context per GL thread; the desktop has one per screen on one thread, switched by
+    // GlWindow.MakeCurrent (UseContext). A value not yet set in this context (a new context, or after ForgetState) is
+    // read from GL once. Readers: HyperGrade, Disruption, HudEditor.Move, CampaignRenderScale.
+    sealed class Tracked
+    {
+        public int Known, DrawFb, Vx, Vy, Vw, Vh;
+        public bool Scissor;
+    }
+    const int KnownFb = 1, KnownViewport = 2, KnownScissor = 4;
+    [ThreadStatic] static Tracked? t_state;
+    static readonly Dictionary<IntPtr, Tracked> s_byContext = new();
+    static Tracked State => t_state ??= new Tracked();
+    static readonly int[] s_query = new int[4];
+
+    static void TrackDrawFramebuffer(int fb)
+    {
+        Tracked t = State;
+        t.DrawFb = fb;
+        t.Known |= KnownFb;
+    }
+
+    static void TrackScissor(bool on)
+    {
+        Tracked t = State;
+        t.Scissor = on;
+        t.Known |= KnownScissor;
+    }
+
+    // the desktop host, when it makes a context current (each keeps its own record)
+    public static void UseContext(IntPtr context)
+    {
+        lock (s_byContext)
+        {
+            if (!s_byContext.TryGetValue(context, out Tracked? t)) s_byContext[context] = t = new Tracked();
+            t_state = t;
+        }
+    }
+
+    // the desktop host, when it deletes a context
+    public static void ForgetContext(IntPtr context)
+    {
+        lock (s_byContext) s_byContext.Remove(context);
+    }
+
+    // a renderer's GL reset (a new context on Android): read everything from GL again on first use
+    public static void ForgetState() => State.Known = 0;
+
+    // GL_DRAW_FRAMEBUFFER_BINDING
+    public static int DrawFramebuffer()
+    {
+        Tracked t = State;
+        if ((t.Known & KnownFb) == 0)
+        {
+            lock (s_query)
+            {
+                GlGetIntegerv(0x8CA6, s_query, 0);
+                t.DrawFb = s_query[0];
+            }
+            t.Known |= KnownFb;
+        }
+        return t.DrawFb;
+    }
+
+    // GL_VIEWPORT: x, y, width, height
+    public static (int X, int Y, int W, int H) Viewport()
+    {
+        Tracked t = State;
+        if ((t.Known & KnownViewport) == 0)
+        {
+            lock (s_query)
+            {
+                GlGetIntegerv(0x0BA2, s_query, 0);
+                (t.Vx, t.Vy, t.Vw, t.Vh) = (s_query[0], s_query[1], s_query[2], s_query[3]);
+            }
+            t.Known |= KnownViewport;
+        }
+        return (t.Vx, t.Vy, t.Vw, t.Vh);
+    }
+
+    // glIsEnabled(GL_SCISSOR_TEST)
+    public static bool ScissorOn()
+    {
+        Tracked t = State;
+        if ((t.Known & KnownScissor) == 0)
+        {
+            lock (s_query)
+            {
+                GlGetIntegerv(GlScissorTest, s_query, 0);
+                t.Scissor = s_query[0] != 0;
+            }
+            t.Known |= KnownScissor;
+        }
+        return t.Scissor;
+    }
 
     static byte B(bool b) => b ? (byte)1 : (byte)0;
 }

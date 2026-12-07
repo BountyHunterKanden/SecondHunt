@@ -78,8 +78,19 @@ namespace MphRecomp.Config
         // spider ball (dev builds, where it has a row) and the keyboard's slow move
         public bool ScoreboardToggle { get; set; }
         public bool SpiderToggle { get; set; }
+        // CONTROLS > BUTTONS, under MISSILES / POWER (owner 2026-11-30): the toggle goes missiles <-> the last beam used, not
+        // missiles <-> the Power Beam (CampaignRenderer.MissileToggle.cs); off = vanilla's Power Beam
+        public bool MissileToggleLastBeam { get; set; }
+        // CONTROLS > BUTTONS, under WEAPON MENU (owner 2026-11-30): the Power Beam in the weapon ring's middle, its default
+        // pick; a held Omega Cannon moves to the ring's top (WeaponRingInput.PowerCentre, MphRead PlayerWeaponRing.cs)
+        public bool RingPowerCentre { get; set; }
         public bool SlowMoveToggle { get; set; }
         public int RenderScale { get; set; } = 100;
+        // VISUALS > GRAPHICS "texture filter" (GitHub issue #21, 2026-12-03; App Campaign/CampaignRenderer.TextureFilter.cs):
+        // true = the DS models' textures sampled bilinear (smooth), false = nearest, the DS's own pixels. The HD imports are
+        // always smooth. Drawing only. (The HUD keeps the DS pixels: HUD FILTER / SmoothHud removed, owner 2026-12-06; an
+        // old file's "SmoothHud" key is ignored on load. The menus stay sharp: owner 2026-10-26, SMOOTH MENUS removed.)
+        public bool SmoothTextures { get; set; }
         public string Music { get; set; } = "original";
         public string MenuLayout { get; set; } = "combined";
         // First Hunt's menus (App FirstHuntMenuRenderer), apart from MPH's: "combined" = the one-screen 16:9 layout,
@@ -150,6 +161,9 @@ namespace MphRecomp.Config
         // (MphRead PlayerAltHop.cs); false = no hop, and the other hunters get MphRead's helper jump pads back
         // (SceneSetup.CampaignAltHop). Every build.
         public bool CampaignAltHop { get; set; } = true;
+        // GUARDIAN SKINS (owner 2026-12-03): true = a story Guardian wears the unused recolour for its weapon (Judicator
+        // purple/cyan, Volt Driver gold, Magmaul orange; MphRead SceneSetup.GuardianWeaponSkins); false = vanilla's one look
+        public bool GuardianWeaponSkins { get; set; }
         // The in-play HUD: PRIME adds, in the campaign, a mini map of the current room (top right) to each hunter's own HUD
         // (MphRead PlayerPrimeHud.cs; owner 2026-10-14; the radar was here too until 2026-10-26); off = the DS's.
         public bool PrimeHud { get; set; } = true;
@@ -167,6 +181,9 @@ namespace MphRecomp.Config
         // 110 there: 78 degrees tall); the game keeps the height fixed and widens the sides on wider screens. The zoom, the
         // VIEW looks and third person scale with it. (Replaces the earlier height-in-degrees FieldOfView, 10-26.)
         public bool HudSway { get; set; } = true;
+        // ScreenShake: the camera shake (a held charge, landings, hits, blasts, bosses) as on the DS; off = the view stays
+        // still (draw only: the game and replays play the same). Owner 2026-12-04.
+        public bool ScreenShake { get; set; } = true;
         // ShotIndicator: the red flash showing where a hit came from (owner 2026-10-27). "true" = one flash aimed at the
         // shooter that turns as you do (Features.DamageTrueDirection), "ds" = vanilla's
         // 4-way pick, "off" = no flash (an 8-way value was dropped, owner 10-27: an old "8way" reads as true). Draw only.
@@ -219,6 +236,9 @@ namespace MphRecomp.Config
         // "off" = by position (the bottom button is A), "auto" = on for a pad whose bottom button is labelled B (Switch
         // Pro, Joy-Cons, GameCube; SDL3 says, or GLFW's pad name).
         public string PadLayout { get; set; } = "auto";
+        // PC pads' CONTROLLER IN BACKGROUND (support 2026-11-19: the pad drove the game while another window was in front):
+        // off = the controller does nothing while the game's window isn't focused; on = the old way
+        public bool PadInBackground { get; set; }
         // On-screen touch controls in the campaign and in matches (MphRead.Android/MatchTouchOverlay.cs): "auto" shows
         // them only while no game controller is connected, "on" always, "aim only" always but with no buttons or move stick (the
         // whole screen aims, for playing on a controller and aiming by touch), "off" never.
@@ -246,10 +266,24 @@ namespace MphRecomp.Config
         // BUTTONS opacity in percent (10-100) on top of each button's own.
         public Dictionary<string, Dictionary<string, LayoutEdit>> TouchLayouts { get; set; } = new();
         public int TouchOpacity { get; set; } = 100;
+        // the touch buttons show PICTURES instead of their words (owner 2026-11-29; EDIT TOUCH LAYOUT's WORDS / PICTURES,
+        // MphRead.Android/TouchPictures.cs); off = words, as before
+        public bool TouchPictures { get; set; }
         // the HUD editor (owner 2026-11-15, wave 2; MphRecomp.App/Hud/HudEditor.cs): per profile ("all" for now; a hunter's
         // name once profiles come), per HUD element (Scene.HostHudTag ids: "energy", "ammo", "reticle"...), the player's
         // move / size / opacity / hide (Config/LayoutEdit.cs, overrides only: an element with no entry draws where it ships).
         public Dictionary<string, Dictionary<string, LayoutEdit>> HudLayouts { get; set; } = new();
+        // the HUD editor's custom reticle (Config/HudReticle.cs), per profile like HudLayouts: no entry = the game's reticle
+        public Dictionary<string, HudReticle> HudReticles { get; set; } = new();
+        // the IMPERIALIST RETICLE part's (the game's zoom reticle while the Imperialist is held), per profile the same way
+        public Dictionary<string, HudReticle> HudSniperReticles { get; set; } = new();
+        // the HUD editor's part styles (P3; Config/HudProfiles.cs HudStyles): per profile, per part, "mph" / "prime" /
+        // "compact" / "minimal" ("auto" or no entry = as the HUD setting ships it)
+        public Dictionary<string, Dictionary<string, string>> HudStyles { get; set; } = new();
+        // the HUD's profiles (P4, Config/HudProfiles.cs): false = ONE HUD FOR ALL HUNTERS (the "all" profile only); true =
+        // PER HUNTER, each part from the hunter's own profile except the parts in HudSharedParts (SAME FOR ALL HUNTERS)
+        public bool HudPerHunter { get; set; }
+        public List<string> HudSharedParts { get; set; } = new();
         // The game's own OPTIONS page in the gunship (the DS keeps these in its save; our campaign saves are per file, so
         // they live here): control type 0 stylus right / 1 stylus left / 2 dual right / 3 dual left, aim sensitivity
         // 1-15 (8 = the DS default spot on the slider), look invert. The campaign applies sensitivity and invert to aiming.
@@ -371,8 +405,13 @@ namespace MphRecomp.Config
         // place of the Samus menu art: sharp behind TOUCH TO START, blurred and darkened behind the menus; off by default
         public bool MenuArenaBackdrop { get; set; }
         // HOLIDAY MODE (owner 2026-11-20, MphRecomp.Holiday): "off", "on" or "auto" (December 1 to January 6); snow falls
-        // where the sky is open. Look only, each player's own
-        public string HolidayMode { get; set; } = "off";
+        // where the sky is open. Look only, each player's own. "auto" by default since 0.6.0-beta (owner 2026-12-07: "i want
+        // holiday mode to be "auto" by default"); an older file's "off" (it saves every value, so the old default) is switched
+        // to "auto" once (HolidayDefault, Migrated)
+        public string HolidayMode { get; set; } = "auto";
+        // the HolidayMode default this file has had: absent = from before 0.6.0-beta (its "off" was the old default), 1 = the
+        // "auto" default (Migrated switches an old file's "off" once, then this is saved and the player's pick stays)
+        public int HolidayDefault { get; set; } = 1;
         // DEATH (owner 2026-11-07, docs/IDEAS_SURVEY.md D1): "vanilla" = MPH's death, "firsthunt" = First Hunt's collapse
         // on every hunter's body (dev only, needs First Hunt imported: MphRecomp.Anim.DeathCollapse), "ragdoll" = the body
         // falls as a ragdoll pushed by the killing shot (PlayerRagdoll.cs; every build, no import). Independent of each
@@ -456,6 +495,10 @@ namespace MphRecomp.Config
             if (json.IndexOf("\"GyroSmoothing\"", StringComparison.OrdinalIgnoreCase) < 0) s.GyroSmoothing = 0;
             // the touch controls used the controller's look invert before they had their own (owner 10-26)
             if (json.IndexOf("\"TouchInvertY\"", StringComparison.OrdinalIgnoreCase) < 0) s.TouchInvertY = s.GameLookInvert;
+            // HOLIDAY MODE's default became "auto" in 0.6.0-beta (owner 2026-12-07); a file from before saved the old "off"
+            // default (the row was dev-only until then), so it gets "auto" once. HolidayDefault is saved from here on, so a
+            // player who sets OFF afterwards keeps it
+            if (json.IndexOf("\"HolidayDefault\"", StringComparison.OrdinalIgnoreCase) < 0 && s.HolidayMode == "off") s.HolidayMode = "auto";
             return Carried(s);
         }
 

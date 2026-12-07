@@ -38,7 +38,9 @@ namespace MphRecomp.Campaign.Retro
             PDamageWait = P + "e0cdc7e3", PHealth = P + "cf90d15e/f0668919", PRadius = P + "8a6ab139", PHeight = P + "3011b5df",
             PVuln = P + "7b71ae90/", PVulnValue = "/852d3871",
             PFidgetMin = "b8ed9ffa", PFidgetMax = "5e8d301b", PTauntMin = "726cd31d", PTauntMax = "376e909f",
-            PAttack = "66dcaacb/f2d02613";
+            PAttack = "66dcaacb/f2d02613",
+            // their damage infos' knockback power (555ff80a, as the turret's and the Grenchler's)
+            PContactKnock = P + "d756416e/555ff80a", PAttackKnock = "66dcaacb/555ff80a";
         // the vulnerability struct's weapons
         public const string VPower = "ac8bb2a7", VDark = "b19b6d6c", VLight = "002444c6", VAnnihilator = "e6bacde5",
             VBomb = "68ae13a0", VMissile = "00efe8cb";
@@ -75,20 +77,17 @@ namespace MphRecomp.Campaign.Retro
 
         // its numbers (MPH units, seconds, radians)
         readonly float _speedMul, _turnRate, _detect, _detectCos, _minAttack, _maxAttack, _contact, _attackDamage, _damageWait,
-            _radius, _height, _fidgetMin, _fidgetMax;
+            _radius, _height, _fidgetMin, _fidgetMax, _contactKnock, _attackKnock;
         readonly int _tauntMin, _tauntMax;
         readonly Random _rng;
 
         // trigger state
-        bool _canSee, _attacked, _landed;
+        bool _canSee, _attacked, _landed, _windup;
         float _seeTimer, _turnTime, _stuckTime, _hurtTime, _contactCool, _fidget, _alertDelay, _deathTime;
         int _tauntCount, _attackFails, _lastTaunt = -1, _lastStep = -1;
         Vector3 _vel;   // units / s (the jump's and the slide's; the walk's is set each tick)
         Vector3 _stepDir;
         float _stepSpeed;
-        string _moveClip = "";
-
-        static readonly Dictionary<string, Dictionary<string, float>> _durations = new(StringComparer.OrdinalIgnoreCase);
 
         public EchoesSplinter(int id, RetroEnemyConfig config, Vector3 position, float yaw, Scene scene, int seed = 0, EntityBase? owner = null)
             : base(new EnemyInstanceEntityData(EnemyType.HitZone, owner!), NodeRef.None, scene)
@@ -96,6 +95,7 @@ namespace MphRecomp.Campaign.Retro
             if (config.Fsm == null) throw new InvalidDataException($"{config.Dir}: no {EnemyImportKind.FsmFile}");
             Id = id;
             Config = config;
+            RetroClipLengths.Warm(BodyDir); // its clip lengths read on a worker now, not in the step a clip first ends
             Position = position;
             Yaw = yaw;
             _rng = new Random(seed != 0 ? seed : id * 7919 + 17);
@@ -107,6 +107,8 @@ namespace MphRecomp.Campaign.Retro
             _maxAttack = config.F32(PMaxAttack, 14) * Unit;
             _contact = config.F32(PContact, 5);
             _attackDamage = config.F32(PAttack, 5);
+            _contactKnock = config.F32(PContactKnock, 0);
+            _attackKnock = config.F32(PAttackKnock, 0);
             _damageWait = config.F32(PDamageWait, 2);
             _radius = config.F32(PRadius, 0.5f) * Unit;
             _height = config.F32(PHeight, 1) * Unit;
@@ -180,19 +182,7 @@ namespace MphRecomp.Campaign.Retro
 
         float Duration(string clip)
         {
-            Dictionary<string, float> d;
-            lock (_durations)
-            {
-                if (!_durations.TryGetValue(BodyDir, out d!))
-                {
-                    d = new Dictionary<string, float>(StringComparer.Ordinal);
-                    if (NativeBody.Exists(BodyDir))
-                    {
-                        foreach ((string k, HdGun.Anim a) in NativeBody.Load(BodyDir).Data.Anims) d[k] = a.Duration;
-                    }
-                    _durations[BodyDir] = d;
-                }
-            }
+            Dictionary<string, float> d = RetroClipLengths.Get(BodyDir); // (read on a worker since this enemy was made)
             return d.TryGetValue(clip, out float t) ? t : 1;
         }
 
@@ -274,7 +264,7 @@ namespace MphRecomp.Campaign.Retro
             string name = Brain.Machine.States[to].Name;
             if (Visited.Count == 0 || Visited[^1] != name) Visited.Add(name);
             _attacked = false;
-            _moveClip = "";
+            _windup = false;
             switch (name)
             {
             case "Patrol":
@@ -349,9 +339,24 @@ namespace MphRecomp.Campaign.Retro
             Land => 11.5983f, _ => 0,
         } * Unit * _speedMul;
 
-        // the pounce: a ballistic arc at the target at the jump clip's speed
+        // the pounce, as Retro's jump body state runs it (CBSJump): the into-jump clip plays on the ground (Splinter's is a
+        // 0.73 s coil ending in the push-off crouch, its pelvis never leaving the floor), and only as it ends does the body
+        // leave the ground, looping the arc clip (owner 2026-11-28: "the movement and jumps seemed just a bit off"; it took
+        // off as the coil began, so a short pounce landed before the arc clip ever played)
         void Launch()
         {
+            _landed = false;
+            Jumps++;
+            _windup = true;
+            _vel = Vector3.Zero;
+            Play(JumpInto, loop: false);
+        }
+
+        // the wind-up's end: a ballistic arc at the target (where it is now: the RSO rewrites the jump's target each tick)
+        // at the jump clip's speed
+        void TakeOff()
+        {
+            _windup = false;
             Vector3 to = Target;
             Vector3 d = to - Position;
             float horiz = d.Xz.Length;
@@ -361,10 +366,7 @@ namespace MphRecomp.Campaign.Retro
             float vy = (d.Y + 0.5f * Gravity * t * t) / t;
             _vel = new Vector3(h.X, vy, h.Y);
             Grounded = false;
-            _landed = false;
-            Jumps++;
-            Play(JumpInto, loop: false);
-            _moveClip = JumpArc;
+            Play(JumpArc, loop: true);
         }
 
         // ---- damage ----
@@ -534,9 +536,16 @@ namespace MphRecomp.Campaign.Retro
                 walk = _stepDir * _stepSpeed;
                 break;
             }
-            if (Brain.StateName == "Jump" || !Grounded)
+            // the pounce's wind-up on the ground, then its take-off (Launch / TakeOff)
+            if (_windup && (Brain.StateName != "Jump" || Clip != JumpInto)) _windup = false;
+            else if (_windup && ClipOver) TakeOff();
+            if (_windup)
             {
-                if (!Grounded && _moveClip.Length > 0 && Clip == JumpInto && ClipOver) Play(_moveClip, loop: true);
+                _vel = Vector3.Zero;
+                _speed = Vector3.Zero;
+            }
+            else if (Brain.StateName == "Jump" || !Grounded)
+            {
                 _vel.Y -= Gravity * Step;
                 _speed = _vel * Step;
             }
@@ -610,7 +619,12 @@ namespace MphRecomp.Campaign.Retro
         {
             if (_contactCool > 0 || !HitPlayers[PlayerEntity.Main.SlotIndex]) return;
             float dmg = Grounded ? _contact : _attackDamage;
-            if (ContactDamagePlayer((uint)Math.Max(1, MathF.Round(dmg)), knockback: !Grounded))
+            // the push only where the disc gives the damage a knockback power, as Echoes (owner 2026-11-28 "do the no push",
+            // after the check): RSO_Splinter's collision handler (0x31c8) lands the lunge through ApplyDamage (0x32bc) with
+            // its 66dcaacb DamageInfo (knockback 0) and a zero vector, and the DOL's ApplyPlayerKnockBackForce (0x8015c210)
+            // pushes power x 500, so nothing. Not ported: the 0.1 s steering cut Echoes still sets for a 0 push (it rests on
+            // a player flag not decoded yet). Both of the Splinter's are 0; as EchoesGrenchler.Hurt
+            if (ContactDamagePlayer((uint)Math.Max(1, MathF.Round(dmg)), knockback: (Grounded ? _contactKnock : _attackKnock) > 0))
             {
                 DamageDealt += dmg;
                 _contactCool = _damageWait;

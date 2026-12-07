@@ -40,6 +40,8 @@ namespace MphRead.Entities
         public static bool HostEchoesPadNoFall { get; set; }
         // that room's water boxes (MPH units; the surface = Max.Y), null = none
         public static (Vector3 Min, Vector3 Max)[]? HostWater { get; set; }
+        // recomp map maker (Q3 water volumes): HostWater is swimmable water without the rest of Echoes' moves: lighter
+        // gravity and a slow sink under water, and each jump press there is a stroke up (set on every room load)
         public static bool HostSwimWater { get; set; }
 
         public const float GravityBoostNet = 10f / 35f, GravityBoostKeep = 0.3f;
@@ -130,6 +132,8 @@ namespace MphRead.Entities
             return g;
         }
 
+        // map maker water (HostSwimWater): under water the fall is a third as strong and never faster than a third of the
+        // jump speed
         public const float SwimGravity = 1f / 3f, SwimSink = 1f / 3f, SwimStroke = 0.6f, SwimSurface = 1.2f;
 
         private float SwimMovesGravity(float g)

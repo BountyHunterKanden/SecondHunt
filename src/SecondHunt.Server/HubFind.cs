@@ -68,6 +68,7 @@ namespace SecondHunt.Server
             _replayTimer?.Dispose(); // (HubReplays.cs)
             _drainTimer?.Dispose(); // (HubDrain.cs)
             _cloudTimer?.Dispose(); // (HubCloud.cs)
+            _mapTimer?.Dispose(); // (HubMaps.cs)
             StopMatchHosts(); // (served games, HubServed.cs)
         }
 
@@ -91,6 +92,7 @@ namespace SecondHunt.Server
                 {
                     throw new OnlineException("version", "a search needs the game version");
                 }
+                CheckUpToDate(r.Version, me, "find_start"); // (HubServed.cs, 0.11.1; the party's others are checked when they join the game)
                 if (r.Modes.Any(m => !FindMode.Valid(m)))
                 {
                     throw new OnlineException("bad_mode", "not a game mode");

@@ -107,6 +107,51 @@ namespace MphRead
         // fromSec and reloads the next one whenever a step's check fails. The sidecar is read here, past its build check, so run
         // it against the device build's MphRead / MphRecomp.Core dlls (a copy of this folder with those two swapped in): its
         // types and statics must match the writer's; the step checks after a load say whether it read right
+        // -replaymatchtest <file> [sidecar]: the match test (BotProbeMatchTest.cs) on a recorded match, from the PC's own
+        // play of it (exact as far as the verdict says), or with a device's keyframe sidecar as -replaybotskf plays it
+        // (12-06 [bot-match-test])
+        public static void MatchTest(string[] args)
+        {
+            if (args.Length < 2)
+            {
+                Console.WriteLine("usage: -replaymatchtest <file> [sidecar]");
+                return;
+            }
+            string label = Path.GetFileNameWithoutExtension(args[1]);
+            BotProbe.MtRecovLines = true;
+            if (args.Length > 2)
+            {
+                KfBeforeStep = BotProbe.MatchTestStep;
+                KfDone = _ => BotProbe.MatchTestReport(label);
+                BotTraceKeyframes(new[] { "-replaybotskf", args[1], args[2], "0", "99999", "0" });
+                BotProbe.MatchTestTotal();
+                return;
+            }
+            if (!Setup())
+            {
+                return;
+            }
+            ReplayFile file = ReplayFile.Load(args[1]);
+            Console.WriteLine($"{file.Settings.Mode} in {file.Settings.Arena}, {file.Steps.Count} steps");
+            _beforeStep = BotProbe.MatchTestStep;
+            try
+            {
+                Run r = Replay(file, View.NoDraw, types: false, reference: null, stopOnFail: false);
+                Console.WriteLine(r.Verdict());
+            }
+            finally
+            {
+                _beforeStep = null;
+            }
+            BotProbe.MatchTestReport(label);
+            BotProbe.MatchTestTotal();
+        }
+
+        // 12-06 [bot-match-test]: the match test's hooks on a keyframe-fed replay (BotProbeMatchTest.cs)
+        internal static Action<CampaignHost>? KfBeforeStep, KfDone;
+        // 12-06 -replaysteptime: play past a changed arena file (the keyframes put the device's state back each second)
+        internal static bool KfForce;
+
         public static void BotTraceKeyframes(string[] args)
         {
             if (args.Length < 5)
@@ -123,6 +168,7 @@ namespace MphRead
             }
             ReplayFile file = ReplayFile.Load(args[1]);
             var records = new SortedList<int, (int Anchor, int Raw, byte[] Data)>();
+            SimSnapshot.KeyframeIdentity? identity = null;
             using (var r = new BinaryReader(File.OpenRead(args[2]), Encoding.UTF8))
             {
                 r.ReadBytes(8); // MPHKFS1
@@ -133,32 +179,60 @@ namespace MphRead
                 int ev = r.ReadInt32(), whole = r.ReadInt32();
                 Console.WriteLine($"sidecar v{version} build {build} objects {objects} leaves {leaves} signature {signature} every {ev}/{whole}"
                     + $" (this build {ReplayPrep.BuildId})");
-                while (r.BaseStream.Position + 16 <= r.BaseStream.Length)
+                // 12-06 [bot-match-test]: sidecar v4 (ReplayPrep.cs KeyframeSidecar): the step-0 walk's identity after the
+                // header, a prefix hash per record, end marks; only this file's keyframes are taken
+                if (version >= 3) identity = SimSnapshot.KeyframeIdentity.Read(r);
+                ulong[] prefixes = ReplayPrep.PrefixHashes(file);
+                while (r.BaseStream.Position + (version >= 4 ? 24 : 16) <= r.BaseStream.Length)
                 {
                     int step = r.ReadInt32(), anchor = r.ReadInt32(), raw = r.ReadInt32(), length = r.ReadInt32();
+                    if (version >= 4)
+                    {
+                        ulong prefix = r.ReadUInt64();
+                        if (step < 0) continue; // (an end mark: 24 bytes)
+                        if (length < 0 || r.BaseStream.Position + length > r.BaseStream.Length) break;
+                        byte[] data = r.ReadBytes(length);
+                        int k = step / ReplayPrep.Every;
+                        if (k < prefixes.Length && prefixes[k] == prefix) records[step] = (anchor, raw, data);
+                        continue;
+                    }
                     if (step < 0 || r.BaseStream.Position + length > r.BaseStream.Length) break;
                     records[step] = (anchor, raw, r.ReadBytes(length));
                 }
             }
             Console.WriteLine($"{records.Count} keyframes, last {records.Keys[^1]}");
+            // (12-06: as ReplayTest.Replay starts one: the arena list is built before the match starts)
+            if (ReplayPlayer.CheckBeforeStart(file) is string before)
+            {
+                Console.WriteLine((KfForce ? "played anyway (keyframes reload the device's state each second): " : "refused: ") + before);
+                if (!KfForce) return;
+            }
             var player = new ReplayPlayer(file);
             CampaignHost host = player.Start(collectDrawItems: false, viewWidth: 1280, viewHeight: 720);
             try
             {
                 if (player.CheckAfterStart() is string after)
                 {
-                    Console.WriteLine("refused: " + after);
-                    return;
+                    Console.WriteLine((KfForce ? "played anyway: " : "refused: ") + after);
+                    if (!KfForce) return;
                 }
                 SimSnapshot.KeyframeBase kbase = ReplayCheckpoints.KeyframeBase(host);
                 Console.WriteLine($"this walk: objects {kbase.ObjectCount} leaves {kbase.LeafCount} signature {kbase.Signature}");
-                var loader = new SimSnapshot.KeyframeLoader(kbase);
+                // 12-06 [bot-match-test]: a walk that differs from the device's is matched by name, as the app's viewer
+                // does (ReplayPrep.cs Sidecar(), SimSnapshot.KeyframeMap)
+                SimSnapshot.KeyframeMap? map = null;
+                if (identity != null && (identity.ObjectCount != kbase.ObjectCount || identity.LeafCount != kbase.LeafCount))
+                {
+                    (map, string? whyNot) = SimSnapshot.KeyframeMap.Build(identity, kbase);
+                    Console.WriteLine(map != null ? $"walk differs, matched by name: {map.Summary}" : $"walk differs, no match by name: {whyNot}");
+                }
+                var loader = new SimSnapshot.KeyframeLoader(kbase, map);
                 // (the device's step-0 walk hashes differently from the PC's with the same object / leaf counts: its own
                 // signature, at byte 24 of each keyframe, is swapped for this walk's so the loader takes it)
                 byte[] Unpack(int step)
                 {
                     byte[] d = ReplayPrep.Decompress(records[step].Data, records[step].Raw);
-                    BitConverter.TryWriteBytes(d.AsSpan(24), kbase.Signature);
+                    if (map == null) BitConverter.TryWriteBytes(d.AsSpan(24), kbase.Signature);
                     return d;
                 }
                 bool Seek(int target)
@@ -200,14 +274,21 @@ namespace MphRead
                     }
                     return;
                 }
-                if (!Seek(from)) return;
+                // (12-06: from before the first keyframe = played from the match's start, keyframes only where a step parts)
+                if (records.Count > 0 && from >= records.Keys[0] && !Seek(from)) return;
                 bool exact = true;
-                int fails = 0;
-                while (player.Position < to && !host.Ended && player.TryNext(out CampaignInput input))
+                int fails = 0, off = 0;
+                // (12-06 [bot-match-test]: steps on past a step that differs, to the next keyframe; TryNext stopped there)
+                while (player.Position < to && !host.Ended && player.Position < file.Steps.Count)
                 {
-                    if (host.Frame >= from && host.Frame % every == 0) PrintBots(host);
+                    CampaignInput input = file.Steps[player.Position].Input;
+                    player.BeforeStep();
+                    if (every > 0 && host.Frame >= from && host.Frame % every == 0) PrintBots(host);
+                    KfBeforeStep?.Invoke(host);
                     host.Step(input);
-                    if (exact && !player.Check(host.Scene))
+                    bool ok = player.Check(host.Scene);
+                    if (!ok) off++;
+                    if (exact && !ok)
                     {
                         exact = false;
                         fails++;
@@ -219,7 +300,8 @@ namespace MphRead
                         exact = true;
                     }
                 }
-                Console.WriteLine($"done at step {player.Position}, {fails} stretches parted from the device");
+                Console.WriteLine($"done at step {player.Position}, {fails} stretches parted from the device, {off} steps off the device's state");
+                KfDone?.Invoke(host);
             }
             finally
             {

@@ -119,7 +119,26 @@ namespace MphRead
                         }
                     }
                 }
-                // sheets: MPH's own six, then the 5th-8th (Samus: then her 2nd-4th ball sets)
+                // issue 18 (12-03): the 3rd/4th teams' sets (blue, purple) after those, one index on every model of the hunter
+                for (int t = 0; t < HunterColours.TeamSets; t++)
+                {
+                    int body = -1;
+                    foreach (string name in models)
+                    {
+                        Model model = Read.GetModelInstance(name).Model;
+                        int rc = HunterColours.TeamRecolorFor(name, t);
+                        string want = name == HunterColours.TrailModel ? $"hc_trail_team{t}" : $"hc_team{t}";
+                        bool ok = rc >= 0 && rc < model.Recolors.Count && model.Recolors[rc].Name == want;
+                        if (name.EndsWith("_lod0") || name.EndsWith("_lod1"))
+                        {
+                            if (body >= 0 && rc != body) ok = false;
+                            body = rc;
+                        }
+                        if (!ok) fails++;
+                        Console.WriteLine($"  {name}: team {t + 2} -> recolor {rc} of {model.Recolors.Count} {(ok ? "OK" : "FAIL")}");
+                    }
+                }
+                // sheets: MPH's own six, then the 5th-8th (Samus: then her 2nd-4th ball sets; then the blue and purple teams')
                 if (outDir != null)
                 {
                     foreach (string name in models)
@@ -128,6 +147,7 @@ namespace MphRead
                         var rcs = Enumerable.Range(0, Math.Min(6, model.Recolors.Count)).ToList();
                         rcs.AddRange(Enumerable.Range(0, HunterColours.Copies).Select(k => HunterColours.RecolorFor(name, k)).Where(x => x >= 0));
                         rcs.AddRange(Enumerable.Range(1, 3).Select(r => HunterColours.SamusBallFor(name, r)).Where(x => x >= 0));
+                        rcs.AddRange(Enumerable.Range(0, HunterColours.TeamSets).Select(t => HunterColours.TeamRecolorFor(name, t)).Where(x => x >= 0));
                         Sheet(model, rcs, Path.Combine(outDir, $"hc_{name}.png"));
                     }
                 }

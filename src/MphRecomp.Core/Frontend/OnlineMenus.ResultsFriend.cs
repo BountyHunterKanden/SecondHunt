@@ -159,7 +159,7 @@ namespace MphRecomp.Frontend
             _resFriendRow = row;
             if (Blocked(c))
             {
-                string name = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+                string name = StreamerPrivacy.Display(c.Name, c.Tag);
                 Import.Popup?.Inform($"you blocked {name}.\n\nunblock them on their hunter license first.");
                 return;
             }

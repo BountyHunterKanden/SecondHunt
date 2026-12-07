@@ -59,13 +59,30 @@ namespace MphRead
                 Console.WriteLine($"  [SKIP] no Echoes disc at '{disc}'");
                 return;
             }
+            // --cook: the bot paths cook in one pass, its lists and tables written to the tree (ImportCheckCook.cs)
+            if (args.Contains("--cook"))
+            {
+                CookArenas(args, repo, outRoot, recipes, disc, Arg("--mp1", Path.Combine(repo, "brawl_extract", "prime", "mp1.iso")), store);
+                return;
+            }
             var svc = new ImportService(outRoot, store);
             var progress = new HdProgress { Verbose = verbose };
             var sw = Stopwatch.StartNew();
             ImportReport rep;
             try
             {
-                rep = svc.Import("mp2", disc, progress, default, recipes.Select(r => r.Id).ToList());
+                // 12-04: the Prime 1 rooms too (game mp1, --mp1 disc), so the check and --out cover every arena
+                List<ImportRecipe> prime1 = recipes.Where(r => r.Game == "mp1").ToList();
+                string disc1 = Arg("--mp1", Path.Combine(repo, "brawl_extract", "prime", "mp1.iso"));
+                if (prime1.Count > 0 && File.Exists(disc1))
+                {
+                    ImportReport rep1 = svc.Import("mp1", disc1, progress, default, prime1.Select(r => r.Id).ToList());
+                    Console.WriteLine($"  mp1 ({rep1.DiscId}, {Path.GetFileName(disc1)}): {rep1.Items.Count(i => i.Status == ItemImportStatus.Complete)}/{rep1.Items.Count} items imported");
+                    foreach (ImportItemInfo it in rep1.Items) Console.WriteLine($"    {it.Id,-32} {it.Status,-12} {it.Seconds,6:F2} s  {it.Message}");
+                }
+                else if (prime1.Count > 0) Console.WriteLine($"  [SKIP] no Prime 1 disc at '{disc1}' (--mp1)");
+                List<string> echoes = recipes.Where(r => r.Game != "mp1").Select(r => r.Id).ToList();
+                rep = echoes.Count > 0 ? svc.Import("mp2", disc, progress, default, echoes) : new ImportReport();
             }
             catch (Exception e) when (e is InvalidDataException or IOException or NotSupportedException)
             {

@@ -9,7 +9,7 @@ namespace MphRead
     //   -standinpics <outDir>   writes <skin>_full.png / <skin>_head.png for every stand-in, as the app draws them
     internal static class StandinPicturesTool
     {
-        static readonly string[] Skins = { "DarkSamusStandin", "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper" };
+        static readonly string[] Skins = { "DarkSamusStandin", "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper", StandinPictures.GuardianPicture };
 
         public static void Run(string[] args)
         {
@@ -30,7 +30,8 @@ namespace MphRead
                 PngOut.Write(Path.Combine(outDir, skin + "_head.png"), head, CharacterPictures.HeadW, CharacterPictures.HeadH);
                 int solid = 0;
                 for (int i = 3; i < full.Length; i += 4) if (full[i] > 24) solid++;
-                Console.WriteLine($"{skin}: {sw.ElapsedMilliseconds} ms (load + draw), body pixels {solid}");
+                Console.WriteLine($"{skin}: {sw.ElapsedMilliseconds} ms (load + draw), body pixels {solid}, head {StandinPictures.LastHead.Center} r {StandinPictures.LastHead.Radius:0.00} body {StandinPictures.LastHead.Min}..{StandinPictures.LastHead.Max}");
+                if (args.Length > 2 && args[2] == "nodes") Console.WriteLine("  nodes: " + string.Join(", ", System.Linq.Enumerable.Select(model.Nodes, n => n.Name)));
             }
             Console.WriteLine($"PNGs in {outDir}");
         }

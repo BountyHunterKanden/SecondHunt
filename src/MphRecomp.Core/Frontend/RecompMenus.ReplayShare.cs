@@ -247,7 +247,7 @@ namespace MphRecomp.Frontend
             // who and when (where a replay's hunters are)
             float left = BarX0 + IconDx, room = TextX - 6 - left;
             Text("from", left, top - 3.2f, 0, Pale, tag);
-            FitText(StreamerPrivacy.Display(o.From.Name, o.From.Tag).ToLowerInvariant(), left, top - 13.3f, 0, room, Orange, tag);
+            FitText(StreamerPrivacy.Display(o.From.Name, o.From.Tag), left, top - 13.3f, 0, room, Orange, tag);
             string sent = DateTimeOffset.FromUnixTimeSeconds(o.Sent).LocalDateTime.ToString("MMM d", CultureInfo.InvariantCulture).ToLowerInvariant();
             FitText($"{sent}, {Math.Max(1, (o.Bytes + 1023) / 1024)} kb", left, top - 25.9f, 0, room, White, tag);
             // what: mode, arena, length
@@ -273,7 +273,7 @@ namespace MphRecomp.Frontend
         // the notice when a friend's replay comes in (OnlineMenus.Find's FindPush; not while friend replays are off)
         private void ReplayOffered(ReplayOffer o)
         {
-            string from = StreamerPrivacy.Display(o.From.Name, o.From.Tag).ToLowerInvariant();
+            string from = StreamerPrivacy.Display(o.From.Name, o.From.Tag);
             Import.Popup?.Inform($"{from} shared a replay with you.\n\n{OfferMode(o)} - {o.Arena.ToLowerInvariant()}. it's in replays > shared with me.");
         }
 
@@ -295,7 +295,7 @@ namespace MphRecomp.Frontend
             if (who.EndsWith(')') && who.LastIndexOf(" (", StringComparison.Ordinal) is int p and > 0) who = who[..p];
             int u = who.LastIndexOf('_');
             if (u > 0 && u < who.Length - 1 && who[(u + 1)..].All(char.IsDigit)) who = who[..u] + "#" + who[(u + 1)..];
-            return who.ToLowerInvariant();
+            return who;
         }
 
         // ---- calls ----
@@ -391,7 +391,7 @@ namespace MphRecomp.Frontend
 
         private void AskDrop(ReplayOffer offer)
         {
-            string from = StreamerPrivacy.Display(offer.From.Name, offer.From.Tag).ToLowerInvariant();
+            string from = StreamerPrivacy.Display(offer.From.Name, offer.From.Tag);
             void Drop()
             {
                 OnlineClient? client = ShareClient;
@@ -497,7 +497,7 @@ namespace MphRecomp.Frontend
             }
             string path = _spPath;
             List<string> codes = _spChosen.ToList();
-            Dictionary<string, string> names = PickFriends().ToDictionary(p => p.Code, p => StreamerPrivacy.Display(p.Name, p.Tag).ToLowerInvariant());
+            Dictionary<string, string> names = PickFriends().ToDictionary(p => p.Code, p => StreamerPrivacy.Display(p.Name, p.Tag));
             string Who(string code) => names.TryGetValue(code, out string? n) ? n : "a friend";
             _spSending = true;
             ShowPick(menu, 0);
@@ -551,7 +551,7 @@ namespace MphRecomp.Frontend
                 Fill(bx, bt, bx + PickBox, bt - PickBox, 0, 0, 0, 0.5f, tag);
                 if (on) Fill(bx + 2, bt - 2, bx + PickBox - 2, bt - PickBox + 2, Green.R, Green.G, Green.B, 1, tag);
                 Box(bx, bt, bx + PickBox, bt - PickBox, tag);
-                FitText(StreamerPrivacy.Display(p.Name, p.Tag).ToLowerInvariant(), bx + PickBox + 6, top - 4.6f, 0, 170, on ? White : Orange, tag);
+                FitText(StreamerPrivacy.Display(p.Name, p.Tag), bx + PickBox + 6, top - 4.6f, 0, 170, on ? White : Orange, tag);
                 (string word, (float R, float G, float B) colour) = p.Presence switch
                 {
                     Presence.Lobby => ("in lobby", Cyan),

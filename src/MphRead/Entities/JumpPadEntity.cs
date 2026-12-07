@@ -1,3 +1,4 @@
+using System;
 using MphRead.Formats;
 using OpenTK.Mathematics;
 
@@ -6,8 +7,8 @@ namespace MphRead.Entities
     public class JumpPadEntity : EntityBase
     {
         private readonly JumpPadEntityData _data;
-        private readonly Matrix4 _beamTransform;
-        private readonly Vector3 _beamVector;
+        private Matrix4 _beamTransform;
+        private Vector3 _beamVector;
         private CollisionVolume _volume;
         private Vector3 _prevPos;
 
@@ -33,7 +34,23 @@ namespace MphRead.Entities
         // that throws the player up a wall carries them over the lip; 0 = off
         public static uint HostKeepPushBit { get; set; }
         public bool KeepPush => HostKeepPushBit != 0 && (_data.Unused28 & HostKeepPushBit) != 0;
+        // host hook (the map editor's placed pads, owner 2026-11-01): a player carrying an octolith is too heavy for this
+        // pad and only gets bunted off it, not thrown along its arc (PlayerProcess.ActivateJumpPad); false for every pad
+        // the game places
         public bool HostHeavyCarry { get; set; }
+
+        // host hook (the placer's pads in a match, owner 2026-12-03): a pad made before its room was in the scene had no walls
+        // to check its arc against (MapPads.Solve), so it's aimed again as it initializes (the scene's OnLoad: room and
+        // collision in); HostRelaunch sets the launch the same way as the constructor does
+        public Action<JumpPadEntity>? HostAim { get; set; }
+
+        public void HostRelaunch(Vector3Fx beamVectorFx, Fixed speed)
+        {
+            Vector3 beamVector = beamVectorFx.ToFloatVector().Normalized();
+            _beamTransform = GetTransformMatrix(beamVector, beamVector.X != 0 || beamVector.Z != 0 ? Vector3.UnitY : Vector3.UnitX);
+            _beamTransform.Row3.Y = 0.25f;
+            _beamVector = Matrix.Vec3MultMtx3(beamVector, Transform) * speed.FloatValue;
+        }
 
         public JumpPadEntity(JumpPadEntityData data, string nodeName, Scene scene)
             : base(EntityType.JumpPad, nodeName, scene)
@@ -81,6 +98,9 @@ namespace MphRead.Entities
                     _parent = parent;
                 }
             }
+            Action<JumpPadEntity>? aim = HostAim;
+            HostAim = null;
+            aim?.Invoke(this);
         }
 
         public override bool GetTargetable()

@@ -74,6 +74,10 @@ namespace MphRead
         public static int PrimeHunter { get; set; } = -1;
 
         public static bool Teams { get; set; } = false;
+        // recomp: up to four teams (SecondHunt issue 18, owner 2026-12-03 "4 teams of 2"; any split, "I want all kind of
+        // unbalanced teams allowed"). Vanilla has two (orange 0, green 1); 2 = blue, 3 = purple. With two teams every
+        // loop below over MaxTeams does what vanilla's two-team code did (the extra teams are empty).
+        public const int MaxTeams = 4;
         public static bool FriendlyFire { get; set; } = false;
         public static int PointGoal { get; set; } = 0; // also used for starting extra lives
 
@@ -210,9 +214,11 @@ namespace MphRead
                     PlayerEntity player = PlayerEntity.Players[i];
                     if (player.LoadFlags.TestFlag(LoadFlags.Active))
                     {
-                        player.Team = player.TeamIndex == 0 ? Team.Orange : Team.Green;
+                        player.Team = player.TeamIndex switch { 0 => Team.Orange, 2 => Team.Blue, 3 => Team.Purple, _ => Team.Green };
                         // todo: allow other colors (and I guess disable the emission then too)
-                        player.Recolor = player.TeamIndex == 0 ? 4 : 5;
+                        // recomp: the 3rd/4th team keep an MPH team palette for anything not drawn by the host (its own
+                        // colours are drawing only: MphRecomp LookAlikes / HunterColours): blue on green's, purple on orange's
+                        player.Recolor = player.TeamIndex is 0 or 3 ? 4 : 5;
                     }
                 }
             }
@@ -284,7 +290,8 @@ namespace MphRead
             {
                 MatchSeconds += scene.FrameTime; // recomp (Gaming Hub stats)
             }
-            if (MatchTime > 0)
+            // (recomp: not in the menu HUD editor's view, Scene.HostHudStandIn: its clock stands, owner 2026-11-29 "no clock")
+            if (MatchTime > 0 && !scene.HostHudStandIn)
             {
                 MatchTime = MathF.Max(MatchTime - scene.FrameTime, 0);
             }
@@ -326,7 +333,7 @@ namespace MphRead
                     bool invalid = PlayerEntity.MaxPlayers < 2;
                     if (!invalid && Teams)
                     {
-                        bool[] teams = new bool[2];
+                        bool[] teams = new bool[MaxTeams];
                         for (int i = 0; i < PlayerEntity.MaxPlayers; i++)
                         {
                             PlayerEntity player = PlayerEntity.Players[i];
@@ -335,7 +342,7 @@ namespace MphRead
                                 teams[player.TeamIndex] = true;
                             }
                         }
-                        invalid = !teams[0] || !teams[1];
+                        invalid = teams.Count(t => t) < 2; // recomp: any two teams (was !teams[0] || !teams[1])
                     }
                     if (invalid)
                     {
@@ -629,7 +636,7 @@ namespace MphRead
             RadarPlayers = false;
             int playersAlive = 0;
             int botsAlive = 0;
-            bool[] teamsAlive = new bool[2];
+            bool[] teamsAlive = new bool[MaxTeams];
             for (int i = 0; i < PlayerEntity.MaxPlayers; i++)
             {
                 PlayerEntity player = PlayerEntity.Players[i];
@@ -647,12 +654,13 @@ namespace MphRead
                     }
                     if (Teams)
                     {
-                        Debug.Assert(player.TeamIndex == 0 || player.TeamIndex == 1);
+                        Debug.Assert(player.TeamIndex >= 0 && player.TeamIndex < MaxTeams);
                         teamsAlive[player.TeamIndex] = true;
                     }
                 }
             }
-            if (playersAlive == 0 || playersAlive + botsAlive < 2 || Teams && (!teamsAlive[0] || !teamsAlive[1]))
+            // recomp: fewer than two teams standing (was !teamsAlive[0] || !teamsAlive[1]: the same with two teams)
+            if (playersAlive == 0 || playersAlive + botsAlive < 2 || Teams && teamsAlive.Count(t => t) < 2)
             {
                 MatchTime = 0;
                 for (int i = 0; i < PlayerEntity.MaxPlayers; i++)
@@ -1126,7 +1134,9 @@ namespace MphRead
                 TeamKills[player.TeamIndex] += Kills[i];
                 if (Mode == GameMode.Survival || Mode == GameMode.SurvivalTeams)
                 {
-                    if (TeamTime[player.TeamIndex] < Time[i])
+                    // recomp: -1 is "still standing" (the game's MAX), so it beats any time; the plain max let a team
+                    // that was out rank above one still alive in team survival (found for issue 18, 12-03)
+                    if (TeamTime[player.TeamIndex] != -1 && (Time[i] == -1 || TeamTime[player.TeamIndex] < Time[i]))
                     {
                         TeamTime[player.TeamIndex] = Time[i];
                     }
@@ -1182,7 +1192,7 @@ namespace MphRead
             if (Teams)
             {
                 int a = 0;
-                for (int t = 0; t < 2; t++)
+                for (int t = 0; t < MaxTeams; t++) // recomp: MaxTeams (was 2)
                 {
                     for (int p = 0; p < PlayerEntity.MaxPlayers; p++)
                     {
@@ -1236,17 +1246,23 @@ namespace MphRead
             if (Teams)
             {
                 int v47 = 0;
-                int v48 = CompareTeams(0, 1);
-                int[] v57 = new int[2];
-                if (v48 <= 0)
+                // recomp: each team's place = how many teams beat it (ties share). With two teams this is vanilla's
+                // v48 = CompareTeams(0, 1): -1 -> {1, 0}, 0 -> {0, 0}, 1 -> {0, 1}
+                int[] v57 = new int[MaxTeams];
+                bool[] present = new bool[MaxTeams];
+                for (int i = 0; i < ActivePlayers; i++)
                 {
-                    v57[0] = v48 != 0 ? 1 : 0;
-                    v57[1] = 0;
+                    present[players[ResultSlots[i]].TeamIndex] = true;
                 }
-                else
+                for (int t = 0; t < MaxTeams; t++)
                 {
-                    v57[0] = 0;
-                    v57[1] = 1;
+                    for (int u = 0; u < MaxTeams; u++)
+                    {
+                        if (u != t && present[t] && present[u] && CompareTeams(t, u) < 0)
+                        {
+                            v57[t]++;
+                        }
+                    }
                 }
                 for (int i = 0; i < ActivePlayers - 1; i++)
                 {
@@ -1461,12 +1477,18 @@ namespace MphRead
         private static StorySave _cleanStorySave = null!;
         public static StorySave StorySave { get; private set; } = null!;
 
+        // the map maker's PLAY room (a multiplayer match): doors, force fields, platforms, triggers and artifacts
+        // keep their room state here for the match, as a campaign room keeps it in the story save
+        public static int FreeRoomId { get; set; } = -1;
+        public static bool IsFreeRoom(int roomId) => FreeRoomId >= 0 && roomId == FreeRoomId;
+        public static readonly Dictionary<int, int> FreeRoomState = new Dictionary<int, int>();
 
 
         // for hosts that own save persistence (Menu.SaveSlot 0): adopt a story save after the scene is constructed
         // and before the room is added, and make it the clean (continue-from) snapshot too
         public static void UseStorySave(StorySave save)
         {
+            _cleanStorySave ??= new StorySave();   // the map maker's PLAY adopts a save before any Reset made the clean copy
             StorySave = save;
             UpdateCleanSave(force: true);
         }
@@ -1812,6 +1834,14 @@ namespace MphRead
         public int InitRoomState(int roomId, int entityId, bool active,
             int activeState = 3, int inactiveState = 1)
         {
+            if (GameState.IsFreeRoom(roomId) && entityId != -1)
+            {
+                if (!GameState.FreeRoomState.ContainsKey(entityId))
+                {
+                    GameState.FreeRoomState[entityId] = (active ? activeState : inactiveState) & 3;
+                }
+                return GameState.FreeRoomState[entityId] - 1;
+            }
             if (entityId == -1 || roomId < 27)
             {
                 return 0;
@@ -1836,6 +1866,10 @@ namespace MphRead
 
         public int GetRoomState(int roomId, int entityId)
         {
+            if (GameState.IsFreeRoom(roomId) && entityId != -1)
+            {
+                return GameState.FreeRoomState.TryGetValue(entityId, out int free) ? free - 1 : -1;
+            }
             if (entityId == -1 || roomId < 27 || roomId > 92)
             {
                 return 0;
@@ -1852,6 +1886,11 @@ namespace MphRead
 
         public void SetRoomState(int roomId, int entityId, int state)
         {
+            if (GameState.IsFreeRoom(roomId) && entityId != -1)
+            {
+                GameState.FreeRoomState[entityId] = state & 3;
+                return;
+            }
             if (entityId == -1 || roomId < 27 || roomId > 92 || entityId > 239)
             {
                 return;

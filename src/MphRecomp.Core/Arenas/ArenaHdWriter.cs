@@ -37,7 +37,7 @@ namespace MphRecomp.Arenas
 
         public sealed class Result
         {
-            public int Triangles, Batches, Materials, Textures, Undecoded, SkyTriangles, PropTriangles, PlacedTriangles;
+            public int Triangles, Batches, Materials, Textures, Undecoded, SkyTriangles, PropTriangles, PlacedTriangles, AreaPassTriangles;
             public long Bytes;
             public Vector3 PropMin, PropMax;
         }
@@ -110,9 +110,13 @@ namespace MphRecomp.Arenas
 
         // sky: the area's sky model (CMDL id), or uint.MaxValue for none; prop: a model drawn at the arena's props (the
         // weapon crate), at propScale (its actor scale), or uint.MaxValue for none; placed: models placed in the area,
-        // each in its own pass (the breakables); fluids: surfaces drawn in the fluid pass
+        // each in its own pass (the breakables); fluids: surfaces drawn in the fluid pass; dropArea: the area's own
+        // triangles (ReadGeometry's index) left out of the look (12-01: Main Gyro Chamber's two shot-out windows);
+        // areaPass: the area's own triangles (dropped ones too) it picks written once more in that pass of their own, in
+        // place, after everything else (12-04: Main Gyro Chamber's Capture-only pane, ModeGlass)
         public static Result Write(Mrea area, Pak pak, Func<float, float, float, Vector3> map, string outDir, uint sky = uint.MaxValue,
-            uint prop = uint.MaxValue, float propScale = 1, IReadOnlyList<Placed>? placed = null, IReadOnlyList<Fluid>? fluids = null)
+            uint prop = uint.MaxValue, float propScale = 1, IReadOnlyList<Placed>? placed = null, IReadOnlyList<Fluid>? fluids = null,
+            Func<Cmdl, int, bool>? dropArea = null, (Func<Cmdl, int, bool> Pick, int Pass)? areaPass = null)
         {
             var res = new Result();
             Cmdl geo = area.ReadGeometry();
@@ -127,12 +131,13 @@ namespace MphRecomp.Arenas
             // triangles grouped by (pass, material); a sky's (a prop's) triangles all go to the sky (prop) pass, opaque
             // materials first
             int Emit(Cmdl g, int matBase, int? onePass, float posScale = 1, float[]? place = null, uint? bone = null, Vector3 origin = default,
-                Dictionary<uint, Matrix4>? pose = null)
+                Dictionary<uint, Matrix4>? pose = null, Func<Cmdl, int, bool>? only = null)
             {
                 // Prime 1's occluders are visibility helpers the game never draws (Monitor Station's teal panels round its
                 // pillar); Echoes' flags differ (its 0x200 is on drawn walls)
                 var order = Enumerable.Range(0, g.TriangleCount).Where(t => (bone == null || TriangleBone(g, t) == bone)
-                        && !(area.Prime1 && (g.Materials[g.TriangleMaterial[t]].Flags & Cmdl.Occluder) != 0))
+                        && !(area.Prime1 && (g.Materials[g.TriangleMaterial[t]].Flags & Cmdl.Occluder) != 0)
+                        && (only != null ? only(g, t) : !(dropArea != null && g == geo && dropArea(g, t))))
                     .OrderBy(t => Pass(g.Materials[g.TriangleMaterial[t]])).ThenBy(t => g.TriangleMaterial[t]).ToList();
                 foreach (int t in order)
                 {
@@ -220,6 +225,7 @@ namespace MphRecomp.Arenas
                 }
                 res.PlacedTriangles += Emit(placedModels[k].Model, placedModels[k].MatBase, pl.Pass, place: pl.Transform, bone: pl.Bone, origin: pl.Origin, pose: pl.Pose);
             }
+            if (areaPass is var (pick, pickPass)) res.AreaPassTriangles = Emit(geo, 0, pickPass, only: pick);
             res.Batches = batches.Count;
 
             using (var fs = File.Create(Path.Combine(outDir, Mesh)))

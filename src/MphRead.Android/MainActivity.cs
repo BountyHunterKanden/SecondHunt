@@ -286,6 +286,42 @@ public class MainActivity : Activity
     }
     static readonly (string label, float? seconds)[] MatchTimes = { ("mode default", null), ("3 min", 180), ("1 min", 60) };
 
+    // The launcher's arena list (owner 12-04: the solo Arena picker froze on the Odin, 52 s with no log line, because every
+    // left/right press ran all of this on the UI thread: the ROM paths, InstallStaged's walk of ~1000 files and its full
+    // re-register of every imported arena under the host room lock, then the census). Built once when a section first asks,
+    // kept until the launcher is left and come back to (OnRestart: an import or a menu shot taken in the game shows then).
+    // Throws as the old per-press code did; the callers catch and fall back to MatchArenas.All.
+    List<MphRead.RoomMetadata>? _launcherArenas;
+    List<MphRead.RoomMetadata> LauncherArenas()
+    {
+        if (_launcherArenas != null) return _launcherArenas;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        // the census reads the extracted ROM's entity files (the same paths CampaignActivity sets up)
+        System.IO.Directory.SetCurrentDirectory(FilesDir!.AbsolutePath);
+        MphRead.Paths.UpdatePaths();
+        MphRead.Paths.ChooseMphPath();
+        // Echoes arenas imported in-app (IMPORT GAMES: <external files>/arenas/<Key>, music/), or on the PC and pushed to
+        // <external files>/arenas (Core/Arenas/EchoesArena)
+        string? ext = GetExternalFilesDir(null)?.AbsolutePath;
+        MphRecomp.Arenas.EchoesArena.ImportRoot = ext;
+        long paths = sw.ElapsedMilliseconds;
+        int copied = MphRecomp.Arenas.EchoesArena.InstallStaged(System.IO.Path.Combine(ext ?? "", "arenas"));
+        long staged = sw.ElapsedMilliseconds;
+        // read the list now the paths are set: imported (Echoes) arenas register then
+        var list = MphRecomp.Multiplayer.MatchArenas.All.ToList();
+        long registered = sw.ElapsedMilliseconds;
+        MphRecomp.Frontend.MenuBackdropShots.LoadPicked(ext);   // the solo picker's "[menu shot taken]"
+        _launcherArenas = list;
+        Log($"launcher arena list: {list.Count} arenas in {sw.ElapsedMilliseconds} ms (paths {paths}, staged+register {staged - paths} ms, {copied} copied, list {registered - staged}, menu shots {sw.ElapsedMilliseconds - registered}); kept until the launcher is left");
+        return list;
+    }
+
+    protected override void OnRestart()
+    {
+        base.OnRestart();
+        _launcherArenas = null;   // back from the game: imports and menu shots may have changed (the next press reads them again)
+    }
+
     void AddMultiplayer(System.Func<string> gun)
     {
         AddHeader("Multiplayer (early -- vs bots, MphRead match logic)");
@@ -296,16 +332,9 @@ public class MainActivity : Activity
             var mode = modes[_mpMode];
             try
             {
-                // the census reads the extracted ROM's entity files (the same paths CampaignActivity sets up)
-                System.IO.Directory.SetCurrentDirectory(FilesDir!.AbsolutePath);
-                MphRead.Paths.UpdatePaths();
-                MphRead.Paths.ChooseMphPath();
-                // Echoes arenas imported in-app (IMPORT GAMES: <external files>/arenas/<Key>, music/), or on the PC and
-                // pushed to <external files>/arenas (Core/Arenas/EchoesArena)
-                MphRecomp.Arenas.EchoesArena.ImportRoot = GetExternalFilesDir(null)?.AbsolutePath;
-                MphRecomp.Arenas.EchoesArena.InstallStaged(System.IO.Path.Combine(GetExternalFilesDir(null)?.AbsolutePath ?? "", "arenas"));
-                // read the list again now the paths are set: imported (Echoes) arenas register then
-                var list = MphRecomp.Multiplayer.MatchArenas.All.Where(a => MphRecomp.Multiplayer.MatchArenas.Supports(a, mode, _mpBots + 1)).ToList();
+                // the census reads the extracted ROM's entity files (LauncherArenas sets the paths up once; Supports keeps
+                // each arena's census, so a press only filters)
+                var list = LauncherArenas().Where(a => MphRecomp.Multiplayer.MatchArenas.Supports(a, mode, _mpBots + 1)).ToList();
                 if (list.Count > 0) return list;
             }
             catch (Exception ex)
@@ -511,19 +540,19 @@ public class MainActivity : Activity
     void AddSoloArena()
     {
         AddHeader("Solo arena (third person; R3 = orbit camera / aim)");
+        // (the filtered list too, kept while LauncherArenas keeps its list: Battle, one player never changes here)
+        List<MphRead.RoomMetadata>? soloFrom = null, soloList = null;
         List<MphRead.RoomMetadata> Arenas()
         {
             try
             {
-                // as the Multiplayer section: the ROM paths, then imported (Echoes) arenas register
-                System.IO.Directory.SetCurrentDirectory(FilesDir!.AbsolutePath);
-                MphRead.Paths.UpdatePaths();
-                MphRead.Paths.ChooseMphPath();
-                MphRecomp.Arenas.EchoesArena.ImportRoot = GetExternalFilesDir(null)?.AbsolutePath;
-                MphRecomp.Arenas.EchoesArena.InstallStaged(System.IO.Path.Combine(GetExternalFilesDir(null)?.AbsolutePath ?? "", "arenas"));
-                var list = MphRecomp.Multiplayer.MatchArenas.All
-                    .Where(a => MphRecomp.Multiplayer.MatchArenas.Supports(a, MphRead.GameMode.Battle, 1)).ToList();
-                if (list.Count > 0) return list;
+                // as the Multiplayer section: the ROM paths, then imported (Echoes) arenas register (LauncherArenas, once)
+                var all = LauncherArenas();
+                if (soloList != null && ReferenceEquals(all, soloFrom)) return soloList;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var list = all.Where(a => MphRecomp.Multiplayer.MatchArenas.Supports(a, MphRead.GameMode.Battle, 1)).ToList();
+                Log($"solo arena list: {list.Count} of {all.Count} arenas in {sw.ElapsedMilliseconds} ms (kept)");
+                if (list.Count > 0) { soloFrom = all; soloList = list; return list; }
             }
             catch (Exception ex)
             {
@@ -540,8 +569,7 @@ public class MainActivity : Activity
         {
             var a = Arenas();
             _soloArena = Wrap(_soloArena + d, a.Count);
-            // (has a menu background shot from the picker below)
-            MphRecomp.Frontend.MenuBackdropShots.LoadPicked(GetExternalFilesDir(null)?.AbsolutePath);
+            // (has a menu background shot from the picker below: LauncherArenas read the picks with the list)
             bool shot = MphRecomp.Frontend.MenuBackdropShots.HasShot(a[_soloArena].Name);
             return $"Arena: {ArenaLabel(a[_soloArena])}" + (shot ? "  [menu shot taken]" : "");
         });

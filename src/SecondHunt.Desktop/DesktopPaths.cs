@@ -35,9 +35,11 @@ internal static class DesktopPaths
     static string PortableFlag => Path.Combine(ExeDir, "portable.txt");
     static string PortableRoot => Path.Combine(ExeDir, "data");
     // (a dev build's tests can stand in another AppData: MPH_TEST_LOCALAPPDATA, so a move test never touches the real one)
+    // Create: on Linux .NET returns "" while ~/.local/share doesn't exist yet (a new account), which put the data folder
+    // in whatever folder the game was started from
     static string LocalRoot => Path.Combine(
         !BuildFlags.Public && Environment.GetEnvironmentVariable("MPH_TEST_LOCALAPPDATA") is { Length: > 0 } test ? test
-            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
         BuildFlags.Public ? "Second Hunt" : "MPH Recomp");
     const string MoveMarker = "move_pending.txt";
 
@@ -67,7 +69,14 @@ internal static class DesktopPaths
     }
 
     // SETTINGS > APP > FILES: the row's value, null = no row (--data set the folder)
+#if MPH_LINUX
+    // Linux: no row while the game's own folder can't be written (an AppImage runs from a read-only mount, so its files
+    // can only be in ~/.local/share: the row would only say "can't")
+    public static string? Place => Fixed || !Portable && !(s_exeWritable ??= Writable(ExeDir)) ? null : Portable ? "PORTABLE" : "APPDATA";
+    static bool? s_exeWritable;
+#else
     public static string? Place => Fixed ? null : Portable ? "PORTABLE" : "APPDATA";
+#endif
 
     // the question before a move, or (Blocked) why it can't happen
     public static (string Text, bool Blocked) MoveQuestion()

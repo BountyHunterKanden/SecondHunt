@@ -359,11 +359,8 @@ namespace MphRecomp.Arenas
                 var idle = new CampaignInput { SelectWeapon = BeamType.None };
                 for (int f = 0; f < 600 && !(PlayerEntity.Main.Health > 0 && PlayerEntity.Main.LoadFlags.TestFlag(LoadFlags.Active)); f++) host.Step(idle);
                 if (PlayerEntity.Players.Count > 1) PlayerEntity.Players[1].IsBot = false;   // the other seat stands still
-                // gravity per frame, measured: a straight-up launch from every pad (the highest rise had no ceiling in the way)
-                const float up = 0.6f;
-                float apex = cannons.Max(c => Fly(host, Pad(host, c), c.SlotV, Vector3.UnitY * up, false, killHeight).Apex);
-                float g = apex > up ? up * up / (2 * (apex - up / 2)) : 0.0185f;
-                log.Add($"  pad gravity {g:0.0000} units/frame2 (rise {apex:0.00} for a {up} launch)");
+                float g = MeasureGravity(host, cannons, killHeight, ray, out float apex, out string where);
+                log.Add($"  pad gravity {g:0.0000} units/frame2 (rise {apex:0.00} for a {GravityLaunch} launch){where}");
                 foreach (Cannon c in cannons)
                 {
                     JumpPadEntity pad = Pad(host, c);
@@ -473,6 +470,52 @@ namespace MphRecomp.Arenas
             }
             return log;
         }
+
+        // the straight-up launch gravity is measured with, units/frame
+        public const float GravityLaunch = 0.6f;
+        // a standing hunter's head above the pad's floor, and some room (MPH: -0.5..1.1 around a position 0.5 up)
+        const float HeadRoom = 2f;
+        // the rise an open-air 0.6 launch gets (about 10 at MPH's gravity): a spot clear this high is open air
+        const float OpenRise = 12f;
+
+        // gravity per frame, measured: a straight-up launch from every cannon's slot, the highest rise. When that rise met
+        // a ceiling (Main Gyro Chamber's one cannon, its slot in the housing: 2.8 up, gravity read 4x too strong, every plan
+        // overshot and the pad was dropped, 12-03, once its elevator pads were gone), measured again from the first pad
+        // spot out toward a landing with open air overhead. Arenas whose highest slot rise was clear, or only grazed a ceiling
+        // (Spider Complex: 9.71 of 10.0, its pads tuned and signed off on that), are measured as before.
+        public static float MeasureGravity(CampaignHost host, IReadOnlyList<Cannon> cannons, float killHeight, ArenaRaycaster ray,
+            out float apex, out string where)
+        {
+            const float up = GravityLaunch;
+            apex = 0;
+            where = "";
+            Vector3 top = default;
+            foreach (Cannon c in cannons)
+            {
+                float a = Fly(host, Pad(host, c), c.SlotV, Vector3.UnitY * up, false, killHeight).Apex;
+                if (a > apex) { apex = a; top = c.SlotV; }
+            }
+            if (cannons.Count > 0 && apex < OpenRise / 2 && Capped(ray, top, apex))
+            {
+                float capped = apex;
+                where = $" (every rise met a ceiling, the highest {capped:0.00} at {Fmt(top)}: gravity may be too strong)";
+                foreach (Cannon c in cannons)
+                {
+                    Vector3? open = PadSpots(ray, c).Cast<Vector3?>().FirstOrDefault(s => !Capped(ray, s!.Value, OpenRise));
+                    if (open is not Vector3 s) continue;
+                    float a = Fly(host, Pad(host, c), s, Vector3.UnitY * up, false, killHeight).Apex;
+                    if (a <= capped || Capped(ray, s, a)) continue;
+                    apex = a;
+                    where = $" (the slots' highest rise {capped:0.00} met a ceiling at {Fmt(top)}; measured at {Fmt(s)}, open air)";
+                    break;
+                }
+            }
+            return apex > up ? up * up / (2 * (apex - up / 2)) : 0.0185f;
+        }
+
+        // a rise from a floor point that stopped under collision (the hunter's head met it)
+        static bool Capped(ArenaRaycaster ray, Vector3 at, float rise) =>
+            ray.Cast(at + Vector3.UnitY * 0.5f, at + Vector3.UnitY * (rise + HeadRoom)) != null;
 
         // the alt forms come down a little differently (MPH's own pads accept that): fine when the ball ends up on the same level
         static bool AltOn(Vector3 a, Vector3 t) => (a.Xz - t.Xz).Length < 8 && MathF.Abs(a.Y - t.Y) < 1.5f && PlayerEntity.Main.Health > 0;

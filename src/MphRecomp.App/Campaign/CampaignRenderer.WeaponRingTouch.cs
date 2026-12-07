@@ -30,7 +30,10 @@ internal sealed partial class CampaignRenderer
         {
             return false; // well outside the ring: the tap aims as usual
         }
-        int sector = distance < 28 ? -1 : MphRecomp.Campaign.CampaignHost.WheelSector(new System.Numerics.Vector2(dx, dy));
+        // (POWER BEAM IN RING CENTRE with the Omega Cannon held: its sector at the top, the slots after it; WeaponRingInput)
+        var dir = new System.Numerics.Vector2(dx, dy);
+        int sector = distance < 28 ? -1 : _host?.Player is { } p && _weaponRing.OmegaTop(p)
+            ? MphRecomp.Campaign.WeaponRingInput.LayoutSector(dir) : MphRecomp.Campaign.CampaignHost.WheelSector(dir);
         Volatile.Write(ref _ringTap, sector);
         return true;
     }

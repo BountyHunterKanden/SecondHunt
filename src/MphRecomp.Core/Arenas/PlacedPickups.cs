@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Text.Json;
 using MphRead;
 using MphRead.Entities;
+using MphRead.Formats;
+using MphRecomp.Arenas.Editor;
 using MphRecomp.Multiplayer;
 using OpenTK.Mathematics;
 
@@ -79,6 +81,7 @@ namespace MphRecomp.Arenas
                 if (_files != null) return _files;
                 var files = new Dictionary<int, PickupPlacement.FileData>();
                 var prints = new Dictionary<int, string>();
+                var texts = new Dictionary<int, byte[]>();
                 Assembly asm = typeof(PlacedPickups).Assembly;
                 foreach (string res in asm.GetManifestResourceNames().OrderBy(n => n, StringComparer.Ordinal))
                 {
@@ -93,14 +96,41 @@ namespace MphRecomp.Arenas
                     {
                         files[data.RoomId] = data;
                         prints[data.RoomId] = $"{MphRecomp.Replay.ReplayFile.Crc32(bytes):x8}/{bytes.Length}";
+                        texts[data.RoomId] = bytes;
                     }
                 }
                 _prints = prints;
+                _texts = texts;
                 return _files = files;
             }
         }
 
         static Dictionary<int, string>? _prints;
+        static Dictionary<int, byte[]>? _texts;
+
+        // The same file under the other line endings counts as the same (invisible players, 2026-11-24: a public match
+        // host's High Ground replay was refused by the dev Tools). Public builds come from a git checkout with CRLF
+        // placement files, the main tree's are LF: same spots, another crc and length.
+        public static bool SamePlacementText(int roomId, string print)
+        {
+            _ = Files;
+            if (_texts == null || !_texts.TryGetValue(roomId, out byte[]? bytes)) return false;
+            var lf = new List<byte>(bytes.Length);
+            var crlf = new List<byte>(bytes.Length + 64);
+            foreach (byte b in bytes)
+            {
+                if (b == 13) continue;
+                lf.Add(b);
+                if (b == 10) crlf.Add(13);
+                crlf.Add(b);
+            }
+            foreach (List<byte> form in new[] { lf, crlf })
+            {
+                byte[] f = form.ToArray();
+                if ($"{MphRecomp.Replay.ReplayFile.Crc32(f):x8}/{f.Length}" == print) return true;
+            }
+            return false;
+        }
 
         // a room's shipped placement file as "<crc32>/<length>" (null: none); a replay's arena fingerprint holds it
         // (ReplayData), as the placed spawns, pads and pickups are part of the match
@@ -126,12 +156,31 @@ namespace MphRecomp.Arenas
             if (!GameState.Multiplayer || !Files.TryGetValue(roomId, out PickupPlacement.FileData? file)) return entities;
             bool spawns = SpawnsEnabled && file.Spawns.Count > 0;
             bool pads = SpawnsEnabled && file.JumpPads.Count > 0;
+            bool props = SpawnsEnabled && file.Props is { Count: > 0 };
+            bool walls = SpawnsEnabled && file.Walls is { Count: > 0 };
             bool baseSpots = !Enabled && BaseEnabled && file.Pickups.Any(p => !IsExtra(p, file));
             bool modes = SpawnsEnabled && PickupPlacement.HasModeElements(file, GameState.Mode);
-            if (!Enabled && !spawns && !pads && !baseSpots && !modes) return entities;
+            // the arena's own pads and pickups the file switches off in this mode (owner 2026-12-03, "Off in a mode")
+            bool modeOff = SpawnsEnabled && file.ModeOff is { Count: > 0 };
+            // the arena's own pads the file makes too heavy for an octolith carrier (owner 2026-12-03, "Pad octolith rule")
+            bool heavy = SpawnsEnabled && file.HeavyPads is { Count: > 0 };
+            if (!Enabled && !spawns && !pads && !baseSpots && !modes && !props && !walls && !modeOff && !heavy) return entities;
             bool echoes = EchoesArena.All.Any(d => d.Id == roomId);
             var list = new List<EntityBase>(entities);
             int id = entities.Count == 0 ? 0 : entities.Max(e => e.Id) + 1;
+            if (modeOff)
+            {
+                GameMode mode = GameState.Mode;
+                list.RemoveAll(e => e is JumpPadEntity && PickupPlacement.ArenaOff(file, PickupPlacement.ModeOffPad, e.Position, mode)
+                    || e is ItemSpawnEntity && PickupPlacement.ArenaOff(file, PickupPlacement.ModeOffItem, e.Position, mode));
+            }
+            if (heavy)
+            {
+                foreach (EntityBase e in list)
+                {
+                    if (e is JumpPadEntity jpe && PickupPlacement.ArenaHeavy(file, jpe.Position)) jpe.HostHeavyCarry = true;
+                }
+            }
             if (Enabled || baseSpots) id = AddPickups(scene, file, echoes, entities, list, id);
             if (spawns)
             {
@@ -151,12 +200,37 @@ namespace MphRecomp.Arenas
             {
                 foreach (PickupPlacement.JumpPadSpotData jp in file.JumpPads)
                 {
+                    // (its id taken all the same, so the rest keep theirs in every mode)
+                    if (PickupPlacement.Off(jp.Skip, GameState.Mode)) { id++; continue; }
                     JumpPadEntity? pad = PickupPlacement.MakeJumpPad(id++, V(jp.Pos), V(jp.Target), echoes,
                         echoes ? ArenaModelWriter.RoomNode : "", scene, out _);
                     if (pad == null) continue;
-                    pad.HostHeavyCarry = true; // an octolith carrier only gets bunted off it (owner 2026-11-01)
+                    // an octolith carrier only gets bunted off it (owner 2026-11-01), unless the file lets one ride it
+                    // (the placer's "Pad octolith rule", owner 2026-12-03)
+                    pad.HostHeavyCarry = jp.Carry != true;
                     list.Add(pad);
+                    // aimed again once the room is in (Aim)
+                    Vector3 from = V(jp.Pos), to = V(jp.Target);
+                    pad.HostAim = p => Aim(p, scene, from, to);
                     if (!echoes) _placed.Add(pad);
+                }
+            }
+            // the placer's props (Main Gyro Chamber's Cliff Crate, owner 2026-12-01): solid, under the same rule as the pads
+            if (props && echoes)
+            {
+                foreach (PickupPlacement.PropSpotData pr in file.Props!)
+                {
+                    if (PickupPlacement.Off(pr.Skip, GameState.Mode)) { if (PlacedProps.Find(roomId, pr.Name) != null) id++; continue; }
+                    if (PlacedProps.Find(roomId, pr.Name) is { } model) list.Add(new PlacedPropEntity(id++, model, V(pr.Pos), pr.Yaw, scene));
+                }
+            }
+            // the placer's invisible walls (owner 2026-12-02): solid to players, under the same rule as the pads
+            if (walls)
+            {
+                foreach (PickupPlacement.WallSpotData w in file.Walls!)
+                {
+                    if (PickupPlacement.Off(w.Skip, GameState.Mode)) { id++; continue; }
+                    list.Add(new PlacedWallEntity(id++, V(w.A), V(w.B), w.Height, scene));
                 }
             }
             // the editor's mode elements (owner 2026-11-01): the mode's octoliths, bases and nodes replace the room's own
@@ -195,6 +269,7 @@ namespace MphRecomp.Arenas
             {
                 if (!Enabled && IsExtra(spot, file)) continue;
                 if (!Enum.TryParse(spot.Item, out ItemType type) || type == ItemType.None) continue;
+                if (PickupPlacement.Off(spot.Skip, GameState.Mode)) { id++; continue; }   // (off in this mode: its id kept)
                 int respawn = spot.RespawnSeconds > 0 ? spot.RespawnSeconds : PickupPlacement.RespawnSeconds(type);
                 ItemSpawnEntityData data = PickupPlacement.SpawnerData(id++, type, V(spot.Pos), hasBase, (ushort)(respawn * 30));
                 // Echoes: the arena's one room node; vanilla: no name, the part is found by position once the room is up
@@ -223,6 +298,28 @@ namespace MphRecomp.Arenas
 
         // MatchStart, after AddRoom: each vanilla spawner drawn and heard with the room part it stands in (the editor's
         // PickupPlacement.NodeAt), before its first item spawns
+        // A placed pad's arc is worked out as the room loads (Extra), before the scene has the room, so with no walls to check
+        // it against (MapPads.Solve): Main Gyro Chamber's plain arcs hit the ceiling (owner 2026-12-03: "the strength of the
+        // pads in gyro in a real match is much greater than when i testing in the solo match"; every other shipped file's
+        // pads fly the same arc either way). JumpPadEntity.Initialize (the scene's OnLoad: room and collision in) calls this
+        // for the wall-checked launch the placer's solo run gives it (PickupPlacement.MakeJumpPad); a clear arc keeps the
+        // very same launch
+        static void Aim(JumpPadEntity pad, Scene scene, Vector3 from, Vector3 to)
+        {
+            MapPads.Launch launch = MapPads.Solve(from, to, (a, b) =>
+            {
+                var res = new CollisionResult();
+                return CollisionDetection.CheckBetweenPoints(a, b, TestFlags.Players, scene, ref res);
+            });
+            MapPads.Launch plain = MapPads.Solve(from, to);
+            Console.WriteLine($"placed pad {pad.Id} ({from.X:0.0} {from.Y:0.0} {from.Z:0.0}): arc speed {plain.Vector.Length:0.00} peak "
+                + $"{plain.Arc.Max(q => q.Y):0.0} -> with the walls {launch.Vector.Length:0.00} peak {launch.Arc.Max(q => q.Y):0.0}"
+                + (launch.Blocked ? " (blocked either way)" : "") + (launch.TooFar ? " (too far, kept)" : ""));
+            // (Tools env PAD_NOAIM=1: the old unchecked arc, to compare)
+            if (launch.TooFar || launch.Vector.LengthSquared < 1e-8f || Environment.GetEnvironmentVariable("PAD_NOAIM") == "1") return;
+            pad.HostRelaunch((launch.Vector.Normalized() * 4).ToVector3Fx(), new Fixed(Fixed.ToInt(launch.Vector.Length)));
+        }
+
         public static void ResolveNodes(Scene scene)
         {
             foreach (EntityBase s in _placed) s.NodeRef = PickupPlacement.NodeAt(scene, s.Position);

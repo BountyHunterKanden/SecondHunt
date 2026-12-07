@@ -179,7 +179,9 @@ internal sealed class StreamMusicPlayer : ArenaMusic.IOutput, IMusicOutput, Syst
         _track?.Release();
         _rate = rate;
         // bufferSeconds of stereo float, as GameMusicPlayer's
-        _track = AppPlatform.Audio.CreateTrack(rate, 2, PcmFormat.Float32, (int)(rate * _bufferSeconds), PcmUsage.Music);
+        // (wrapped so a replay's video export can take it: CaptureTrack.cs)
+        _track = CaptureTrack.Wrap(AppPlatform.Audio.CreateTrack(rate, 2, PcmFormat.Float32, (int)(rate * _bufferSeconds), PcmUsage.Music),
+            rate, 2, (int)(rate * _bufferSeconds));
         _track.SetVolume(_master);
         Log.Info("MPHAudio", $"stream music track: {rate} Hz, {_track.Describe()}");
     }

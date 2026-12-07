@@ -72,6 +72,17 @@ namespace MphRecomp.Frontend
 
         // the players in table order: vanilla's (team play with the first two on different teams: each team its own half,
         // 0x213720C); 5-8 players: in order, or with teams one team's rows 0-3 and the other's 4-7
+        // the table split in two halves by team (vanilla's look): two teams, each fitting its half (2 of 4 rows, 4 of 8).
+        // Otherwise (2026-12-03, SecondHunt issue 18: any split, up to four teams) the rows in result order, which keeps
+        // each team together, and no divider
+        internal static bool ResultsSplit(MatchResults r)
+        {
+            if (!r.Teams || r.Rows.Count == 0) return false;
+            var sizes = r.Rows.GroupBy(p => p.Team).Select(g => g.Count()).ToList();
+            int half = r.Rows.Count <= ResultsRowsShown ? 2 : 4;
+            return sizes.Count == 2 && sizes.All(n => n <= half);
+        }
+
         internal static MatchResults.Player?[] ResultsShown(MatchResults r)
         {
             var shown = new MatchResults.Player?[ResultsRowsMax];
@@ -81,7 +92,7 @@ namespace MphRecomp.Frontend
                 // result order can alternate teams (its sort also swaps players across teams by their own points, and a team
                 // tie does it outright): vanilla's split (rows 0 + 1 on different teams -> the second row down to row 2)
                 // then pushed the 4th player off the table (release 0.2.0 F1, a bot missing from RESULTS)
-                if (r.Teams && r.Rows.Count(p => p.Team == r.Rows[0].Team) <= 2 && r.Rows.Count(p => p.Team != r.Rows[0].Team) <= 2)
+                if (ResultsSplit(r))
                 {
                     int topRow = 0, bottomRow = 2;
                     foreach (MatchResults.Player p in r.Rows)
@@ -93,7 +104,7 @@ namespace MphRecomp.Frontend
                 for (int i = 0; i < r.Rows.Count; i++) shown[i] = r.Rows[i]; // (1 vs 3: in order, nobody missing)
                 return shown;
             }
-            if (!r.Teams)
+            if (!ResultsSplit(r))
             {
                 for (int i = 0; i < r.Rows.Count && i < ResultsRowsMax; i++) shown[i] = r.Rows[i];
                 return shown;

@@ -230,6 +230,27 @@ namespace MphRecomp.Replay
                 (typeof(MphRead.Formats.AiPersonalityData1), "Parent"), (typeof(MphRead.Formats.AiPersonalityData1), "Label"),
                 (typeof(MphRead.Formats.CollisionDetection), "_activeItems"), (typeof(MphRead.Formats.CollisionDetection), "_inactiveItems"),
                 (typeof(MphRead.Formats.CollisionDetection), "_tempItems"), (typeof(MphRead.Formats.CollisionDetection), "_seenData"),
+                // (12-07, Beta 6 check 9) _seenData's replacement (12-06): a face stamp a query, its ids and
+                // stamps sized by every arena this process has loaded (the walk after a match differed from a fresh one)
+                (typeof(MphRead.Formats.CollisionDetection), "_seenIds"), (typeof(MphRead.Formats.CollisionDetection), "_seenStamp"),
+                (typeof(MphRead.Formats.CollisionDetection), "_seenGen"),
+                // (12-07) and each collision's own copies of its fixed lists with those ids (12-06, 12-07
+                // [padride-exact]): derived from the file's data in this process; a seek put back the prepare's ids, past
+                // this process's stamps (IndexOutOfRange in CheckBetweenPoints)
+                (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostSeenIds"), (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostData"),
+                (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostDataIndices"), (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostPlanes"),
+                (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostPoints"), (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostPointIndices"),
+                (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostEntries"), (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostEdgeStart"),
+                (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostEdges"), (typeof(MphRead.Formats.Collision.MphCollisionInfo), "HostEdgeReady"),
+                // (12-07, Beta 6 check 9) the bots' shared cover-ray answers for one step (12-06), keyed by
+                // the scene and its step: at step 0 they still held the last match's scene (the whole old match), so a
+                // replay after a match refused its keyframes (Shooting Gallery after nine others). Refilled every step.
+                (typeof(MphRead.Entities.PlayerEntity.PlayerAiData), "_coverScene"),
+                (typeof(MphRead.Entities.PlayerEntity.PlayerAiData), "_coverStep"),
+                (typeof(MphRead.Entities.PlayerEntity.PlayerAiData), "_coverUp"),
+                (typeof(MphRead.Entities.PlayerEntity.PlayerAiData), "_coverWall"),
+                (typeof(MphRead.Entities.PlayerEntity.PlayerAiData), "_coverEnts"),
+                (typeof(MphRead.Entities.PlayerEntity.PlayerAiData), "_coverEntsOk"),
                 (typeof(MphRead.Formats.Collision.Collision), "_cache"), (typeof(MphRead.Formats.Collision.Collision), "_fhCache"),
                 (typeof(MphRead.Hud.HudElements), "AmmoBars"), (typeof(MphRead.Hud.HudElements), "MainHealthbars"),
                 (typeof(MphRead.Hud.HudElements), "SubHealthbars"),

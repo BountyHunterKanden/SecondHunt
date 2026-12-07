@@ -16,7 +16,8 @@ internal sealed class TextOverlay
     int _version;
     TextImage? _image;
     int _imageVersion = -1;
-    float _imageScale;
+    float _imageScale, _imageMaxW;
+    string _shown = "";   // the text as drawn (wrapped to the width it was given)
     readonly Dictionary<OverlayDrawer, (int Texture, int Version)> _uploaded = new();
 
     public TextOverlay(Kind kind)
@@ -37,8 +38,9 @@ internal sealed class TextOverlay
     // a context went away: its pictures with it
     public void Forget(OverlayDrawer drawer) => _uploaded.Remove(drawer);
 
-    // area: x, y, width, height of the region to place it in (window pixels); s: the window's scale against 720p
-    public void Draw(OverlayDrawer drawer, float x, float y, int width, int height, float s, bool center)
+    // area: x, y, width, height of the region to place it in (window pixels); s: the window's scale against 720p;
+    // maxWidth (a note): wider lines wrap at their gaps so the picture stays that narrow (0 = as wide as its lines)
+    public void Draw(OverlayDrawer drawer, float x, float y, int width, int height, float s, bool center, float maxWidth = 0)
     {
         string text;
         int version;
@@ -48,13 +50,14 @@ internal sealed class TextOverlay
             version = _version;
         }
         if (text.Length == 0) return;
-        if (_image == null || _imageVersion != version || _imageScale != s)
+        if (_image == null || _imageVersion != version || _imageScale != s || _imageMaxW != maxWidth)
         {
-            _image = Render(text, s);
+            _image = Render(text, s, maxWidth);
             _imageVersion = version;
             _imageScale = s;
+            _imageMaxW = maxWidth;
         }
-        int stamp = HashCode.Combine(version, s);
+        int stamp = HashCode.Combine(version, s, maxWidth);
         if (!_uploaded.TryGetValue(drawer, out var up) || up.Version != stamp)
         {
             int tex = up.Texture;
@@ -71,11 +74,13 @@ internal sealed class TextOverlay
 
     (float X, float Y, float W, float H, float S) _drawn; // where the last Draw put the picture (window pixels)
 
+    // the top of the picture where it was last drawn (window pixels; 0 before the first draw)
+    public float Top => _drawn.H > 0 ? _drawn.Y : 0;
+
     // the panel's line under window pixel (x, y) where it was last drawn, with the text it shows; null off its text
     public (string Text, int Line)? LineAt(float x, float y)
     {
-        string text;
-        lock (_gate) text = _text;
+        string text = _shown;
         var (px, py, w, h, s) = _drawn;
         float padY = _kind == Kind.Panel ? (int)(27 * s) : (int)(12 * s);
         int lines = text.Split('\n').Length;
@@ -85,8 +90,9 @@ internal sealed class TextOverlay
         return line < lines ? (text, line) : null;
     }
 
-    TextImage Render(string text, float s)
+    TextImage Render(string text, float s, float maxWidth)
     {
+        _shown = text;
         if (_kind == Kind.Panel)
         {
             using var font = new Font("Consolas", 22 * s, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -94,6 +100,55 @@ internal sealed class TextOverlay
                 (int)(36 * s), (int)(27 * s), shadow: false);
         }
         using var small = new Font("Segoe UI", 16 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        if (maxWidth > 0) _shown = text = Wrap(text, small, maxWidth - (int)(18 * s) * 2 - 8);
         return Gdi.Text(text, small, Color.White, null, (int)(18 * s), (int)(12 * s), shadow: true);
+    }
+
+    // each line no wider than w: broken at its wide gaps (three spaces, between the status line's parts) first, then at
+    // single spaces when one part alone is too wide
+    static string Wrap(string text, Font font, float w)
+    {
+        using var probe = new Bitmap(1, 1);
+        using Graphics g = Graphics.FromImage(probe);
+        float Width(string t) => g.MeasureString(t, font, int.MaxValue, StringFormat.GenericTypographic).Width;
+        var lines = new List<string>();
+        void Pack(IEnumerable<string> pieces, string gap)
+        {
+            string line = "";
+            foreach (string piece in pieces)
+            {
+                string joined = line.Length == 0 ? piece : line + gap + piece;
+                if (line.Length == 0 || Width(joined) <= w)
+                {
+                    line = joined;
+                    continue;
+                }
+                lines.Add(line);
+                line = piece;
+            }
+            if (line.Length > 0) lines.Add(line);
+        }
+        foreach (string line in text.Split('\n'))
+        {
+            if (Width(line) <= w)
+            {
+                lines.Add(line);
+                continue;
+            }
+            var parts = new List<string>();
+            foreach (string part in line.Split("   ", StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()).Where(p => p.Length > 0))
+            {
+                if (Width(part) <= w) parts.Add(part);
+                else
+                {
+                    int before = lines.Count;
+                    Pack(part.Split(' ', StringSplitOptions.RemoveEmptyEntries), " ");
+                    parts.AddRange(lines.GetRange(before, lines.Count - before));
+                    lines.RemoveRange(before, lines.Count - before);
+                }
+            }
+            Pack(parts, "   ");
+        }
+        return string.Join("\n", lines);
     }
 }

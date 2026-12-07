@@ -64,13 +64,12 @@ internal sealed partial class CampaignRenderer
             GLES30.GlUniform1f(GLES30.GlGetUniformLocation(_hgProg, "uDy"), 1 / HyperGradeLines);
             GLES30.GlUseProgram(_program);
         }
-        var v = new int[4];
-        GLES30.GlGetIntegerv(0x8CA6, v, 0); // GL_DRAW_FRAMEBUFFER_BINDING
-        _hgOld = v[0];
-        GLES30.GlGetIntegerv(0x0BA2, v, 0); // GL_VIEWPORT
-        (_hgVx, _hgVy) = (v[0], v[1]);
-        if (v[2] < 16 || v[3] < 16) return false;
-        if (v[2] != _hgW || v[3] != _hgH) HyperGradeAllocate(v[2], v[3]);
+        // where the frame is, from GLES30's tracked state (a glGet here made the CPU wait for the GPU, 12-03)
+        _hgOld = GLES30.DrawFramebuffer();
+        (int vx, int vy, int vw, int vh) = GLES30.Viewport();
+        (_hgVx, _hgVy) = (vx, vy);
+        if (vw < 16 || vh < 16) return false;
+        if (vw != _hgW || vh != _hgH) HyperGradeAllocate(vw, vh);
         if (_hgFbo[1] == 0) return false;
         HyperGradeCopy(0, 0, 0, _hgW, _hgH);
         _hgMin = new Vector2(float.MaxValue);
@@ -123,9 +122,7 @@ internal sealed partial class CampaignRenderer
         }
         Corner(ref n, u0, v0); Corner(ref n, u1, v0); Corner(ref n, u0, v1);
         Corner(ref n, u0, v1); Corner(ref n, u1, v0); Corner(ref n, u1, v1);
-        var t = new int[1];
         GLES30.GlActiveTexture(GLES30.GlTexture1);
-        GLES30.GlGetIntegerv(0x8069, t, 0); // GL_TEXTURE_BINDING_2D: unit 1's, given back
         GLES30.GlBindSampler(1, 0);
         GLES30.GlBindTexture(GLES30.GlTexture2d, _hgTex[1]);
         GLES30.GlActiveTexture(GLES30.GlTexture0);
@@ -140,8 +137,9 @@ internal sealed partial class CampaignRenderer
         GLES30.GlDisable(CullFaceCap);
         GLES30.GlBufferData(GLES30.GlArrayBuffer, n * 10 * 4, _fxVerts, GLES30.GlDynamicDraw);
         GLES30.GlDrawArrays(GLES30.GlTriangles, 0, n);
+        // unit 1 emptied, not given back: no glGet (12-03); every unit-1 user (the HUD mask, DOF) binds its own first
         GLES30.GlActiveTexture(GLES30.GlTexture1);
-        GLES30.GlBindTexture(GLES30.GlTexture2d, t[0]);
+        GLES30.GlBindTexture(GLES30.GlTexture2d, 0);
         // MphRead's own drawing state back, as DrawSuit leaves it
         GLES30.GlActiveTexture(GLES30.GlTexture0);
         GLES30.GlEnable(GLES30.GlDepthTest);
@@ -155,14 +153,13 @@ internal sealed partial class CampaignRenderer
     // the frame's x0..x1, y0..y1 (from the viewport's corner, rows bottom up) -> copy k at the same place
     void HyperGradeCopy(int k, int x0, int y0, int x1, int y1)
     {
-        var s = new int[1];
-        GLES30.GlGetIntegerv(GLES30.GlScissorTest, s, 0);
-        if (s[0] != 0) GLES30.GlDisable(GLES30.GlScissorTest);
+        bool scissor = GLES30.ScissorOn(); // (on in Side View's bubbles; tracked, no glGet)
+        if (scissor) GLES30.GlDisable(GLES30.GlScissorTest);
         GLES30.GlBindFramebuffer(GLES30.GlReadFramebuffer, _hgOld);
         GLES30.GlBindFramebuffer(GLES30.GlDrawFramebuffer, _hgFbo[k]);
         GLES30.GlBlitFramebuffer(_hgVx + x0, _hgVy + y0, _hgVx + x1, _hgVy + y1, x0, y0, x1, y1, GLES30.GlColorBufferBit, GLES30.GlNearest);
         GLES30.GlBindFramebuffer(GLES30.GlFramebuffer, _hgOld);
-        if (s[0] != 0) GLES30.GlEnable(GLES30.GlScissorTest);
+        if (scissor) GLES30.GlEnable(GLES30.GlScissorTest);
     }
 
     void HyperGradeAllocate(int w, int h)

@@ -77,6 +77,8 @@ namespace MphRecomp.Arenas
         public static bool IsDevRoom(string? roomName)
         {
             if (roomName == null) return false;
+            // (the room a map plays in: the lists offer each map by its own name, Editor.MapShare)
+            if (roomName == Editor.MapCompiler.RoomName) return true;
             return All.Any(d => d.Dev && d.Room == roomName);
         }
 

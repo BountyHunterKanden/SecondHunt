@@ -253,6 +253,14 @@ namespace MphRecomp.Multiplayer.Net
         // (under _inputLock)
         private Joiner? BySeat(int seat) => _joiners.FirstOrDefault(j => !j.Left && j.Seat == seat);
 
+        // host: that seat's device has this arena now (the host sent it: Arenas.Editor.MapShareLink)
+        public void AddArena(int seat, string arena)
+        {
+            lock (_inputLock)
+            {
+                if (BySeat(seat) is Joiner j) (j.Arenas ??= new HashSet<string>()).Add(arena);
+            }
+        }
         private Joiner? ByEndPoint(IPEndPoint from) => _joiners.FirstOrDefault(j => !j.Left && j.EndPoint.Equals(from));
         // (under _inputLock) a joiner of the running match gone quiet: its seat waits for it (LAN rejoin)
         private const long HeldAfterMs = 3000;
@@ -440,7 +448,7 @@ namespace MphRecomp.Multiplayer.Net
                 // new address or port): the same seat (release test T1)
                 lock (_inputLock)
                 {
-                    known = _hostStarted && romKey == RomKey && simVersion == MphRecomp.Replay.ReplayFile.CurrentSimVersion
+                    known = _hostStarted && romKey == RomKey && simVersion == OnlineMatch.PlayVersion
                         ? _joiners.FirstOrDefault(j => !j.Left && j.Start != null && IsHeld(j)
                             && String.Equals(j.Player.Nickname, nickname, StringComparison.OrdinalIgnoreCase))
                         : null;
@@ -498,11 +506,11 @@ namespace MphRecomp.Multiplayer.Net
             }
             // builds whose matches play differently can't play together (and the host's replay wouldn't play on the
             // guest's: docs/REPLAY_MODE.md R6)
-            if (simVersion != MphRecomp.Replay.ReplayFile.CurrentSimVersion)
+            if (simVersion != OnlineMatch.PlayVersion)
             {
-                Send(Refuse($"game version differs (host plays version {MphRecomp.Replay.ReplayFile.CurrentSimVersion}, "
+                Send(Refuse($"game version differs (host plays version {OnlineMatch.PlayVersion}, "
                     + $"you {simVersion}): update both devices"), from);
-                SetStatus($"refused {from.Address}: game version {simVersion} vs {MphRecomp.Replay.ReplayFile.CurrentSimVersion}");
+                SetStatus($"refused {from.Address}: game version {simVersion} vs {OnlineMatch.PlayVersion}");
                 return;
             }
             // an arena this joiner lacks (owner 2026-10-10, N27: it would fail to load it and the match start without it)
@@ -942,7 +950,7 @@ namespace MphRecomp.Multiplayer.Net
             w.Write(RomKey);
             w.Write((byte)hunter);
             w.Write(nickname);
-            w.Write(MphRecomp.Replay.ReplayFile.CurrentSimVersion);
+            w.Write(OnlineMatch.PlayVersion); // (the play version: OnlineMatch.PlayVersion)
             w.Write((sbyte)rankLevel);
             WriteLook(w, character, skin, colourPick);
             ExtraArenas.Write(w); // (optional, last)

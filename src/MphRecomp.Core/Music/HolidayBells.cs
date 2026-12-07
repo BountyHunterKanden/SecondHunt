@@ -14,7 +14,8 @@ namespace MphRecomp.Holiday
     // one-shot played on the song's own beat grid, mixed into the music under the music volume. Bells only play while
     // holiday mode is on and the player is outdoors (not under the falling snow's roof map), fading over a second; a
     // room with no open sky anywhere a player can stand keeps them on (owner: "for maps that are only indoor and dont
-    // have any snow at all leave the sleigh bells in"). Cosmetic and local: nothing here touches the sim, netcode or
+    // have any snow at all leave the sleigh bells in"; multiplayer only since 2026-12-07: a campaign room always goes by
+    // the roof, see CampaignRoom). Cosmetic and local: nothing here touches the sim, netcode or
     // replays.
     //
     // Grids: an MPH song (SSEQ) counts sequence ticks from tick 0 (48 a quarter note, so tempo changes carry the bells
@@ -22,8 +23,19 @@ namespace MphRecomp.Holiday
     // Position, which jumps back to the loop start, so every loop lands on the same grid; App StreamMusicPlayer).
     public static class HolidayBells
     {
-        // StartTicks (SSEQ only): no bells before this sequence tick, for a song that opens on a long held note
-        public sealed record Song(string Pattern, int Bpb, double Bpm, double T0, double NudgeMs, long StartTicks = 0);
+        // StartTicks (SSEQ only): no bells before this sequence tick, for a song that opens on a long held note.
+        // OffsetTicks (SSEQ only): beat 1 of bar 1 is this sequence tick instead of tick 0, for a song that is another song
+        // with a lead-in in front of it
+        // BeatTicks (SSEQ only): ticks in one counted beat (48 = the song's quarter note; 24 counts the song in double
+        // time). Gain: this song's bell level (owner 12-04: the very ambient songs keep the bells "a little quiet").
+        // LoopStartTicks/LoopEndTicks (SSEQ only, whole bars): where the song jumps back to, so a pattern that names song
+        // bars (SkipBar, Alt) lands on the same bars every pass. Alt/AltFrom/AltTo: this pattern instead in song bars
+        // AltFrom..AltTo (0-based, inclusive). SkipBar: a song bar the "snr2" clap skips (the song leaves it out there)
+        public sealed record Song(string Pattern, int Bpb, double Bpm, double T0, double NudgeMs, long StartTicks = 0,
+            long OffsetTicks = 0, int BeatTicks = TicksPerBeat, float Gain = 1, long LoopStartTicks = 0,
+            long LoopEndTicks = 0, string? Alt = null, int AltFrom = 0, int AltTo = -1, int SkipBar = -1);
+
+        const float Quiet = 0.6f; // the "a little quiet" level (about -4.4 dB)
 
         // the owner's picks (artifact picker, db `picks`), by MPH SeqId or by the stream's first file name
         static readonly Dictionary<int, Song> Seqs = new()
@@ -38,7 +50,51 @@ namespace MphRecomp.Holiday
             // 2-bar held note; the bells wait for the beat at bar 3
             [20] = new("24", 4, 140, 0, 0, StartTicks: 2 * 4 * TicksPerBeat), // Kanden/Spire/Weavel/Sylux/Noxus/Trace (GUMBO)
             [40] = new("b1", 4, 150, 0, 0), // Guardians (GUARDIAN)
+            // campaign songs that are a multiplayer song (owner 2026-12-04: "some of them should already have sleigh bells
+            // from multiplayer tracks that are the same or equivalent"). Oubliette's rooms play GOREA_2 itself (entry
+            // above). The Fuel Stack race is VDO VS. (same tempo command, same main track) with a 528-tick rest at the
+            // start of every track, so it takes the VDO pick on a grid that starts after that rest
+            [55] = new("e", 3, 67.966, 0, 0, StartTicks: 528, OffsetTicks: 528), // Fuel Stack race (ENERGY_TIMER)
+            // the campaign room and event songs (owner's picks final 12-04, picker group "MPH campaign: rooms and
+            // events"). Beat 1 = tick 0 on all of them. Picked "none" (no entry): Magma Drop (BRINSTAR), Space Decay
+            // (INDIGO), Watching (BLACK), Foreboding (AMBIENT_1), Cretaphid (GARLIC), Slench (SAFFRON), Aftermath
+            // (TELEPORT). A song file with two mixes and two picks has its other mix in Mixes below
+            [12] = new("24", 4, 107.975, 0, 0), // Alinos rooms (RED M13; The Elders M60 in Mixes)
+            [18] = new("13", 4, 108.975, 0, 0, Gain: Quiet), // Shadows (GREY, all its mixes)
+            // The Archives: bells on the snare (beat 2, every bar) and the clap on the a of 3, which the song leaves
+            // out in song bar 16 (index 15). 43 bars, looping back to bar 2
+            [5] = new("snr2", 4, 89.979, 0, 0, LoopStartTicks: 192, LoopEndTicks: 43 * 192, SkipBar: 15), // YELLOW
+            [42] = new("24", 4, 106.976, 0, 0), // The Outpost and its race mix (GREEN M19/M50)
+            [54] = new("q", 4, 99.977, 0, 0, Gain: Quiet), // Desolation and its maze mix (WHITE M48/M54)
+            // Arcterra rooms: counted at 128 (double the 64 bpm song: a beat is 24 ticks, same beat 1), 2 and 4, with
+            // Quarters in the busy part, bars 18-36 counted at 64 (1:04-2:15) = 128-bars 35-72. The song is 54 bars at
+            // 64 and loops back to bar 2 (tick 192), so the busy part comes round again on every pass
+            [13] = new("24", 4, 127.97, 0, 0, BeatTicks: 24, LoopStartTicks: 192, LoopEndTicks: 54 * 192, Alt: "q",
+                AltFrom: 34, AltTo: 71), // BLUE M14 (puzzle mix M44 in Mixes)
+            [45] = new("24", 4, 153.965, 0, 0), // Gorea fight, every weapon phase (GOREA_1; Seal Sphere M21 in Mixes)
+            [46] = new("24", 4, 147.966, 0, 0), // Enemies (ENEMY_1)
+            [3] = new("24", 4, 123.972, 0, 0), // Demon Spawn (PARASITE)
+            [25] = new("13", 4, 127.971, 0, 0, StartTicks: 3 * 4 * TicksPerBeat), // Pursuit (INTRO_KANDEN): bells from bar 4
+            // Escape and its alarm mix (OREGANO M55/M56): no saved pick, so the page's suggestion (owner's rule)
+            [52] = new("24", 4, 127.971, 0, 0),
         };
+
+        // a mix of a song file above with its own pick, by MPH MusicId: used while that mix is the one playing (the game
+        // crossfades between mixes of one file without restarting it, so the grid runs on)
+        static readonly Dictionary<int, (int Seq, Song Song)> Mixes = new()
+        {
+            [(int)MusicId.SEQ_RED_M60] = (12, new("13", 4, 107.975, 0, 0, Gain: Quiet)), // The Elders
+            [(int)MusicId.SEQ_BLUE_M44] = (13, new("13", 4, 63.985, 0, 0)), // Arcterra puzzle (Ice Hive's second track)
+            [(int)MusicId.SEQ_GOREA_1_M21] = (45, new("q", 4, 153.965, 0, 0)), // Gorea's Seal Sphere
+        };
+
+        // the pick for what is playing now on this song file
+        public static Song? Live(int seqId, Song? base_)
+        {
+            if (seqId >= 0 && Mixes.TryGetValue((int)Music.CurrentMusicId, out (int Seq, Song Song) mix) && mix.Seq == seqId)
+                return mix.Song;
+            return base_;
+        }
 
         static readonly Dictionary<string, Song> Streams = new()
         {
@@ -108,12 +164,47 @@ namespace MphRecomp.Holiday
 
         static bool Backbeat(int beat, int bpb) => bpb == 3 ? beat > 0 : (beat & 1) == 1;
 
+        // the bar of the song a counted bar plays (SSEQ: after the loop jumps back, the bars it plays again)
+        public static long SongBar(Song song, long bar)
+        {
+            if (song.LoopEndTicks <= song.LoopStartTicks) return bar;
+            long barTicks = (long)song.Bpb * song.BeatTicks;
+            long start = song.LoopStartTicks / barTicks, end = song.LoopEndTicks / barTicks;
+            return bar < end ? bar : start + (bar - start) % (end - start);
+        }
+
+        // the sequence ticks [from, to) that ring for this song, with their weights (the PC check: -bellcheck)
+        public static void HitTicks(Song song, long from, long to, List<(long Tick, float Weight)> into)
+        {
+            into.Clear();
+            var hits = new List<(double Beat, float Weight)>();
+            long barTicks = (long)song.Bpb * song.BeatTicks;
+            long off = song.OffsetTicks;
+            if (song.Pattern == "none" || to <= from) return;
+            for (long bar = (long)Math.Floor((from - off) / (double)barTicks); off + bar * barTicks < to; bar++)
+            {
+                Hits(song, SongBar(song, bar), hits);
+                foreach ((double beat, float weight) in hits)
+                {
+                    double h = off + bar * barTicks + beat * song.BeatTicks;
+                    if (h >= from && h < to && h >= song.StartTicks) into.Add(((long)Math.Round(h), weight * song.Gain));
+                }
+            }
+        }
+
+        // bar: the song bar (after any loop, see SongBar)
         public static void Hits(Song song, long bar, List<(double Beat, float Weight)> into)
         {
             into.Clear();
             int bpb = song.Bpb;
-            switch (song.Pattern)
+            string pattern = song.Alt != null && bar >= song.AltFrom && bar <= song.AltTo ? song.Alt : song.Pattern;
+            switch (pattern)
             {
+                // The Archives' own (owner 12-04): the snare on beat 2 (song key 38) and the clap on the a of 3 (key 39)
+                case "snr2":
+                    into.Add((1, 1));
+                    if (bar != song.SkipBar) into.Add((2.75, 0.8f));
+                    break;
                 case "24":
                     if (bpb == 3) { into.Add((1, 1)); into.Add((2, 1)); }
                     else { into.Add((1, 1)); into.Add((3, 1)); }
@@ -177,8 +268,9 @@ namespace MphRecomp.Holiday
                 if (!ReferenceEquals(_classified, map))
                 {
                     _classified = map;
-                    _indoorOnly = IndoorOnly(scene, map);
-                    Console.WriteLine($"Holiday bells: room {scene.RoomId} {(_indoorOnly ? "indoor only, bells always on" : "has open sky, bells outdoors")}");
+                    bool campaign = CampaignRoom(scene.RoomId);
+                    _indoorOnly = !campaign && IndoorOnly(scene, map);
+                    Console.WriteLine($"Holiday bells: room {scene.RoomId} {(_indoorOnly ? "indoor only, bells always on" : campaign ? "campaign room, bells outdoors only" : "has open sky, bells outdoors")}");
                 }
                 if (_indoorOnly)
                 {
@@ -233,6 +325,23 @@ namespace MphRecomp.Holiday
                 }
             }
             return _sky;
+        }
+
+        // a campaign room (the campaign test HolidayGround's prebuild uses): no indoor-only exception there, so a campaign
+        // hallway or closed room is silent and the bells follow the player's roof everywhere (owner 2026-12-07: "in door
+        // areas for holiday music in campaign there are sligh bells lets change that for campaign do our under roof or
+        // hallway or whatever existing rule is for no sleigh bells")
+        static bool CampaignRoom(int roomId)
+        {
+            try
+            {
+                RoomMetadata? meta = Metadata.GetRoomById(roomId, noThrow: true);
+                return meta != null && !meta.Multiplayer && !meta.FirstHunt && !meta.Hybrid;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         // a room where no player or item spawn is under open sky (or that sees no sky at all, the snow's own rule) has no
@@ -425,13 +534,22 @@ namespace MphRecomp.Holiday
         // the bells sounding over one song, on that song's own frame clock (stream frames or generated SSEQ frames)
         public sealed class Voices
         {
-            public readonly Song Song;
+            readonly Song _song;
+            readonly int _seqId;
             readonly List<(long Start, float Weight, bool Started)> _ringing = new();
             readonly List<(double Beat, float Weight)> _hits = new();
+            readonly List<(long Tick, float Weight)> _tickHits = new();
             float _gate;
             long _lastTick = -1;
 
-            public Voices(Song song) => Song = song;
+            // seqId (SSEQ): the song file, so the bells follow whichever of its mixes is playing (Mixes)
+            public Voices(Song song, int seqId = -1)
+            {
+                _song = song;
+                _seqId = seqId;
+            }
+
+            public Song Song => Live(_seqId, _song) ?? _song;
 
             public void Clear()
             {
@@ -452,18 +570,11 @@ namespace MphRecomp.Holiday
                 if (_lastTick < 0) _lastTick = Math.Max(0, total - 1);
                 long first = _lastTick;
                 _lastTick = total;
-                if (total <= first || Song.Pattern == "none") return;
-                long barTicks = (long)Song.Bpb * TicksPerBeat;
-                long nudge = (long)(Song.NudgeMs * rate / 1000);
-                for (long bar = first / barTicks; bar * barTicks < total; bar++)
-                {
-                    Hits(Song, bar, _hits);
-                    foreach ((double beat, float weight) in _hits)
-                    {
-                        double h = bar * barTicks + beat * TicksPerBeat;
-                        if (h >= first && h < total && h >= Song.StartTicks) Ring(frame + nudge, weight);
-                    }
-                }
+                Song song = Song;
+                if (total <= first || song.Pattern == "none") return;
+                long nudge = (long)(song.NudgeMs * rate / 1000);
+                HitTicks(song, first, total, _tickHits);
+                foreach ((long _, float weight) in _tickHits) Ring(frame + nudge, weight);
             }
 
             // ---- streams: stream time [a, b) seconds plays at frames [at, ...) ----
@@ -482,7 +593,7 @@ namespace MphRecomp.Holiday
                     foreach ((double beat, float weight) in _hits)
                     {
                         double t = anchor + bar * barSec + beat * beatSec;
-                        if (t >= a && t < b && t >= 0) Ring(at + (long)Math.Round((t - a) * rate), weight);
+                        if (t >= a && t < b && t >= 0) Ring(at + (long)Math.Round((t - a) * rate), weight * Song.Gain);
                     }
                 }
             }

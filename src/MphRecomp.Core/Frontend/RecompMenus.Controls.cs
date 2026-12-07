@@ -8,7 +8,8 @@ using MphRecomp.Config;
 // SETTINGS copy and the control customizer -- "organised in sections with breaks, more breathing room", no old/new
 // switch (the dev-only CLASSIC controls page still shows the ROM's own). Sections: AIM (sensitivity, imperialist
 // sensitivity + pair with aim, look invert), ZOOM, PRACTICE (TRY CONTROLS), the buttons (one function a row: label |
-// PRIMARY | SECONDARY | CLEAR | RESET), the keyboard's WEAPON KEYS (C9: keyboard only), SCOUT DRONE, then RESET TO DEFAULTS. A
+// PRIMARY | SECONDARY | CLEAR | RESET), WEAPON KEYS / WEAPON BUTTONS (a pick per weapon; the controller's
+// since 2026-12-03), SCOUT DRONE, then RESET TO DEFAULTS. A
 // sensitivity has a RESET beside its value (C6). A or a tap on a cell: PRIMARY / SECONDARY wait for the new button (or
 // combo), CLEAR empties both, RESET puts that one function's own defaults back (owner 2026-10-26); a button another
 // function has stays on it too, with a heads-up (C11). A PC lists one device at a time (its first row switches
@@ -73,6 +74,7 @@ namespace MphRecomp.Frontend
         private static readonly HashSet<int> s_sectionPages = new(); // CONTROLS and SECOND HUNT SETTINGS' pages
         public static bool IsSectionMenuPage(MenuPage page) => page.Index >= 0 && s_sectionPages.Contains(page.Index);
         public int ControlsMenuPage => s_controlsPage;
+        public Action<string>? Log { get; set; } // (FrontendSession: the front end's log; a slow section rows build)
         private SectionPage? _ctl;
         private int _ctlBackPage = OptionsPage; // CONTROLS' back
         private bool _ctlInSettings; // CONTROLS opened as a SECOND HUNT SETTINGS tab (it shows the tabs)
@@ -301,6 +303,21 @@ namespace MphRecomp.Frontend
                     // (owner 2026-11-16: hold or toggle for the other held buttons, under each; Input/StickShape.cs HoldToggle)
                     if (f.Id == ControlBinds.Scoreboard) ModeRow("scoreboard\nmode", "scoreboardmode", () => _settings.ScoreboardToggle, v => _settings.ScoreboardToggle = v);
                     if (f.Id == ControlBinds.Spider) ModeRow("spider ball\nmode", "spidermode", () => _settings.SpiderToggle, v => _settings.SpiderToggle = v);
+                    // (owner 2026-11-30: the toggle's way back, and the Power Beam in the weapon ring's middle; controller and touch)
+                    if (f.Id == ControlBinds.MissileToggle) Setting(new RowModel
+                    {
+                        Label = "toggle\nback to",
+                        Describe = () => ControlHints.For(_settings.MissileToggleLastBeam ? "missiletoggle.last" : "missiletoggle.power"),
+                        Value = () => _settings.MissileToggleLastBeam ? "LAST BEAM" : "POWER BEAM",
+                        Step = _ => _settings.MissileToggleLastBeam = !_settings.MissileToggleLastBeam
+                    });
+                    if (f.Id == ControlBinds.WeaponMenu && !keys) Setting(new RowModel
+                    {
+                        Label = "ring\ncentre",
+                        Describe = () => ControlHints.For(_settings.RingPowerCentre ? "ringcentre.power" : "ringcentre.omega"),
+                        Value = () => _settings.RingPowerCentre ? "POWER BEAM" : "OMEGA",
+                        Step = _ => _settings.RingPowerCentre = !_settings.RingPowerCentre
+                    });
                     if (f.Id == ControlBinds.SlowMove) ModeRow("slow move\nmode", "slowmovemode", () => _settings.SlowMoveToggle, v => _settings.SlowMoveToggle = v);
                 }
             }
@@ -495,9 +512,11 @@ namespace MphRecomp.Frontend
             case "GYRO":
             case "TOUCH":
                 // the gyro and the touch controls (owner 2026-10-17: every control setting on CONTROLS; SettingRows has them)
+                // EDIT TOUCH LAYOUT (public since 0.6.0-beta; RecompMenus.TouchLayout.cs) first, a centred button over the TOUCH
+                // header as TRY CONTROLS is (owner 2026-12-07: "a clear easy to find location", beta 6 layout)
+                if (sub == "TOUCH" && EditTouchLayout != null) Setting(TouchLayoutRow());
                 Header(sub);
                 foreach (RowModel row in (sub == "GYRO" ? gyroLabels : touchLabels).Select(DeviceRow).OfType<RowModel>()) Setting(row);
-                if (sub == "TOUCH" && EditTouchLayout != null && !RecompSettings.PublicBuild) Setting(TouchLayoutRow()); // (RecompMenus.TouchLayout.cs)
                 if (sub == "GYRO")
                 {
                     // (finRatman via owner 11-07) a button that holds, pauses or toggles gyro aim; its button on the row below
@@ -551,14 +570,24 @@ namespace MphRecomp.Frontend
                             Reset = () => _settings.PadLayout = d.PadLayout,
                             AtDefault = () => _settings.PadLayout == d.PadLayout
                         });
+                        // (support 2026-11-19: the pad drove the game behind other windows; off by default, DesktopInput reads it)
+                        Setting(new RowModel
+                        {
+                            Label = "controller\nin background",
+                            Describe = () => ControlHints.For(_settings.PadInBackground ? "padinbackground.on" : "padinbackground.off"),
+                            Value = () => _settings.PadInBackground ? "ON" : "OFF",
+                            Step = _ => _settings.PadInBackground = !_settings.PadInBackground,
+                            Reset = () => _settings.PadInBackground = d.PadInBackground,
+                            AtDefault = () => _settings.PadInBackground == d.PadInBackground
+                        });
                     }
-                    Binds(all.Where(f => f.Group != ControlBinds.Drone && f.Id != ControlBinds.Gyro && !(keys && ControlBinds.IsWeapon(f.Id))));
-                    if (keys)
-                    {
-                        // (owner 2026-10-15: a key for each weapon; C9: the keyboard only)
-                        Header("WEAPON KEYS");
-                        Binds(all.Where(f => ControlBinds.IsWeapon(f.Id)));
-                    }
+                    // (the controller's missiles stay in the main list on D-down, owner 2026-10-17; its other weapons below)
+                    static bool Listed(bool keys, string id) => ControlBinds.IsWeapon(id) && (keys || id != ControlBinds.Missiles);
+                    Binds(all.Where(f => f.Group != ControlBinds.Drone && f.Id != ControlBinds.Gyro && !Listed(keys, f.Id)));
+                    // (owner 2026-10-15: a key for each weapon; 2026-12-03, triage item 19: a button for each on the controller
+                    // too, unbound by default)
+                    Header(keys ? "WEAPON KEYS" : "WEAPON BUTTONS");
+                    Binds(all.Where(f => Listed(keys, f.Id)));
                     Header("SCOUT DRONE");
                     Binds(all.Where(f => f.Group == ControlBinds.Drone));
                     // (2026-10-19: the laser and burst waits' dials trade sides on screen, the buttons stay put)
@@ -597,17 +626,19 @@ namespace MphRecomp.Frontend
             _settings.ChatToggle = d.ChatToggle;
             _settings.DroneDialsSwapped = d.DroneDialsSwapped;
             _settings.ScoreboardToggle = d.ScoreboardToggle;
+            if (!keys) (_settings.MissileToggleLastBeam, _settings.RingPowerCentre) = (d.MissileToggleLastBeam, d.RingPowerCentre);
             if (keys) _settings.SlowMoveToggle = d.SlowMoveToggle;
             if (!RecompSettings.PublicBuild) _settings.SpiderToggle = d.SpiderToggle;
-            if (!keys && RecompSettings.DesktopHost) _settings.PadLayout = d.PadLayout;
+            if (!keys && RecompSettings.DesktopHost) (_settings.PadLayout, _settings.PadInBackground) = (d.PadLayout, d.PadInBackground);
         }
         private bool ButtonsAtDefault(bool keys)
         {
             RecompSettings d = DefaultSettings;
             return ControlBinds.IsDefault(_settings, keys, ControlBinds.Gyro) && _settings.ChatToggle == d.ChatToggle && _settings.DroneDialsSwapped == d.DroneDialsSwapped
                 && _settings.ScoreboardToggle == d.ScoreboardToggle && (!keys || _settings.SlowMoveToggle == d.SlowMoveToggle)
+                && (keys || _settings.MissileToggleLastBeam == d.MissileToggleLastBeam && _settings.RingPowerCentre == d.RingPowerCentre)
                 && (RecompSettings.PublicBuild || _settings.SpiderToggle == d.SpiderToggle)
-                && (keys || !RecompSettings.DesktopHost || _settings.PadLayout == d.PadLayout);
+                && (keys || !RecompSettings.DesktopHost || _settings.PadLayout == d.PadLayout && _settings.PadInBackground == d.PadInBackground);
         }
         private void ResetAim()
         {
@@ -764,10 +795,28 @@ namespace MphRecomp.Frontend
         };
 
         // the entries again (a value's Disabled, the device switch), the focus kept on its entry when it still can be, the
-        // view scrolled to it; `keepView`: the view stays (the bar scrolled it) and the focus moves into it
-        private void Rebuild(SectionPage sp, bool keepView = false)
+        // view scrolled to it; `keepView`: the view stays (the bar scrolled it) and the focus moves into it; `keepEntries`:
+        // a focus move or a scroll, which changes no setting, keeps the entries it has (owner 2026-12-07: dragging the
+        // scroll bar down CONTROLS froze; each row it passed made every settings row again, ~100 ms a time on the Odin)
+        private void Rebuild(SectionPage sp, bool keepView = false, bool keepEntries = false)
         {
-            sp.Entries = sp.Source();
+            if (!keepEntries || sp.Entries.Count == 0)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                _rowsOnce = true; // (one SectionRows for the page's rows and the tabs' check: RecompMenus.SettingsPages.cs)
+                try
+                {
+                    sp.Entries = sp.Source();
+                    if (sp.Tabs()) _optionalTabs = OptionalTabs();
+                }
+                finally
+                {
+                    _rowsOnce = false;
+                    _rowsMade = null;
+                }
+                double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                if (ms > 20) Log?.Invoke($"section page {sp.Page} rows made in {ms:0} ms");
+            }
             sp.PageNo = 0;
             sp.Scroll = Math.Clamp(sp.Scroll, 0, MaxScroll(sp.Entries));
             if (sp.Focus >= sp.Entries.Count || sp.Focus >= 0 && !Focusable(sp.Entries[sp.Focus])) sp.Focus = -1;
@@ -835,7 +884,8 @@ namespace MphRecomp.Frontend
         }
 
         // a settings tab's lone kind lines up with the rest: one switch among buttons (APP's UPDATE ALERTS) goes in the buttons'
-        // column, one button among switches (GAME's IMPORT GAMES) in the value boxes'; CONTROLS keeps both columns as they are
+        // column, one button among switches (GAME's IMPORT GAMES) in the value boxes'; CONTROLS keeps both columns as they are,
+        // and so does a page whose buttons are CentredButtons (VISUALS > HUD's CUSTOMIZE HUD, owner 2026-12-07)
         private void AlignColumns(SectionPage sp)
         {
             float valueW = SecC1X1 - SecC0X0;
@@ -845,7 +895,11 @@ namespace MphRecomp.Frontend
                 int values = sp.Entries.Count(e => e.Kind == EntryKind.Setting && e.Row?.Check == null);
                 int buttons = sp.Entries.Count(e => e.Kind == EntryKind.Button);
                 if (values > 0 && buttons > values) (sp.ValueX0, sp.ValueX1) = (128 - valueW / 2, 128 + valueW / 2);
-                else if (buttons > 0 && values >= buttons) (sp.ButtonX0, sp.ButtonX1) = (SecC0X0, SecC1X1);
+                else if (buttons > 0 && values >= buttons
+                    && !sp.Entries.Any(e => e.Kind == EntryKind.Button && e.Row != null && CentredButtons.Contains(e.Row.Label)))
+                {
+                    (sp.ButtonX0, sp.ButtonX1) = (SecC0X0, SecC1X1);
+                }
             }
             MenuPage page = _file.Pages[sp.Page];
             for (int s = 0; s < SecSlots; s++)
@@ -1013,7 +1067,7 @@ namespace MphRecomp.Frontend
                 // a screen up or down, the focus onto the view's first row it can take
                 sp.Scroll = Math.Clamp(sp.Scroll + (k == SecScrollDown ? SecSlots - 2 : 2 - SecSlots), 0, MaxScroll(sp.Entries));
                 _captureId = null;
-                Rebuild(sp, keepView: true);
+                Rebuild(sp, keepView: true, keepEntries: true);
                 ShowSection(menu, sp);
                 return true;
             case SecReset:
@@ -1133,7 +1187,7 @@ namespace MphRecomp.Frontend
             sp.Col = ColFor(sp.Entries[to], sp.Col);
             // the row after it too (or the one before, going up): what's next is always in sight
             ScrollTo(sp, dir < 0 ? to - 1 : to, dir > 0 ? to + 1 : to);
-            Rebuild(sp);
+            Rebuild(sp, keepEntries: true);
             ShowSection(menu, sp);
         }
 
@@ -1488,7 +1542,7 @@ namespace MphRecomp.Frontend
             if (sp.Focus >= 0 && sp.Focus < sp.Entries.Count)
             {
                 Entry f = sp.Entries[sp.Focus];
-                if (f.Kind == EntryKind.SubTabs) desc = ControlHints.For(sp == _gamePage ? "settingsubtabs" : sp == _appPage ? "appsubtabs" : "subtabs", keys);
+                if (f.Kind == EntryKind.SubTabs) desc = ControlHints.For(sp == _gamePage ? "settingsubtabs" : sp == _appPage ? "appsubtabs" : sp == _lookPage ? "looksubtabs" : "subtabs", keys);
                 else if (f.Kind == EntryKind.Bind)
                 {
                     desc = _captureId == f.Bind ? ControlHints.For("waiting", keys)

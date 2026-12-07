@@ -37,10 +37,24 @@ internal sealed partial class CampaignRenderer
 {
     const string BotStuckLine = "BOT STUCK FIX", BotOrderLine = "BOT EXIT ORDER", BotFlatLine = "BOT FLAT NODE CHECK",
         BotSightLine = "BOT STUCK IN SIGHT FIX", BotWallsLine = "BOT BREAK WALLS", BotVerticalLine = "BOT STUCK FIX VERTICAL",
-        BotEdgeLine = "BOT EDGE JUMP", BotPadLine = "BOT PAD JUMP", BotLiftLine = "BOT LIFT/PAD GUARD";
+        BotEdgeLine = "BOT EDGE JUMP", BotPadLine = "BOT PAD JUMP", BotLiftLine = "BOT LIFT/PAD GUARD",
+        BotMovesLine = "BOT STORED MOVES (NEXT MATCH)";
     const string BotDemoFlatLine = "DEMO: FLAT NODE CHECK", BotDemoStuckLine = "DEMO: STUCK FIX";
-    int _botSwitchTap; // 0 none, 1 stuck fix, 2 exit order, 3 flat node check, 4/5 demo 1/2, 6 stuck in sight, 7 break walls, 8 stuck fix vertical, 9 edge jump, 10 pad jump, 11 lift guard (UI thread -> BotStuckInput)
+    int _botSwitchTap; // 0 none, 1 stuck fix, 2 exit order, 3 flat node check, 4/5 demo 1/2, 6 stuck in sight, 7 break walls, 8 stuck fix vertical, 9 edge jump, 10 pad jump, 11 lift guard, 12 stored moves (UI thread -> BotStuckInput)
     string _botDemoResult = "";
+    // stored moves (MatchSettings.BotMovePlay, docs/BOT_MOVE_SOLVER.md step 2; owner "Fix first" 12-05: the owner looks at it
+    // in motion before it goes on by default): for the NEXT local match, not this one (its move table and dead-link cuts load
+    // at the match's start, and the replay file says how the match was played). null = never touched: the match's own (off)
+    static bool? _botMovePlayNext;
+
+    // MatchReplay.cs: a new local match's settings, before its recorder starts
+    static void BotMovePlayApply(MphRecomp.Multiplayer.MatchSettings settings)
+    {
+        if (_botMovePlayNext is bool next)
+        {
+            settings.BotMovePlay = next;
+        }
+    }
     bool _botDemoCam;
 
     public bool GunPauseOpen => _paused && !PauseMenuOpen;
@@ -56,7 +70,7 @@ internal sealed partial class CampaignRenderer
         // (the vertical line first: it starts with the stuck fix's)
         int which = l.StartsWith(BotVerticalLine) ? 8 : l.StartsWith(BotStuckLine) ? 1 : l.StartsWith(BotOrderLine) ? 2 : l.StartsWith(BotFlatLine) ? 3
             : l.StartsWith(BotDemoFlatLine) ? 4 : l.StartsWith(BotDemoStuckLine) ? 5 : l.StartsWith(BotSightLine) ? 6
-            : l.StartsWith(BotWallsLine) ? 7 : l.StartsWith(BotEdgeLine) ? 9 : l.StartsWith(BotPadLine) ? 10 : l.StartsWith(BotLiftLine) ? 11 : 0;
+            : l.StartsWith(BotWallsLine) ? 7 : l.StartsWith(BotEdgeLine) ? 9 : l.StartsWith(BotPadLine) ? 10 : l.StartsWith(BotLiftLine) ? 11 : l.StartsWith(BotMovesLine) ? 12 : 0;
         if (which == 0) return false;
         System.Threading.Volatile.Write(ref _botSwitchTap, which);
         return true;
@@ -105,6 +119,10 @@ internal sealed partial class CampaignRenderer
             PlayerEntity.HostBotLiftGuard = !PlayerEntity.HostBotLiftGuard;
             Log.Info("MPHMatch", $"Bot lift guard: {(PlayerEntity.HostBotLiftGuard ? "on" : "off")}");
             break;
+        case 12:
+            _botMovePlayNext = !(_botMovePlayNext ?? false);
+            Log.Info("MPHMatch", $"Bot stored moves next match: {(_botMovePlayNext == true ? "on" : "off")}");
+            break;
         case 4:
         case 5:
             _botDemoResult = _host == null ? "" : PlayerEntity.HostBotDemo(_host.Scene, tap - 3);
@@ -133,6 +151,7 @@ internal sealed partial class CampaignRenderer
         + (PlayerEntity.HostBotEdgeJump ? "" : " (needs bot edge jump)")
         + $"\n{BotLiftLine}   {OnOff(PlayerEntity.HostBotLiftGuard)}  tap to switch"
         + (PlayerEntity.HostBotStuckFix ? "" : " (needs bot stuck fix)")
+        + $"\n{BotMovesLine} {OnOff(_botMovePlayNext ?? false)}  tap, then start a new match (this match: {(PlayerEntity.HostBotMovePlay ? "on" : "off")})"
         + $"\n{BotDemoFlatLine}  (High Ground)  tap, then resume and watch"
         + $"\n{BotDemoStuckLine}  (Stasis Bunker)  tap, then resume and watch"
         + (_botDemoResult.Length > 0 ? $"\n    {_botDemoResult}" : "");

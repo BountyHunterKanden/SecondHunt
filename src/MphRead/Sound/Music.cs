@@ -31,6 +31,20 @@ namespace MphRead
         public static bool IsPaused => _paused;
         // host hook: the game's IsMusicStopped/GetCurrentSeq pair as one value (SeqId.None while stopped)
         public static SeqId CurrentSeq => _playing ? _currentMusicSeq : SeqId.None;
+        // host hook (MphRecomp, holiday bells 2026-12-04): the mix last asked for, so the bells follow a song file's mixes
+        public static MusicId CurrentMusicId => _currentMusicId;
+
+        // MphRecomp (replays, 2026-12-03): a restored keyframe or checkpoint puts these fields back but not the player's
+        // song (a keyframe made in another process, or one past where the match's song started): the seq they say is
+        // playing loaded again, with its tracks, as PlaySeq starts one
+        public static void ReloadSeq()
+        {
+            if (!_playing || _currentMusicSeq == SeqId.None)
+            {
+                return;
+            }
+            PlaySeq(_currentMusicSeq, _activeTracks, queue: false, notReady: true);
+        }
         private static bool _nextTrackNotReady = false;
         private static bool _isReady = false;
         private static bool _musicQueued = false;
@@ -63,6 +77,8 @@ namespace MphRead
 
         public static IRoomMusicHost? RoomHost { get; set; }
 
+        // Host (recomp): a room the ROM's music table doesn't have plays another room's music (a map maker map's MUSIC
+        // setting: the map's room id -> an arena's room id)
         public static Dictionary<int, int> MusicAs { get; } = new();
 
         public static void Init()

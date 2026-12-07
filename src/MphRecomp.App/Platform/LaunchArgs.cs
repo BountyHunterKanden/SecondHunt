@@ -161,6 +161,12 @@ public sealed class PadState
         }
     }
 
+    // the stylus drag still waiting for the steps, left in place (smooth frames' aim preview, CampaignLookAhead.cs)
+    public System.Numerics.Vector2 PeekStylusAim()
+    {
+        lock (_aimGate) return _stylusAim.Pending;
+    }
+
     public System.Numerics.Vector2 TakeStylusAim()
     {
         lock (_aimGate) return _stylusAim.TakeAll();

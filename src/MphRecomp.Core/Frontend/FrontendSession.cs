@@ -26,7 +26,8 @@ namespace MphRecomp.Frontend
         ExportDsSave /* SECOND HUNT SETTINGS > EXPORT DS SAVE: a campaign file as a vanilla DS .sav (Arg = the written file's path, 2026-10-26) */,
         HudEditor /* the pause's LOOK > HUD > CUSTOMIZE HUD: the HUD layout editor over the paused game (owner 2026-11-15, wave 2) */,
         PhotoMode /* the pause's PHOTO MODE: free camera over the held frame (CampaignRenderer.PhotoMode.cs, 2026-11-16) */,
-        QuitPressed /* the pause's "quit to the main menu?" YES pressed, before its flash and QuitToMenu (2026-11-21) */ }
+        QuitPressed /* the pause's "quit to the main menu?" YES pressed, before its flash and QuitToMenu (2026-11-21) */,
+        MapMaker /* MULTIPLAYER > MAP MAKER: the PC's map maker (Wave 1b, owner 2026-11-23; RecompMenus.MapMakerOffered) */ }
 
     public readonly record struct FrontendRequest(FrontendRequestKind Kind, int Slot = -1, string? Arg = null);
 
@@ -35,6 +36,9 @@ namespace MphRecomp.Frontend
         public MenuEngine Menu { get; }
         public UiTextureCache Textures { get; }
         public UiDrawList DrawList { get; }
+        // TRY CONTROLS' pop-up alone (dimming the screen under it), each frame it's up, for the HUD editor's TRY IT: the
+        // editor stays up and FrontendRenderer draws this over it (owner 2026-11-30: TRY IT doesn't back out to the menus)
+        public UiDrawList PopupList { get; }
         public Action<FrontendRequest>? Request { get; set; }
         public Action<string>? Log { get; set; }
         public long Frame { get; private set; }
@@ -127,6 +131,7 @@ namespace MphRecomp.Frontend
             Menu = menu;
             Textures = textures;
             DrawList = new UiDrawList(textures);
+            PopupList = new UiDrawList(textures);
             Recomp = recomp;
             _beginGameCall = beginGameCall;
             menu.Host = this;
@@ -139,9 +144,11 @@ namespace MphRecomp.Frontend
             menu.Redirect = page => Paused && (page == 21 || page == Recomp.ModsPage) ? Recomp.PausePage : Recomp.Redirect(page);
             files.Popup = popup;
             files.Log = message => Log?.Invoke(message);
+            files.AskColour = multiplayer.AskCampaignColour; // a new file's colour box (MultiplayerMenu.CampaignColour.cs)
             files.ExportFile = path => Request?.Invoke(new FrontendRequest(FrontendRequestKind.ExportDsSave, Arg: path)); // IMPORT / EXPORT's export
             recomp.Import.Popup = popup; // IMPORT GAMES answers in the game's box too
             recomp.Import.Log = message => Log?.Invoke(message);
+            recomp.Log = message => Log?.Invoke(message); // (a slow section rows build, RecompMenus.Rebuild)
             if (popup != null) popup.Sound = (id, why) => OnSound(Menu, id, why);
             Movies.Log = message => Log?.Invoke(message);
             Movies.Play = name => Request?.Invoke(new FrontendRequest(FrontendRequestKind.PlayMovie, Arg: name));
@@ -243,6 +250,9 @@ namespace MphRecomp.Frontend
                 // CLOUD SAVE (docs/PROFILE_SYNC.md Phase 2): pulls from the menus (RecompMenus.Cloud.cs), pushes at the sync points
                 MphRecomp.Profile.CloudSync.Current = new MphRecomp.Profile.CloudSync(Path.GetDirectoryName(settingsPath)!, savesDir,
                     settingsPath, () => multiplayer.License, () => recomp.Settings, () => RecompMenus.CloudServerUri, RecompMenus.GameApp);
+                // 9.3 L1 + L2: the map list's short connections (reports, uploads, browse), and takedowns pushed to a hub session
+                MapListLink.Configure(Path.GetDirectoryName(settingsPath)!, () => multiplayer.License?.Name, () => RecompMenus.CloudServerUri, RecompMenus.GameApp);
+                MphRecomp.Online.OnlineClient.MapBlocksReceived = e => MphRecomp.Arenas.Editor.MapBlocklist.Set(e);
                 MphRecomp.Campaign.CampaignSaves.Saved -= CloudCampaignSaved;
                 MphRecomp.Campaign.CampaignSaves.Saved += CloudCampaignSaved;
             }
@@ -381,6 +391,9 @@ namespace MphRecomp.Frontend
             TickCrashNotice();
             TickUpdateCheck();
             TickLaunchCheck();
+            // owner 2026-12-07: the import copies' check runs in a process of its own (ImportGames.StartElsewhere), so it starts
+            // as soon as the menus run instead of waiting for the main menu; the box after it still waits (TickNewContent)
+            if (ImportGames.StartElsewhere != null) Recomp.Import.StartKeptCheck();
             TickStaleImports();
             TickNewContent();
             TickImportUpdates();
@@ -419,8 +432,13 @@ namespace MphRecomp.Frontend
             return MovieUp;
         }
 
+        // a tool drawn over the menus that takes their input while it's up (the App's main-menu CUSTOMIZE HUD,
+        // MenuHudPreview.cs): the menus get none of it meanwhile
+        public IMenuInputOverlay? InputOverlay { get; set; }
+
         public void Press(MenuKeys keys)
         {
+            if (InputOverlay is { } overlay) { overlay.Press(keys); return; }
             if (MovieInput()) return;
             _showFocus = true;
             if (Recomp.CaptureDevice != null) return; // the control customizer is waiting: the host sends it the press
@@ -448,6 +466,21 @@ namespace MphRecomp.Frontend
             Menu.Press(keys);
         }
 
+        // Escape on a PC keyboard (DesktopInput): on the title (TOUCH TO START, page 13) it asks "quit to the desktop?", the
+        // same as the corner's QUIT TO DESKTOP button (finRatman's report; owner 2026-11-26 "on the touch to start screen
+        // specifically"). Everywhere else, and with the ask up (its NO), it's B as before. _quitShown: the button is drawn
+        // (title, PC, no popup)
+        public void PressEscape()
+        {
+            if (InputOverlay == null && !MovieUp && Recomp.CaptureDevice == null && !PopupOpen && _quitShown
+                && Menu.Page?.Index == 13 && Menu.PendingPage < 0)
+            {
+                Recomp.AskQuitToDesktop();
+                return;
+            }
+            Press(MenuKeys.B);
+        }
+
         // a PC keyboard on the name keyboard / address keypad (MultiplayerMenu.TypeChar): true while one is up and no popup
         // or customizer wait is over it -- the host then sends characters here, and Backspace / Enter to TypeKey
         // (also a rules page's number box being typed in: MultiplayerMenu.ValueEdit.cs)
@@ -456,7 +489,7 @@ namespace MphRecomp.Frontend
 
         public void TypeChar(char c)
         {
-            if (MovieInput()) return;
+            if (InputOverlay != null || MovieInput()) return;
             if (Recomp.CaptureDevice != null || PopupOpen || Menu.Page == null) return;
             if (Multiplayer.TypingPage(Menu.Page.Index)) Multiplayer.TypeChar(Menu, c);
             else Multiplayer.TypeEditChar(Menu, c); // a digit on a rules page starts editing its number box
@@ -464,12 +497,13 @@ namespace MphRecomp.Frontend
 
         public void TypeKey(bool backspace)
         {
-            if (MovieInput()) return;
+            if (InputOverlay != null || MovieInput()) return;
             if (Typing && !Multiplayer.EditKey(Menu, backspace)) Multiplayer.TypeKey(Menu, backspace);
         }
 
         public void Navigate(int dx, int dy)
         {
+            if (InputOverlay is { } overlay) { overlay.Navigate(dx, dy); return; }
             if (MovieInput()) return;
             _showFocus = true;
             if (Recomp.CaptureDevice != null) return;
@@ -511,6 +545,7 @@ namespace MphRecomp.Frontend
 
         public void HoldDirection(int dx)
         {
+            if (InputOverlay != null) return;
             if (dx == _holdX) return;
             _holdX = dx;
             _holdFrames = 0;
@@ -558,6 +593,7 @@ namespace MphRecomp.Frontend
         // a touch at canvas pixel (x, y) for the canvas last passed to Build
         public void TouchCanvas(float x, float y)
         {
+            if (InputOverlay is { } overlay) { overlay.Touch(x, y); return; }
             if (MovieInput()) return;
             if (SkipBootPage()) return;
             if (_placements == null) return;
@@ -600,7 +636,7 @@ namespace MphRecomp.Frontend
                     return;
                 }
             }
-            // the title (TOUCH TO START): the corner's QUIT TO DESKTOP (Windows) asks; any other tap anywhere starts
+            // the title (TOUCH TO START): the corner's QUIT TO DESKTOP (PC: Windows, Linux) asks; any other tap anywhere starts
             bool title = Menu.Page?.Index == 13;
             if (title && _quitShown && x >= _quitX0 && x <= _quitX1 && y >= _quitY0 && y <= _quitY1)
             {
@@ -645,11 +681,18 @@ namespace MphRecomp.Frontend
         private const float WheelRows = 2; // rows per wheel notch
         private const float StickDead = 0.3f, StickSlowRows = 4, StickFastRows = 18; // the right stick's rows a second, past its dead zone
 
+        // Two fingers on the screen (GameActivity): only a tool over the menus uses them (CUSTOMIZE HUD sizes its part)
+        public void PinchCanvas(float span, int kind)
+        {
+            if (InputOverlay is { } overlay) overlay.Pinch(span, kind);
+        }
+
         // A touch's down (kind 0), move (1), up (2) and cancel (3: no tap) at canvas pixel (x, y). Down on a section page's rows or scroll bar
         // waits: moving drags the list (or the bar's thumb), lifting without a drag is the tap it would have been. Anywhere
         // else the down is the tap at once, as TouchCanvas(x, y)
         public void TouchCanvas(float x, float y, int kind)
         {
+            if (InputOverlay is { } overlay) { overlay.Touch(x, y, kind); return; }
             if (MovieUp)
             {
                 if (kind == 0) SkipMovieAsked = true;
@@ -706,6 +749,7 @@ namespace MphRecomp.Frontend
         // the mouse wheel: notches up (+) scroll the list up, a couple of rows a notch (a touchpad's fractions add up)
         public void ScrollWheel(float notches)
         {
+            if (InputOverlay is { } overlay) { overlay.ScrollWheel(notches); return; }
             if (!SectionScrolls) return;
             _wheelRows -= notches * WheelRows;
             int rows = (int)_wheelRows;
@@ -716,6 +760,7 @@ namespace MphRecomp.Frontend
         // the right stick's up / down (+ down, -1..1; the shells send it as it changes): scrolls while held (Tick)
         public void ScrollStick(float y)
         {
+            if (InputOverlay is { } overlay) { overlay.ScrollStick(y); return; }
             float was = _stickY;
             _stickY = MathF.Abs(y) < StickDead ? 0 : Math.Clamp(y, -1, 1);
             if (was == 0 && _stickY != 0) _stickRows = MathF.Sign(_stickY) * 0.99f; // (a push moves a row at once)
@@ -756,7 +801,7 @@ namespace MphRecomp.Frontend
         // a touch at DS touch-screen pixel (x, y), y down, as the DS reads it (tools and tests: no layout involved)
         public void TouchDs(float x, float y)
         {
-            if (SkipBootPage()) return;
+            if (InputOverlay != null || SkipBootPage()) return;
             _showFocus = false;
             if (PopupOpen) Popup!.Touch(x, y);
             else TouchMenu(x, 192 - y);
@@ -1494,6 +1539,9 @@ namespace MphRecomp.Frontend
                 }
             }
             int triIndex = 0;
+            PopupList.Clear();
+            int popupItem = Multiplayer.TryPickerLayer(Menu);
+            if (popupItem >= 0) PopupList.Quad(-1, 0, 0, width, height, 0, 0, 0, 0, 0, 0, 0, 0.45f);
             foreach (WidgetTri t in _tris)
             {
                 if (triIndex++ == shLogoAt) DrawSecondHuntLogo(bounds, itemRegion);
@@ -1537,13 +1585,14 @@ namespace MphRecomp.Frontend
                     continue;
                 }
                 DrawList.Triangle(t.TextureId, t.WrapS, t.WrapT, UiBlend.Alpha, Place(p, t.A), Place(p, t.B), Place(p, t.C));
+                if (t.Item == popupItem) PopupList.Triangle(t.TextureId, t.WrapS, t.WrapT, UiBlend.Alpha, Place(p, t.A), Place(p, t.B), Place(p, t.C));
             }
             (_pageFrom, _pageTo, _drawnWidth, _drawnHeight) = (pageFrom, DrawList.Vertices.Count, width, height);
             // the version, small and faint in the title's lower right (TOUCH TO START, page 13; owner 2026-10-15)
             if (Menu.Page?.Index == 13 && !string.IsNullOrEmpty(UpdateHost.AppVersion)) DrawVersion(width, height);
             if (shLogoAt == _tris.Count) DrawSecondHuntLogo(bounds, itemRegion);
             _quitShown = false;
-            if (Menu.Page?.Index == 13 && OperatingSystem.IsWindows() && !PopupOpen) DrawQuitButton(width, height);
+            if (Menu.Page?.Index == 13 && !OperatingSystem.IsAndroid() && !PopupOpen) DrawQuitButton(width, height);
             if (PopupOpen) DrawPopup(width, height);
             // vanilla's fade into a match: both screens to black (MultiplayerMenu.IntoGameDim)
             if (Multiplayer.IntoGameDim > 0) DrawList.Quad(-1, 0, 0, width, height, 0, 0, 0, 0, 0, 0, 0, Multiplayer.IntoGameDim);
@@ -1612,7 +1661,7 @@ namespace MphRecomp.Frontend
 
         // canvas units as the replay bar's (u = height / 360, the same size on the Odin and a PC): one u a font pixel,
         // half the menus' own text size, white at 30%, 6u in from the corner
-        // Windows: QUIT TO DESKTOP in the title's lower left (a host-drawn button; a tap or click asks, then closes the game)
+        // PC (Windows, Linux): QUIT TO DESKTOP in the title's lower left (a host-drawn button; a tap or click asks, then closes the game)
         private float _quitX0, _quitY0, _quitX1, _quitY1;
         private bool _quitShown;
 

@@ -7,6 +7,11 @@ namespace MphRead.Entities
 {
     public partial class PlayerEntity
     {
+        // recomp: the ground a footstep or a landing sounds like (the sound asked: Walk1, Walk2, Land), when the host hears it as
+        // another than the floor's (null: the floor's own; UpdateWalkingSfx, PlayLandingSfx). HOLIDAY MODE's ground snow
+        // (Core Holiday/HolidaySteps.cs)
+        public static System.Func<PlayerEntity, Scene, TerrainSfx, Terrain?>? HostStepTerrain { get; set; }
+
         private void PlayHunterSfx(HunterSfx sfx)
         {
             int id = Metadata.HunterSfx[(int)Hunter, (int)sfx];
@@ -233,6 +238,16 @@ namespace MphRead.Entities
             {
                 sfxId = -1;
             }
+            // recomp: the host may hear this step as another ground's (HOLIDAY MODE's ground snow, only drawn: its snow steps,
+            // Core Holiday/HolidaySteps.cs). The sound only: _standTerrain, the step timing and the random pick are unchanged
+            if (sfxId != -1)
+            {
+                TerrainSfx step = _walkSfxIndex == 1 ? TerrainSfx.Walk1 : TerrainSfx.Walk2;
+                if (HostStepTerrain?.Invoke(this, _scene, step) is Terrain heard)
+                {
+                    sfxId = Metadata.TerrainSfx[(int)heard, (int)step];
+                }
+            }
             float amountB = Rng.GetRandomInt1(0x7FFF) * 2;
             // recomp: Dark Samus hovers, no footsteps (PlayerHoverWalk.cs); nor the Trooper's Scout Drone, which walks on
             // Weavel's halfturret legs (Prime's drone has no step sounds; E2a). Sound only: the timer and the pick still run
@@ -365,7 +380,9 @@ namespace MphRead.Entities
 
         private void PlayLandingSfx()
         {
-            int sfxId = Metadata.TerrainSfx[(int)_standTerrain, (int)TerrainSfx.Land];
+            // recomp: HostStepTerrain (above): a landing in HOLIDAY MODE's ground snow sounds like snow (owner 2026-12-06)
+            Terrain landed = HostStepTerrain?.Invoke(this, _scene, TerrainSfx.Land) ?? _standTerrain;
+            int sfxId = Metadata.TerrainSfx[(int)landed, (int)TerrainSfx.Land];
             float amountA = 0xFFFF * _timeBeforeLanding / (90f * 2); // todo: FPS stuff
             _soundSource.PlaySfx(sfxId, amountA: amountA);
         }
@@ -487,6 +504,14 @@ namespace MphRead.Entities
         }
 
         private readonly SoundSource _timedSfxSource = new SoundSource();
+
+        // host hook (EntityBase.HostStopSounds): the player's second source too
+        public override void HostStopSounds(SfxInstanceBase sfx)
+        {
+            base.HostStopSounds(sfx);
+            sfx.StopSoundFromSource(_timedSfxSource, force: false);
+            sfx.StopSoundFromSource(_timedSfxSource, force: true);
+        }
         private float _sfxStopTimer = 0;
         public float ForceFieldSfxTimer = 0;
         public float DoorUnlockSfxTimer = 0;

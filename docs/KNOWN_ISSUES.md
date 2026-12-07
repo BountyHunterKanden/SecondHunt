@@ -50,7 +50,6 @@ These were reported and are being compared with the DS game.
 
 - Flickering lava texture in Processor Core
 - The Fault Line shock barrier is invisible and can be walked through
-- The Docking Bay floating platforms slide you backward
 - Frame drops in Transfer Lock
 - Which sounds play when you arrive through a portal (the Sic Transit escape, Elder Passage)
 - Feel: the Imperialist's auto-zoom

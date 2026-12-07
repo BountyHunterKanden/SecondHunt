@@ -27,6 +27,8 @@ internal sealed partial class CampaignRenderer
     void ConfigureBench(LaunchArgs args)
     {
         _bench = args.Get("replaybench") is string s && s.Length > 0 && s != "0";
+        // anypart 0: a match's players culled by room part again (PlayerEntity.HostDrawAnyPart), for ON/OFF frame-cost runs; set on every launch
+        MphRead.Entities.PlayerEntity.HostDrawPlayersAnyPart = args.Get("anypart") != "0";
         // dev perf looks (Redmi 15 thread, 10-31): replayseek <step> jumps there once the replay has started (negative =
         // steps from the end), gpusplit 1 times each pass, gpulogms <ms> logs GPU frames over that (CampaignRenderer)
         if (args.Get("replayseek") is string seek && int.TryParse(seek, out int step)) _benchSeek = step;
@@ -37,6 +39,13 @@ internal sealed partial class CampaignRenderer
             var ci = System.Globalization.CultureInfo.InvariantCulture;
             _benchCamItem = int.Parse(parts[0], ci);
             _benchCamOffset = new OpenTK.Mathematics.Vector3(float.Parse(parts[1], ci), float.Parse(parts[2], ci), float.Parse(parts[3], ci));
+        }
+        // replaywatch <seat>,<first|third|free> (dev, 12-01): open the replay watching that seat that way (PC shots of a
+        // replay's third-person view)
+        if (args.Get("replaywatch") is string rw && rw.Split(',') is { Length: 2 } w && int.TryParse(w[0], out int ws))
+        {
+            _replaySeat = ws;
+            _replayCam = w[1] == "third" ? ReplayCamKind.ThirdPerson : w[1] == "free" ? ReplayCamKind.Free : ReplayCamKind.FirstPerson;
         }
         _gpuSplitTiming = args.Get("gpusplit") is string g && g.Length > 0 && g != "0";
         _cpuSplit = args.Get("cpusplit") is string cs && cs.Length > 0 && cs != "0"; // GL-thread time per section (CampaignRenderer.CpuSplit.cs)

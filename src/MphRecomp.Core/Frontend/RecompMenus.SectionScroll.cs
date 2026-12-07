@@ -91,7 +91,7 @@ namespace MphRecomp.Frontend
             if (to == sp.Scroll) return;
             sp.Scroll = to;
             _captureId = null;
-            Rebuild(sp, keepView: true);
+            Rebuild(sp, keepView: true, keepEntries: true); // (a drag passes many rows: no settings rows made for each)
             ShowSection(menu, sp);
         }
 

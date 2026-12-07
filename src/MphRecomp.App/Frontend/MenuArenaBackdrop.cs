@@ -25,6 +25,7 @@ internal sealed class MenuArenaBackdrop : IDisposable
     readonly int _blurTex;
     float _blurAmount;
     static bool s_oldPicturesGone;
+    static readonly System.Collections.Generic.HashSet<string> s_failed = new(); // arenas whose load failed this run
 
     public string Arena { get; }
     // dev builds (the preview sheet, SecondHunt.Desktop MPH_MENU_ARENA / MPH_MENU_SPAWN): this arena, this spawn's view
@@ -50,18 +51,40 @@ internal sealed class MenuArenaBackdrop : IDisposable
         return arena == null ? null : new MenuArenaBackdrop(textures, arena, importRoot);
     }
 
+    // (the main-menu CUSTOMIZE HUD's view with no arena background up: FrontendRenderer.OpenHudPreview)
+    public static string? PickArenaFor(string? importRoot, Random rng) => PickArena(importRoot, rng);
+
     static string? PickArena(string? importRoot, Random rng)
     {
         MphRecomp.Arenas.EchoesArena.ImportRoot = importRoot;
         MenuBackdropShots.LoadPicked(importRoot); // the owner's shots from the dev picker (CampaignRenderer.MenuShotPick.cs)
         DeleteOldPictures(importRoot);
+        string[] failed;
+        lock (s_failed) failed = s_failed.ToArray();
         var pool = MphRecomp.Multiplayer.MatchArenas.All
             .Where(r => !r.FirstHunt && !MphRecomp.Multiplayer.MatchSettings.IsFirstHuntArena(r.Name)
-                && MphRecomp.Arenas.FirstHuntArena.Find(r.Name) == null) // (FH MP5, FH REGULATOR ...: dev-only rooms)
+                && MphRecomp.Arenas.FirstHuntArena.Find(r.Name) == null // (FH MP5, FH REGULATOR ...: dev-only rooms)
+                // map maker maps (SHMAP_ tokens) are placeholder rooms with no files until a match builds one
+                // (MapShare.Prepare); one picked here failed to load and left the Samus art up (owner 11-28)
+                && !r.Name.StartsWith(MphRecomp.Arenas.Editor.MapShare.Prefix, StringComparison.Ordinal)
+                && !failed.Contains(r.Name))
             .Select(r => r.Name)
             .ToList();
         if (pool.Count == 0) return null;
-        return DevArena is { Length: > 0 } dev ? dev : pool[rng.Next(pool.Count)];
+        if (DevArena is { Length: > 0 } dev && !failed.Contains(dev)) return dev;
+        // holiday mode: an arena whose snow is ready (else one with none), so the menus never wait for a snow build
+        // (owner 12-01: "before this holiday snow change everything loaded in what felt like instantly"; HolidayGround.BackdropChoices)
+        bool holiday = false;
+        if (importRoot is { Length: > 0 })
+        {
+            try { holiday = MphRecomp.Holiday.HolidaySnow.IsOn(MphRecomp.Config.RecompSettings.Load(Path.Combine(importRoot, "recomp_settings.json")).HolidayMode); }
+            catch (Exception) { }
+        }
+        try { MphRecomp.Holiday.HolidayGround.CacheRoot ??= AppPlatform.CacheDir; } catch (Exception) { }
+        var choices = MphRecomp.Holiday.HolidayGround.BackdropChoices(pool, holiday, out string why);
+        string arena = choices[rng.Next(choices.Count)];
+        if (holiday) Log.Info("MPHMenu", $"arena background {arena} picked: {why}");
+        return arena;
     }
 
     // ---- begun by a game leaving for the menus (CampaignRenderer.LeaveForMenus.cs) ----
@@ -204,8 +227,13 @@ internal sealed class MenuArenaBackdrop : IDisposable
         if (!ok)
         {
             _renderer = null;
+            lock (s_failed) s_failed.Add(Arena); // (not picked again this run: FrontendRenderer tries another)
             return false;
         }
+        // holiday mode: every arena's snow built in the background now the backdrop is up (only a game's launch or an
+        // import started it, so after an update the menus built each arena's snow while they waited); it waits while a
+        // match plays and does nothing when all are built (HolidayGround.Prebuild)
+        MphRecomp.Holiday.HolidayGround.Prebuild();
         return true;
     }
 

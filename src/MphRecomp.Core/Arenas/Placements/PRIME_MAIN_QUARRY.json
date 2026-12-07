@@ -2,71 +2,624 @@
   "Room": "PRIME MAIN QUARRY",
   "RoomId": 1008,
   "Arena": "Main Quarry",
-  "Saved": "2026-11-16 21:30:00",
+  "Saved": "2026-12-06 19:09:53",
   "Pickups": [
-    {"Item": "Imperialist", "Pos": [67.94, 20.35, -16.5], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [69.44, 20.35, -16.5], "RespawnSeconds": 10},
-    {"Item": "PirateBlaster", "Pos": [81.44, 2.57, -24.0], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [82.94, 2.57, -24.0], "RespawnSeconds": 10},
-    {"Item": "Battlehammer", "Pos": [55.94, 13.69, -30.0], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [57.44, 13.69, -30.0], "RespawnSeconds": 10},
-    {"Item": "Judicator", "Pos": [66.44, 6.13, -49.5], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [67.94, 6.13, -49.5], "RespawnSeconds": 10},
-    {"Item": "Magmaul", "Pos": [105.44, 8.5, -48.0], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [106.94, 8.5, -48.0], "RespawnSeconds": 10},
-    {"Item": "VoltDriver", "Pos": [93.44, 20.35, -30.0], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [94.94, 20.35, -30.0], "RespawnSeconds": 10},
-    {"Item": "ShockCoil", "Pos": [61.94, -0.39, -34.5], "RespawnSeconds": 5},
-    {"Item": "UABig", "Pos": [63.44, -0.39, -34.5], "RespawnSeconds": 10},
-    {"Item": "Deathalt", "Pos": [82.94, 13.68, -31.5], "RespawnSeconds": 270},
-    {"Item": "HealthMedium", "Pos": [54.44, -0.39, -19.5], "RespawnSeconds": 15},
-    {"Item": "HealthMedium", "Pos": [93.44, 2.57, -24.0], "RespawnSeconds": 15},
-    {"Item": "HealthSmall", "Pos": [73.94, 2.58, -16.5], "RespawnSeconds": 15},
-    {"Item": "HealthSmall", "Pos": [61.94, 17.39, -57.0], "RespawnSeconds": 15},
-    {"Item": "HealthSmall", "Pos": [55.94, 9.11, -57.0], "RespawnSeconds": 15},
-    {"Item": "HealthSmall", "Pos": [99.44, 7.02, -52.5], "RespawnSeconds": 15},
-    {"Item": "MissileSmall", "Pos": [49.94, -0.39, -7.5], "RespawnSeconds": 15},
-    {"Item": "MissileSmall", "Pos": [78.44, 20.35, -13.5], "RespawnSeconds": 15},
-    {"Item": "MissileSmall", "Pos": [82.94, 3.06, -55.5], "RespawnSeconds": 15},
-    {"Item": "MissileSmall", "Pos": [100.94, 14.4, -33.0], "RespawnSeconds": 15},
-    {"Item": "MissileBig", "Pos": [75.44, -0.39, -54.0], "RespawnSeconds": 10},
-    {"Item": "MissileBig", "Pos": [73.94, 2.58, -42.0], "RespawnSeconds": 10},
-    {"Item": "UASmall", "Pos": [66.44, 16.4, -22.5], "RespawnSeconds": 15},
-    {"Item": "UASmall", "Pos": [69.44, 13.68, -28.5], "RespawnSeconds": 15},
-    {"Item": "UASmall", "Pos": [102.44, 7.15, -52.5], "RespawnSeconds": 15},
-    {"Item": "UABig", "Pos": [61.94, -0.39, -58.5], "RespawnSeconds": 10},
-    {"Item": "UABig", "Pos": [87.44, 2.58, -36.0], "RespawnSeconds": 10},
-    {"Item": "UABig", "Pos": [63.44, 13.68, -31.5], "RespawnSeconds": 10}
+    {
+      "Item": "Imperialist",
+      "Pos": [
+        67.94,
+        20.35,
+        -16.5
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        69.44,
+        20.35,
+        -16.5
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "PirateBlaster",
+      "Pos": [
+        81.44,
+        2.57,
+        -24
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        82.94,
+        2.57,
+        -24
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "Judicator",
+      "Pos": [
+        66.44,
+        6.13,
+        -49.5
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        67.94,
+        6.13,
+        -49.5
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "VoltDriver",
+      "Pos": [
+        93.44,
+        20.35,
+        -30
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        94.94,
+        20.35,
+        -30
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "HealthMedium",
+      "Pos": [
+        54.44,
+        -0.39,
+        -19.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "HealthMedium",
+      "Pos": [
+        93.44,
+        2.57,
+        -24
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "HealthSmall",
+      "Pos": [
+        73.94,
+        2.58,
+        -16.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "HealthSmall",
+      "Pos": [
+        61.94,
+        17.39,
+        -57
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "HealthSmall",
+      "Pos": [
+        55.94,
+        9.11,
+        -57
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "HealthSmall",
+      "Pos": [
+        99.44,
+        7.02,
+        -52.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "MissileSmall",
+      "Pos": [
+        49.94,
+        -0.39,
+        -7.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "MissileSmall",
+      "Pos": [
+        78.44,
+        20.35,
+        -13.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "MissileSmall",
+      "Pos": [
+        82.94,
+        3.06,
+        -55.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "MissileSmall",
+      "Pos": [
+        100.94,
+        14.4,
+        -33
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "MissileBig",
+      "Pos": [
+        73.94,
+        2.58,
+        -42
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "UASmall",
+      "Pos": [
+        66.44,
+        16.4,
+        -22.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "UASmall",
+      "Pos": [
+        69.44,
+        13.68,
+        -28.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "UASmall",
+      "Pos": [
+        102.44,
+        7.15,
+        -52.5
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        61.94,
+        -0.39,
+        -58.5
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        87.44,
+        2.58,
+        -36
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        63.44,
+        13.68,
+        -31.5
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "DoubleDamage",
+      "Pos": [
+        59.701,
+        29.852,
+        -9.039
+      ],
+      "RespawnSeconds": 60
+    },
+    {
+      "Item": "ShockCoil",
+      "Pos": [
+        62.318,
+        -0.391,
+        -37.353
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        62.365,
+        -0.391,
+        -38.993
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "Magmaul",
+      "Pos": [
+        99.48,
+        2.582,
+        -35.654
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        100.976,
+        2.6,
+        -37.2
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "MissileBig",
+      "Pos": [
+        75.308,
+        -0.391,
+        -56.684
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "Battlehammer",
+      "Pos": [
+        47.922,
+        13.807,
+        -34.124
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        46.535,
+        13.862,
+        -32.902
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "VoltDriver",
+      "Pos": [
+        81.778,
+        13.683,
+        -31.365
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        81.591,
+        13.683,
+        -30.197
+      ],
+      "RespawnSeconds": 10
+    }
   ],
   "Crates": [],
   "RemovedItems": [],
   "RemovedCrates": [],
   "Spawns": [
-    {"Pos": [52.94, -0.39, -16.5], "Facing": [0.895, 0, -0.446], "Team": 0},
-    {"Pos": [48.44, 14.02, -30.0], "Facing": [1.0, 0, 0.0], "Team": 0},
-    {"Pos": [58.94, -0.39, -46.5], "Facing": [0.787, 0, 0.617], "Team": 0, "Skip": ["Nodes"]},
-    {"Pos": [52.94, 10.87, -49.5], "Facing": [0.811, 0, 0.585], "Team": 0},
-    {"Pos": [108.44, 8.5, -46.5], "Facing": [-0.865, 0, 0.502], "Team": 1},
-    {"Pos": [100.94, 14.42, -28.5], "Facing": [-0.997, 0, -0.071], "Team": 1},
-    {"Pos": [90.44, 2.57, -19.5], "Facing": [-0.705, 0, -0.709], "Team": 1},
-    {"Pos": [88.94, 4.06, -46.5], "Facing": [-0.476, 0, 0.879], "Team": 1, "Skip": ["Nodes"]},
-    {"Pos": [54.44, -0.39, -7.5], "Facing": [0.751, 0, -0.661]},
-    {"Pos": [69.44, 20.35, -13.5], "Facing": [0.539, 0, -0.842], "Skip": ["Nodes"]},
-    {"Pos": [90.44, 20.35, -28.5], "Facing": [-0.99, 0, -0.142]},
-    {"Pos": [66.44, 17.39, -57.0], "Facing": [0.449, 0, 0.894]},
-    {"Pos": [79.94, 7.68, -12.0], "Facing": [0.003, 0, -1.0]},
-    {"Pos": [72.44, -0.39, -55.5], "Facing": [0.284, 0, 0.959]}
+    {
+      "Pos": [
+        48.44,
+        14.02,
+        -30
+      ],
+      "Facing": [
+        1,
+        0,
+        0
+      ],
+      "Team": 0
+    },
+    {
+      "Pos": [
+        52.94,
+        10.87,
+        -49.5
+      ],
+      "Facing": [
+        0.811,
+        0,
+        0.585
+      ],
+      "Team": 0
+    },
+    {
+      "Pos": [
+        100.94,
+        14.42,
+        -28.5
+      ],
+      "Facing": [
+        -0.997,
+        0,
+        -0.071
+      ],
+      "Team": 1
+    },
+    {
+      "Pos": [
+        90.44,
+        2.57,
+        -19.5
+      ],
+      "Facing": [
+        -0.705,
+        0,
+        -0.709
+      ],
+      "Team": 1
+    },
+    {
+      "Pos": [
+        66.44,
+        17.39,
+        -57
+      ],
+      "Facing": [
+        0.449,
+        0,
+        0.894
+      ]
+    },
+    {
+      "Pos": [
+        99.654,
+        5.7,
+        -47.057
+      ],
+      "Facing": [
+        -0.779,
+        0,
+        0.627
+      ]
+    },
+    {
+      "Pos": [
+        82.201,
+        -0.37,
+        -48.872
+      ],
+      "Facing": [
+        -1,
+        0,
+        -0.027
+      ]
+    },
+    {
+      "Pos": [
+        67.656,
+        -0.391,
+        -58.346
+      ],
+      "Facing": [
+        -0.05,
+        0,
+        0.999
+      ]
+    },
+    {
+      "Pos": [
+        67.296,
+        4.351,
+        -37.337
+      ],
+      "Facing": [
+        -0.141,
+        0,
+        0.99
+      ]
+    },
+    {
+      "Pos": [
+        56.259,
+        -0.391,
+        -6.442
+      ],
+      "Facing": [
+        0.006,
+        0,
+        -1
+      ]
+    },
+    {
+      "Pos": [
+        80.637,
+        7.676,
+        -11.951
+      ],
+      "Facing": [
+        -0.006,
+        0,
+        -1
+      ]
+    },
+    {
+      "Pos": [
+        92.96,
+        20.35,
+        -23.238
+      ],
+      "Facing": [
+        -0.627,
+        0,
+        -0.779
+      ]
+    },
+    {
+      "Pos": [
+        68.55,
+        20.35,
+        -31.904
+      ],
+      "Facing": [
+        -0.47,
+        0,
+        -0.883
+      ]
+    },
+    {
+      "Pos": [
+        108.896,
+        8.498,
+        -47.185
+      ],
+      "Facing": [
+        -0.994,
+        0,
+        -0.105
+      ]
+    },
+    {
+      "Pos": [
+        88.079,
+        13.687,
+        -34.952
+      ],
+      "Facing": [
+        -0.584,
+        0,
+        -0.811
+      ]
+    }
   ],
   "OctolithSpawnClear": 30,
-  "JumpPads": [],
+  "JumpPads": [
+    {
+      "Pos": [
+        71.931,
+        -0.391,
+        -56.752
+      ],
+      "Target": [
+        89.843,
+        13.687,
+        -35.131
+      ]
+    },
+    {
+      "Pos": [
+        45.933,
+        13.828,
+        -27.701
+      ],
+      "Target": [
+        70.442,
+        17.387,
+        -57.317
+      ]
+    },
+    {
+      "Pos": [
+        63.893,
+        21.831,
+        -23.204
+      ],
+      "Target": [
+        60.137,
+        28.385,
+        -12.576
+      ]
+    }
+  ],
   "Modes": [
-    {"Kind": "Capture", "Team": 0, "Pos": [55.94, -0.41, -30.0]},
-    {"Kind": "Capture", "Team": 1, "Pos": [94.94, 2.57, -36.0]},
-    {"Kind": "Drop", "Team": 0, "Pos": [48.44, 13.91, -33.0]},
-    {"Kind": "Octolith", "Team": 0, "Pos": [112.94, 8.5, -48.0]},
-    {"Kind": "Node", "Team": 0, "Pos": [76.94, 20.35, -18.0]},
-    {"Kind": "Node", "Team": 0, "Pos": [60.44, -0.39, -54.0]},
-    {"Kind": "Node", "Team": 0, "Pos": [87.44, 3.11, -55.5]},
-    {"Kind": "Defend", "Team": 0, "Pos": [81.44, 2.57, -34.5]}
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        112.94,
+        8.5,
+        -48
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 1,
+      "Pos": [
+        56.917,
+        -0.307,
+        -10.929
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 0,
+      "Pos": [
+        110.262,
+        8.5,
+        -47.371
+      ]
+    },
+    {
+      "Kind": "Drop",
+      "Team": 0,
+      "Pos": [
+        67.55,
+        21.831,
+        -23.616
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        91.211,
+        20.369,
+        -18.986
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        80.306,
+        2.572,
+        -29.689
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        60.523,
+        -0.391,
+        -46.059
+      ]
+    },
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        90.444,
+        20.359,
+        -17.735
+      ]
+    }
   ]
 }

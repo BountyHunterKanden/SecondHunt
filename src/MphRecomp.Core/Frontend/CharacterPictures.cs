@@ -30,6 +30,9 @@ namespace MphRecomp.Frontend
         public string? DsModel { get; init; }
         public bool Float { get; init; }
         public MphRecomp.Multiplayer.LookAlikes.Look DsLook { get; init; } = MphRecomp.Multiplayer.LookAlikes.Look.None;
+        // drawn as Limoki's low-poly Trooper (TrooperStandin: her own body on the GPU, CharacterPictureRender) in this
+        // look's paint; a copy colour is her red one in that seat colour's tint, as a match draws it. None: not her
+        public MphRecomp.Multiplayer.LookAlikes.Look StandinTrooper { get; init; } = MphRecomp.Multiplayer.LookAlikes.Look.None;
     }
 
     public static class CharacterPictures
@@ -70,15 +73,20 @@ namespace MphRecomp.Frontend
             if (hdRoot == null || picturesDir == null || string.IsNullOrEmpty(skin) || MphRecomp.Multiplayer.Characters.IsOriginal(skin)) return null;
             if (s_known.TryGetValue(skin, out var known)) return known.Full.Length > 0 ? known : null;
             string? dae = Dae(hdRoot, skin);
-            // no HD body: a stand-in skin (the trooper look-alikes, the low-poly Dark Samus) not imported as a native body
-            // either gets its pictures from its DS model (owner 2026-10-27), the rest none
-            bool standin = dae == null && StandinPictures.Of(skin) != null && !MphRecomp.Multiplayer.Characters.Imported(hdRoot, skin);
-            if (dae == null && !standin)
+            // a Trooper skin this device draws as Limoki's low-poly Trooper (her own skins; a trooper not imported here):
+            // her picture (owner 2026-12-05: "do the lobby pictures too")
+            var trooper = dae == null ? TrooperStandinLook(hdRoot, skin) : MphRecomp.Multiplayer.LookAlikes.Look.None;
+            // no HD body: a stand-in skin (the low-poly Dark Samus) not imported as a native body either gets its pictures
+            // from its DS model (owner 2026-10-27), the rest none
+            bool standin = dae == null && trooper == MphRecomp.Multiplayer.LookAlikes.Look.None && StandinPictures.Of(skin) != null
+                && !MphRecomp.Multiplayer.Characters.Imported(hdRoot, skin);
+            if (dae == null && !standin && trooper == MphRecomp.Multiplayer.LookAlikes.Look.None)
             {
                 s_known[skin] = ("", "");
                 return null;
             }
-            string stamp = dae == null ? StandinPictures.Stamp : File.GetLastWriteTimeUtc(dae).Ticks.ToString("x");
+            string stamp = dae != null ? File.GetLastWriteTimeUtc(dae).Ticks.ToString("x")
+                : trooper != MphRecomp.Multiplayer.LookAlikes.Look.None ? MphRecomp.Multiplayer.TrooperStandin.PictureStamp : StandinPictures.Stamp;
             string stem = Path.Combine(picturesDir, $"{skin}_{stamp}_{Look}");
             (string Full, string Head) pics = (stem + "_full.png", stem + "_head.png");
             if (File.Exists(pics.Full) && File.Exists(pics.Head))
@@ -90,9 +98,19 @@ namespace MphRecomp.Frontend
             if (HostRenders && s_pending.TryAdd(skin, true))
             {
                 Hunter rig = MphRecomp.Anim.TrophyRigs.TryHunterFor(skin, out Hunter h) ? h : Hunter.Samus;
-                s_jobs.Enqueue(new CharacterPictureJob(skin, hdRoot, rig, pics.Full, pics.Head, standin));
+                s_jobs.Enqueue(new CharacterPictureJob(skin, hdRoot, rig, pics.Full, pics.Head, standin) { StandinTrooper = trooper });
             }
             return null;
+        }
+
+        // the look a Trooper skin is drawn in as Limoki's low-poly Trooper here (MatchTrooperStandin's rule): her own skins
+        // always, a trooper skin while this device hasn't imported it; None otherwise
+        private static MphRecomp.Multiplayer.LookAlikes.Look TrooperStandinLook(string hdRoot, string skin)
+        {
+            var own = MphRecomp.Multiplayer.TrooperStandin.LookOfSkin(skin);
+            if (own != MphRecomp.Multiplayer.LookAlikes.Look.None) return own;
+            return StandinPictures.Of(skin) is { } of && MphRecomp.Multiplayer.TrooperStandin.IsLook(of.Look)
+                && !MphRecomp.Multiplayer.Characters.Imported(hdRoot, skin) ? of.Look : MphRecomp.Multiplayer.LookAlikes.Look.None;
         }
 
         private static string? Dae(string hdRoot, string skin)
@@ -139,10 +157,17 @@ namespace MphRecomp.Frontend
             Hunter rig = seat.Hunter;
             bool floatPose = false;
             var look = MphRecomp.Multiplayer.LookAlikes.Look.None;
+            var trooper = MphRecomp.Multiplayer.LookAlikes.Look.None;
             if (dae != null)
             {
                 stamp = File.GetLastWriteTimeUtc(dae).Ticks.ToString("x");
                 rig = MphRecomp.Anim.TrophyRigs.TryHunterFor(draw, out Hunter h) ? h : Hunter.Samus;
+            }
+            else if (!original && TrooperStandinLook(hdRoot, skin!) != MphRecomp.Multiplayer.LookAlikes.Look.None)
+            {
+                // her red body in the colour's tint (a copy seat's stand-in, MatchTrooperStandin)
+                trooper = MphRecomp.Multiplayer.LookAlikes.Look.PlasmaTrooper;
+                stamp = MphRecomp.Multiplayer.TrooperStandin.PictureStamp;
             }
             else if (original && MphRecomp.Multiplayer.LookAlikes.For(seat) == MphRecomp.Multiplayer.LookAlikes.Look.None
                 && Metadata.HunterModels.TryGetValue(seat.Hunter, out var models) && models.Count > 0)
@@ -174,7 +199,7 @@ namespace MphRecomp.Frontend
                 var who = new MphRecomp.Multiplayer.MatchPlayer { Hunter = seat.Hunter, Character = seat.Character, Skin = seat.Skin };
                 s_jobs.Enqueue(new CharacterPictureJob(original ? "" : draw, hdRoot, rig, pics.Full, pics.Head)
                 {
-                    Key = key, Copy = copy, Seat = who, DsModel = dsModel, Float = floatPose, DsLook = look,
+                    Key = key, Copy = copy, Seat = who, DsModel = dsModel, Float = floatPose, DsLook = look, StandinTrooper = trooper,
                 });
             }
             return null;

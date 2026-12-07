@@ -29,6 +29,18 @@ internal sealed partial class CampaignRenderer
         MenuArenaBackdrop.DropEarly(); // (an arena background begun for the menus that never took it: this game's now)
         MenuArenaBackdrop.DropAhead();
         string room = args.Get("room") ?? "UNIT2_LAND";
+        FramePacing.Off = args.Get("pacedclock") == "0"; // dev: the real clock, for ON vs OFF runs (FramePacing.cs)
+        // dev: the decal pass's pull, "factor,units" (MphRead LayeredDraw.BeginDecal)
+        if (!MphRecomp.Config.RecompSettings.PublicBuild && args.Get("decaloffset")?.Split(',') is { Length: 2 } dof)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            MphRead.Rendering.LayeredDraw<MphRead.RenderItem>.DecalOffsetFactor = float.Parse(dof[0], inv);
+            MphRead.Rendering.LayeredDraw<MphRead.RenderItem>.DecalOffsetUnits = float.Parse(dof[1], inv);
+        }
+        // dev: see-through decals drawn the old way (Scene.UpdateMaterial, Renderer.cs), for an A/B look
+        MphRead.Scene.SeeThroughDecalFixOff = !MphRecomp.Config.RecompSettings.PublicBuild && args.Get("decalfix") == "off";
+        // dev: skip a draw phase, "decal" or "trans" (LayeredDraw.DevSkip)
+        MphRead.Rendering.LayeredDraw<MphRead.RenderItem>.DevSkip = MphRecomp.Config.RecompSettings.PublicBuild ? null : args.Get("layerskip");
         var layout = args.Get("layout") == "reference" ? ControlLayout.Reference : ControlLayout.Prime;
         Hunter hunter = Enum.TryParse(args.Get("hunter"), out Hunter h) ? h : Hunter.Samus;
         string gunsRoot = Path.Combine(dataDir, "guns");
@@ -50,9 +62,12 @@ internal sealed partial class CampaignRenderer
         // explicit arg (cheap: a small file load, no GL work until the next draw); see ReloadGunFromSettings
         var renderer = new CampaignRenderer(filesDir, room, layout, hunter, gunDir, gunsRoot, settingsPath);
         renderer.PlayAs(args.Get("character"), args.Get("skin"));
+        // colour <0-7>: the file's colour (the file select's colour box, CampaignSaveFile.Colour)
+        if (Int32.TryParse(args.Get("colour"), out int colour)) renderer.PlayColour(colour);
         // Start: the recomp's pause menu (resume / recomp settings / mod settings / quit to main menu), the same settings
         // file and mods folder as the front end; L3 + R3 together: the gun-adjust pause
         renderer.PauseMenu = new PauseOverlay(settingsPath, Path.Combine(dataDir, "mods"));
+        renderer.PauseMenu.Arena = () => renderer._matchSettings?.Arena; // (9.2 F: a custom map's pause has MAP INFO)
         renderer.SettingsPath = settingsPath; // CampaignAudio.cs: RecompSettings.Music
         renderer.ReloadAimFromSettings();
         renderer.PauseMenu.Resumed += () => { renderer.ReloadGunFromSettings(); renderer.ReloadTrooperFromSettings(); renderer.ReloadSyluxFromSettings(); renderer.ReloadAimFromSettings(); };
@@ -76,6 +91,12 @@ internal sealed partial class CampaignRenderer
         // (the pause's CAMPAIGN TROOPER TYPE shows with a Trooper file: the front end's saves, and this campaign's own)
         renderer.PauseMenu.SavesDir = hardMode ? Path.Combine(dataDir, "saves", "hardmode") : Path.Combine(dataDir, "saves");
         renderer.PauseMenu.CampaignPlays = renderer.PlayingCharacter; // (owner 2026-11-09: only on his own file)
+        // FILE COLOUR (owner 2026-12-03 "can the user adjust color or skin at at any time? just not hunter?"): changed live
+        // in the pause menu (MatchSkins.ChangeColour), written to the file on resume (CampaignShip.SaveColour)
+        renderer.PauseMenu.CampaignColour = renderer.FileColour;
+        renderer.PauseMenu.CampaignColourSet = renderer.ChangeColour;
+        renderer.PauseMenu.CampaignWho = renderer.FileWho; // (HUNTER COLOUR's colour box, owner 2026-12-07)
+        renderer.PauseMenu.Resumed += renderer.SaveColour;
         renderer.ConfigureEnemyPlacer(enemyPlace);
         // loadout all (dev launcher "Boss fights"): a fresh story with every weapon, full ammo and 799 energy, and nothing
         // saved (the ship's save prompt would otherwise write slot 1, the player's file A). Both are dev-only: a public

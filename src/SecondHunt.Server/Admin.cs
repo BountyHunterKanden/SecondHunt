@@ -12,7 +12,7 @@ namespace SecondHunt.Server
     //   SecondHuntServer admin [--db secondhunt.db] [--words words.txt] <command> ...
     // It works on the database file, so nothing is exposed on the network. A new ban kicks the player within 15 s (the
     // running server checks every 15 s); a new chat mute or a word-list edit is used at once / within 20 s.
-    public static class Admin
+    public static partial class Admin
     {
         public static int Run(string[] args, TextWriter output)
         {
@@ -43,10 +43,18 @@ namespace SecondHunt.Server
             {
                 return Drain(db, rest, output);
             }
+            if (rest[0] is "block-map" or "unblock-map" or "blocked-maps")
+            {
+                return MapBlocks(BlockedMapsPath(db), rest, output); // (0.11.3: HubMapBlocks.cs)
+            }
             WordFilter.Load(words ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(db)) ?? ".", "words.txt"));
             using var store = new Store(db);
             try
             {
+                if (rest[0] is "maps" or "map" or "takedown" or "takedowns")
+                {
+                    return MapCommand(store, db, rest, output); // (0.13.0: the map list, HubMaps.cs)
+                }
                 return Command(store, rest, output);
             }
             catch (OnlineException ex)
@@ -75,6 +83,16 @@ namespace SecondHunt.Server
                               Find Game search, no new lobbies / searches / joins / served games; started matches play on
                               until they end or secs pass (default 600), then /v1/health ends in ""drained"". exit = the
                               server stops by itself once drained (systemd starts the binary in place). drain off calls it off
+  block-map <token|id> [note]  take a custom map down after a report (docs/MAP_EDITOR.md 9.2 D): lobbies on it are refused
+                              at once, apps drop it from their lists and replays at their next login (blocked_maps.txt)
+  unblock-map <token|id>      put it back
+  blocked-maps                the maps taken down
+  maps [words]                the map list (0.13.0, docs/MAP_EDITOR.md 9.3): listed maps, newest first, with their reports
+  map <token|id>              one map: its card, versions, uploader and the reports on it
+  takedown <report id|token|id> [note]   take a map down after a report: off the list, files deleted, its map id, tokens
+                              and texture pack on the takedown list (apps online hear within 20 s), its reports resolved;
+                              an uploader with 3 maps taken down can't upload any more (ban them for more)
+  takedowns                   the maps taken down so far
 <who> is a friend code (12 digits) or NAME#0421.";
 
         // the drain file: next to the database, so the running server sees it (Hub.Draining) without a network command
@@ -163,8 +181,10 @@ namespace SecondHunt.Server
                 Store.ReportRow r = (a.Count > 1 && Int64.TryParse(a[1], out long id) ? store.Report(id) : null)
                     ?? throw new OnlineException("not_found", "no such report (show <id>)");
                 Store.Player? target = store.Get(r.Target);
-                o.WriteLine($"report #{r.Id}: {r.Reason} against {r.TargetName} ({r.Target}), {When(r.At)}");
-                o.WriteLine(target == null ? "  the player has deleted their profile" : $"  now called {OnlineNames.Display(target.Name, target.Tag)}, {store.Matches(r.Target)} matches played");
+                bool map = r.Target.StartsWith(Store.MapTargetPrefix, StringComparison.Ordinal); // (0.13.0: a map report)
+                o.WriteLine($"report #{r.Id}: {r.Reason} against {(map ? "the map " : "")}{r.TargetName} ({r.Target}), {When(r.At)}");
+                o.WriteLine(map ? $"  take it down with: takedown {r.Id} [note]   (or dismiss / resolve)"
+                    : target == null ? "  the player has deleted their profile" : $"  now called {OnlineNames.Display(target.Name, target.Tag)}, {store.Matches(r.Target)} matches played");
                 o.WriteLine(r.Handled ? $"  handled{(r.Note != null ? ": " + r.Note : "")}" : "  open");
                 o.WriteLine(r.Evidence ?? "  (no chat text with this report)");
                 var others = store.ReportsAgainst(r.Target).Where(x => x.Id != r.Id).ToList();
@@ -197,6 +217,7 @@ namespace SecondHunt.Server
                     + $" ({Devices(store.BanDeviceCount(p.Code))})");
                 var reports = store.ReportsAgainst(p.Code);
                 o.WriteLine($"  reports against: {reports.Count}" + (reports.Count > 0 ? " (" + Join(reports.Take(8).Select(x => $"#{x.Id} {x.Reason}{(x.Handled ? " handled" : "")}")) + ")" : ""));
+                o.WriteLine($"  maps on the list: {store.MapsListedBy(p.Code)}, taken down: {store.TakedownsOf(p.Code)}"); // (0.13.0)
                 return 0;
             }
             case "ban":

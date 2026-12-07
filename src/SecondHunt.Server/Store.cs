@@ -58,6 +58,8 @@ namespace SecondHunt.Server
             CreateReplayTables(); // (0.9.0: shared replays, StoreReplays.cs)
             CreateStatsTables(); // (0.10.0: the Gaming Hub, StoreStats.cs)
             CreateCloudTables(); // (0.11.0: CLOUD SAVE, StoreCloud.cs)
+            CreateMapTables(); // (0.13.0: the map list, StoreMaps.cs)
+            CreateRankTables(); // (0.13.0: the rank owned by the server, StoreRank.cs; after the stats tables)
             int merged = SeparateFriendsAndRivals();
             if (merged > 0)
             {
@@ -338,6 +340,10 @@ namespace SecondHunt.Server
         public const int MaxReportsPerDay = 10;
 
         public bool AddReport(string reporter, Player target, string reason, string? evidence = null)
+            => AddReportRow(reporter, target.Code, OnlineNames.Display(target.Name, target.Tag), reason, evidence);
+
+        // (0.13.0: a map report's target is "map:<map id>", StoreMaps.cs; the same daily cap and repeat check as players')
+        private bool AddReportRow(string reporter, string target, string targetName, string reason, string? evidence)
         {
             lock (_lock)
             {
@@ -351,13 +357,13 @@ namespace SecondHunt.Server
                     }
                 }
                 using var check = Command("SELECT COUNT(*) FROM reports WHERE reporter = $r AND target = $t AND reason = $w AND at > $since",
-                    new (string, object?)[] { ("$r", reporter), ("$t", target.Code), ("$w", reason), ("$since", now - 86400) });
+                    new (string, object?)[] { ("$r", reporter), ("$t", target), ("$w", reason), ("$since", now - 86400) });
                 if (Convert.ToInt64(check.ExecuteScalar()) > 0)
                 {
                     return false;
                 }
                 Exec("INSERT INTO reports(reporter, target, reason, target_name, at, evidence) VALUES($r, $t, $w, $n, $a, $e)",
-                    ("$r", reporter), ("$t", target.Code), ("$w", reason), ("$n", OnlineNames.Display(target.Name, target.Tag)), ("$a", now),
+                    ("$r", reporter), ("$t", target), ("$w", reason), ("$n", targetName), ("$a", now),
                     ("$e", evidence));
                 return true;
             }
@@ -653,6 +659,10 @@ namespace SecondHunt.Server
                 Exec("DELETE FROM records WHERE a = $c OR b = $c", ("$c", code));
                 Exec("DELETE FROM stats WHERE code = $c", ("$c", code)); // (the Gaming Hub: boards, shares, STATS)
                 Exec("DELETE FROM profiles WHERE code = $c", ("$c", code)); // (CLOUD SAVE: the sealed copy goes with the profile)
+                Exec("DELETE FROM rank_own WHERE code = $c", ("$c", code)); // (0.13.1: StoreRank.cs)
+                Exec("DELETE FROM rank_taken WHERE code = $c", ("$c", code));
+                Exec("DELETE FROM maps WHERE uploader = $c", ("$c", code)); // (0.13.0 map list: off the list; HubMaps.PurgeMaps deletes the files; map_takedowns stay, like bans)
+                Exec("DELETE FROM map_uploads WHERE uploader = $c", ("$c", code));
                 Exec("DELETE FROM players WHERE code = $c", ("$c", code));
             }
         }

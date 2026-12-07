@@ -920,8 +920,13 @@ namespace MphRead.Entities
         public Matrix4 HostSteadyView;
         public bool HostShakeViews; // false: both are ViewMatrix
         public static bool HostHoldShake = true; // false: never (the host turns the held shake off: the view shakes as it did)
-        public Matrix4 DrawView => HostShakeViews ? HostDrawView : ViewMatrix;
+        public static bool HostNoShake; // the player's SCREEN SHAKE setting off: the view is drawn without any shake (draw only)
+        public Matrix4 DrawView => HostNoShake ? UnshakenView : HostShakeViews ? HostDrawView : ViewMatrix;
         public Matrix4 SteadyView => HostShakeViews ? HostSteadyView : ViewMatrix;
+        // the view without the shake whatever the host's switches (sim: third-person true aim's camera, PlayerHostAim.cs;
+        // owner 2026-12-04: the gun twitched every step in third person while charged, as the shaken view came and went)
+        private bool _shaken;
+        public Matrix4 UnshakenView => _shaken ? HostSteadyView : ViewMatrix;
         private Vector3 _heldShake;
         private Vector3 _heldTarget;
         private bool _holdShake;
@@ -976,7 +981,8 @@ namespace MphRead.Entities
             Field54 = -Field48;
             ViewMatrix = Matrix4.LookAt(Position, viewTarget, camUp);
             TrueUp = camUp;
-            HostShakeViews = (rolled || _holdShake) && HostHoldShake;
+            _shaken = rolled || _holdShake;
+            HostShakeViews = _shaken && HostHoldShake;
             if (rolled)
             {
                 _heldShake = viewTarget - aimTarget;

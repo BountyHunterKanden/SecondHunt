@@ -553,7 +553,7 @@ namespace MphRecomp.Frontend
                             Import.Popup?.Inform("no friends online right now.\n\nadd friends from all friends.");
                             return;
                         }
-                        string names = string.Join("\n", who.Take(4).Select(c => StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant()))
+                        string names = string.Join("\n", who.Take(4).Select(c => StreamerPrivacy.Display(c.Name, c.Tag)))
                             + (who.Count > 4 ? $"\n+{who.Count - 4} more" : "");
                         Import.Popup?.Ask($"invite them to your party?\n\n{names}", yes =>
                         {
@@ -589,7 +589,7 @@ namespace MphRecomp.Frontend
             if (_joining || _creating || _finding || _hosting != null || _joined != null || Import.Popup == null) return;
             OnlineClient? client = _client;
             if (client == null) return;
-            string from = StreamerPrivacy.Display(invite.From.Name, invite.From.Tag).ToLowerInvariant();
+            string from = StreamerPrivacy.Display(invite.From.Name, invite.From.Tag);
             Import.Popup.Ask($"{from} invites you to their party.\n\nsearch together?", yes =>
             {
                 if (!yes || _client != client) return;
@@ -728,7 +728,7 @@ namespace MphRecomp.Frontend
         {
             int tag = _fiTitle;
             if (MeCard is PlayerCard me && me.Code.Length > 0)
-                TextS(StreamerPrivacy.Display(me.Name, me.Tag).ToLowerInvariant(), Mx(1850), My(52), 1, Cyan, tag, SizeM);
+                TextS(StreamerPrivacy.Display(me.Name, me.Tag), Mx(1850), My(52), 1, Cyan, tag, SizeM);
             float alpha = _finding ? 0.4f : 1;
             TextS("modes", Mx(130), My(FindRowY(0)) - (Mw(ChipH) - 8 * SizeM) / 2, 0, Pale, _fiChip[0], SizeM, alpha);
             for (int k = 0; k < FindChips; k++) FindChip(k, glows, alpha);
@@ -777,7 +777,7 @@ namespace MphRecomp.Frontend
                     PlayerCard p = _party.Members[r];
                     float y = 262 + 112 * r;
                     Seat(p, Mx(1330), My(y + 6), Mw(90), side);
-                    TextS(Fit(StreamerPrivacy.Display(p.Name, p.Tag).ToLowerInvariant(), 16), Mx(1440), My(y + 14), 0, White, side, SizeM);
+                    TextS(FitWidth(StreamerPrivacy.Display(p.Name, p.Tag), Mw(390), SizeM), Mx(1440), My(y + 14), 0, White, side, SizeM);
                     TextS(p.Code == _party.Leader ? "leader" : p.Code == MeCard?.Code ? "you" : "member", Mx(1440), My(y + 58), 0, Orange, side, SizeX);
                 }
             }
@@ -856,7 +856,7 @@ namespace MphRecomp.Frontend
                 int row = i / 4, col = i % 4, inRow = row == 0 ? perRow : np - 4;
                 float x = 960 - inRow * 420 / 2f + col * 420 + 20, y = twoRows ? 612 + row * 84 : 640, size = twoRows ? 72 : 90;
                 Seat(p, Mx(x), My(y), Mw(size), tag);
-                TextS(Fit(StreamerPrivacy.Display(p.Name, p.Tag).ToLowerInvariant(), 14), Mx(x + size + 14), My(y + (twoRows ? 6 : 12)), 0, White, tag, SizeM);
+                TextS(FitWidth(StreamerPrivacy.Display(p.Name, p.Tag), Mw(386 - size), SizeM), Mx(x + size + 14), My(y + (twoRows ? 6 : 12)), 0, White, tag, SizeM);
                 bool host = f.HostCard?.Code == p.Code;
                 string what = host ? "host" : p.Code == MeCard?.Code ? "you" : p.Friend ? "friend" : ShowRivals && p.Rival ? "rival" : "";
                 TextS(what, Mx(x + size + 14), My(y + (twoRows ? 44 : 56)), 0, host ? Orange : Pale, tag, SizeX);
@@ -870,7 +870,7 @@ namespace MphRecomp.Frontend
             }
             else
             {
-                string host = f.HostCard is PlayerCard h ? StreamerPrivacy.Display(h.Name, h.Tag).ToLowerInvariant() : "a player";
+                string host = f.HostCard is PlayerCard h ? StreamerPrivacy.Display(h.Name, h.Tag) : "a player";
                 first = f.State == FindState.Host ? "you host this match." : $"{host} hosts this match.";
                 second = f.State == FindState.Host ? "opening the game..." : "waiting for the game to open...";
             }

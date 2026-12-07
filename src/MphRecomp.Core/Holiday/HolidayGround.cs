@@ -35,9 +35,33 @@ namespace MphRecomp.Holiday
     // loading before the snow does"). A room whose own floors are already snow (Fault Line, Phendrana Shorelines) gets none.
     public static class HolidayGround
     {
-        const int Version = 10; // bump when the shape changes: the old cache files are then left unread (9: DrawsSky; 10: no
-                                // collision ceilings in imported arenas, HolidaySnow.CeilingSource)
+        const int Version = 26; // (26: a ceiling hole whose walls rise past the ceiling by its narrow width or more is a roofed light well, HolidaySnow.CloseWells, owner 12-03 Helm Room "solid ceiling"; 25: an edge corner open on two sides (a drop and a drop or wall) reaches out along each side's axis to the floor's edge, and a wedge the floor runs on into between two edge corners gets a triangle out to it, owner 12-06 Elder Passage stop 10; 24: no parting at the riser at a steep slope's top, owner 12-06 Harvester stop 6 "better but not there"; 23: a bare steep strip mostly ringed by snow snowed (FillSteepBands), owner 12-06 Harvester stop 6; 22: snow kept under a low tilted panel, under it over its whole footprint, owner 12-06; 21: what the ramp cut left alone dropped, owner 12-06; 20: none under a ramp's low end, owner 12-06; 19: snow never through the surface over it, owner 12-06; 18: faint covered islands dropped, DropFaintIslands, owner 12-06; 17: no snow in front of a door under cover, DoorClear, owner 12-06; 16: walk #11 fixes, owner 12-05: under-roof edges solid or none, ramp face merge, edge snap, lifts, Celestial ramp lights; 13: lights, glass and decal floors get snow; 14: small bare specks filled, FillSpecks; 15: doors shut, DoorWalls; owner 12-03) bump when the shape changes: the old cache files are then left unread (9: DrawsSky; 10: no
+                                // collision ceilings in imported arenas, HolidaySnow.CeilingSource; 11: only gaps framed by
+                                // drawn see-through glass are panes, HolidaySnow.FillCeilings; 12: the owner's 12-01 list:
+                                // straight thin-out lines, none on lava/acid, glass floors under sky)
         const string SnowRoom = "UNIT4_RM5"; // Fault Line
+        // the see-through glass floors snow lies on, by arena and material: glass is left out of the floors (Gather), but
+        // these, out under the sky, stayed bare (owner 2026-12-01: Celestial Gateway's glass under its ceiling's holes,
+        // VDO Gateway's and Harvester's glass floors under open sky). Only these: the owner's list, nothing else changes
+        static readonly Dictionary<string, string[]> GlassFloors = new()
+        {
+            // green_wall_scan: the campaign room's light strips on the ramp before Samus's ship, animated (Gather leaves
+            // animated surfaces out) though nothing about them moves the snow (owner 2026-12-05, walk #11: "the light
+            // pannels on the ramp in front of samuss ship still dont have snow on them"). Only in this arena's rooms
+            ["Celestial Gateway"] = new[] { "met_grating", "green_wall_scan" },
+            ["VDO Gateway"] = new[] { "Ice" },
+            ["Harvester"] = new[] { "lambert26", "lambert45" },
+        };
+        // the arenas whose sheltered floors see the sky only over the room's top, not out through its side (Shape): VDO
+        // Gateway's corridor got small piles against its window wall under no sky (owner 2026-12-01). Only these: elsewhere
+        // a slanted ray out the side still counts, as the owner likes it
+        static readonly HashSet<string> SealedSides = new() { "VDO Gateway" };
+        const float RampOver = 2; // a sloped surface less than this over a covered floor: no snow under it (Shape)
+        const float RampPanel = 0.85f; // flatter than this (normal.y), a low tilted panel, not a ramp: snow stays under it, kept under it (Shape)
+        // the arenas whose covered snow stops under a ramp's low end (Shape): VDO Gateway's sheet showed through its ramps
+        // (owner 2026-12-06). Only these: elsewhere (Thermal Vast's slanted overhangs, owner 12-04 "it all should be
+        // there") the snow under a low sloped surface stays
+        static readonly HashSet<string> RampEnds = new() { "VDO Gateway" };
         const string SnowMaterial = "lambert_Snow";
         const string ShorelinesRoom = "PRIME PHENDRANA SHORELINES"; // all snow already (its mesh is the snow)
         const float Flat = 0.6f; // the floor's normal at least this upright
@@ -54,12 +78,19 @@ namespace MphRecomp.Holiday
         // nothing drawn above at all: open sky. Any height counts as cover, as for the falling snow (HolidaySnow.Map): a cave
         // roof 50 units up left all of Monitor Station open at the old 40 (owner 2026-11-21)
         const float Open = 1e6f;
+        const float RiserSlope = 0.85f; // an open slope (normal.y under this) up to a small riser: the sheet runs on over the riser (Shape)
+        const float SteepBand = 0.67f; // a bare strip of slope steeper than this (normal.y), snow on half its rim or more: snowed (FillSteepBands)
         const float Thin = 0.03f; // thinner than this: no snow (its edge cut along where the depth reaches it)
         static readonly Vector3 Shorelines = new Vector3(194, 205, 205); // Phendrana Shorelines' snow, its texture's average
 
         static Scene? _scene;
         static int _roomId = -1;
         static ModelInstance? _cover;
+        static ModelInstance? _platformCover; // the snow on Monitor Station's sinking platform (BuildPlatform)
+        static Prime1PlatformEntity? _platform;
+        // the lifts' snow (BuildLifts): each lift's cover, the lift, and the move from where its cover was built
+        static readonly List<(ModelInstance Cover, PlatformEntity Lift, Matrix4 FromRest)> _lifts = new();
+        static readonly List<(ModelInstance Overlay, Matrix4 Move)> _liftMoves = new();
         static bool _built;
 
         // what the build reads: the floors the snow may lie on, everything drawn (what shelters it), and the snow's material
@@ -73,6 +104,10 @@ namespace MphRecomp.Holiday
             public readonly List<(Vector3 A, Vector3 B, Vector3 C)> Floors = new(), Solids = new();
             public int RoomId;
             public HolidaySnow.RoofMap Map = null!; // where the room sees the sky (HolidaySnow.BuildMap)
+            public List<(Vector3 A, Vector3 B, Vector3 C, float Deep)> Hazards = new(); // lava and acid (Hazards)
+            public bool SealedSides; // SealedSides
+            public bool RampEnds; // RampEnds
+            public List<(Vector3 Pos, Vector3 Out, Vector3 Right, float Height)> Doors = new(); // each door's opening (DoorWalls)
         }
 
         // RoomEntity.HostOverlay: the cover for the room being drawn
@@ -81,17 +116,44 @@ namespace MphRecomp.Holiday
             return HolidaySnow.Enabled && _cover != null && _scene != null && _scene.RoomId == _roomId ? _cover : null;
         }
 
+        // RoomEntity.HostMovingOverlay: the platform's snow, moved with it (Prime1PlatformEntity.Model: rest place to now)
+        static (ModelInstance, Matrix4)? MovingOverlay(RoomEntity room)
+        {
+            return HolidaySnow.Enabled && _platformCover != null && _platform != null && _scene != null && _scene.RoomId == _roomId
+                ? (_platformCover, _platform.Model) : null;
+        }
+
+        // RoomEntity.HostMovingOverlays: each lift's snow, moved with it
+        static IReadOnlyList<(ModelInstance Overlay, Matrix4 Move)>? MovingOverlays(RoomEntity room)
+        {
+            if (!HolidaySnow.Enabled || _lifts.Count == 0 || _scene == null || _scene.RoomId != _roomId)
+            {
+                return null;
+            }
+            _liftMoves.Clear();
+            foreach ((ModelInstance cover, PlatformEntity lift, Matrix4 fromRest) in _lifts)
+            {
+                _liftMoves.Add((cover, fromRest * lift.Transform));
+            }
+            return _liftMoves;
+        }
+
         // from HolidaySnow.Frame (early: the snow HolidaySnow.PrepareEarly made alongside the room's load)
         public static void Frame(Scene scene) => Frame(scene, null);
 
         internal static void Frame(Scene scene, Early? early)
         {
             RoomEntity.HostOverlay = Overlay;
+            RoomEntity.HostMovingOverlay = MovingOverlay;
+            RoomEntity.HostMovingOverlays = MovingOverlays;
             if (scene != _scene || scene.RoomId != _roomId)
             {
                 _scene = scene;
                 _roomId = scene.RoomId;
                 _cover = null;
+                _platformCover = null;
+                _platform = null;
+                _lifts.Clear();
                 _built = false;
             }
             if (_built)
@@ -149,6 +211,201 @@ namespace MphRecomp.Holiday
             Console.WriteLine($"Holiday ground snow: room {src.RoomId}, {triangles} triangles, "
                 + $"{(ahead ? "read ahead" : cached ? "read from the cache" : "built")} in {sw.ElapsedMilliseconds} ms (reading the room {read} ms, key {hashed - read},"
                 + $" wait {waited - hashed}, {(cached ? "cache" : "build")} {got - waited}, model {made - got}, scene {sw.ElapsedMilliseconds - made})");
+            BuildPlatform(scene, src);
+            BuildLifts(scene, src);
+        }
+
+        // Monitor Station's sinking platform (Prime1Platform.cs) is out of the room's collision and drawing, so the room's
+        // snow leaves it bare (owner 2026-12-01: the platform needs snow once it is ported). Its top gets snow of its own,
+        // shaped as the room's is (the room's shelter and sky), built at its rest place and drawn moved with it. Its own
+        // small cache file (platform<room>_..., kept apart from the room's one-file-per-room lookups)
+        static void BuildPlatform(Scene scene, Source src)
+        {
+            Prime1PlatformEntity? pf = null;
+            foreach (EntityBase e in scene.Entities)
+            {
+                if (e is Prime1PlatformEntity p)
+                {
+                    pf = p;
+                    break;
+                }
+            }
+            float[] t = pf?.Spot.Tris ?? Array.Empty<float>();
+            if (pf == null || t.Length < 9)
+            {
+                return;
+            }
+            var sw = Stopwatch.StartNew();
+            var ps = new Source { Room = src.Room, Snow = src.Snow, Mat = src.Mat, Tex = src.Tex, Scale = src.Scale, Shade = src.Shade,
+                Tint = src.Tint, RoomId = src.RoomId, Map = src.Map, Hazards = src.Hazards, SealedSides = src.SealedSides };
+            ps.Solids.AddRange(src.Solids);
+            for (int o = 0; o + 9 <= t.Length; o += 9)
+            {
+                var a = new Vector3(t[o], t[o + 1], t[o + 2]);
+                var b = new Vector3(t[o + 3], t[o + 4], t[o + 5]);
+                var c = new Vector3(t[o + 6], t[o + 7], t[o + 8]);
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared < 1e-8f)
+                {
+                    continue;
+                }
+                ps.Solids.Add((a, b, c));
+                n.Normalize();
+                if (MathF.Abs(n.Y) >= Flat)
+                {
+                    ps.Floors.Add(n.Y > 0 ? (a, b, c) : (a, c, b)); // either winding: its top, facing up
+                }
+            }
+            if (ps.Floors.Count == 0)
+            {
+                return;
+            }
+            string path = Path.Combine(CacheDir, "platform" + Path.GetFileName(CachePath(ps)));
+            List<RenderInstruction>? list = Load(path, out int triangles);
+            bool cached = list != null;
+            if (list == null)
+            {
+                list = Shape(ps, out triangles);
+                Save(path, ps.RoomId, list, triangles);
+            }
+            if (triangles > 0)
+            {
+                Model model = ToModel(ps, list);
+                scene.LoadModel(model, isRoom: true);
+                _platformCover = new ModelInstance(model);
+                _platform = pf;
+            }
+            Console.WriteLine($"Holiday ground snow: room {src.RoomId}'s sinking platform, {triangles} triangles, {(cached ? "read from the cache" : "built")} in {sw.ElapsedMilliseconds} ms");
+        }
+
+        // lifts (MPH platforms) that are out of the room's drawing and collision, as Monitor Station's platform: the room's
+        // snow lay on the floor under them and none on their tops (owner 2026-12-05, walk #11, campaign Celestial Gateway:
+        // "the elevators/lifts to the left and right of her ship dont have snow on them either and they probably shouldnt
+        // have snow under them"). By platform model: its box in its own space (its collision's bounds, MphRead -holidaydump)
+        static readonly Dictionary<string, (Vector3 Min, Vector3 Max)> LiftBoxes = new()
+        {
+            ["unit2_land_elev"] = (new Vector3(-3.5f, -1.45f, -3.94f), new Vector3(3.5f, 0, 3.5f)),
+        };
+
+        static void AddBox(List<(Vector3 A, Vector3 B, Vector3 C)> tris, (Vector3 Min, Vector3 Max) box, Matrix4 place, bool topOnly = false)
+        {
+            Vector3 P(float x, float y, float z) => Vector3.TransformPosition(new Vector3(x, y, z), place);
+            Vector3 lo = box.Min, hi = box.Max;
+            Vector3 a = P(lo.X, hi.Y, lo.Z), b = P(hi.X, hi.Y, lo.Z), c = P(hi.X, hi.Y, hi.Z), d = P(lo.X, hi.Y, hi.Z);
+            tris.Add((a, d, c)); // the top, facing up (x right, z toward)
+            tris.Add((a, c, b));
+            if (topOnly)
+            {
+                return;
+            }
+            Vector3 e = P(lo.X, lo.Y, lo.Z), f = P(hi.X, lo.Y, lo.Z), g = P(hi.X, lo.Y, hi.Z), h = P(lo.X, lo.Y, hi.Z);
+            tris.Add((e, f, g)); // the bottom
+            tris.Add((e, g, h));
+            foreach ((Vector3 p, Vector3 q, Vector3 r, Vector3 t) in new[] { (e, f, b, a), (f, g, c, b), (g, h, d, c), (h, e, a, d) })
+            {
+                tris.Add((p, q, r));
+                tris.Add((p, r, t));
+            }
+        }
+
+        // where each lift rests (the room's entity file: the same for the background build and the room being played)
+        static List<(Vector3 A, Vector3 B, Vector3 C)> LiftSolids(RoomMetadata? meta)
+        {
+            var tris = new List<(Vector3 A, Vector3 B, Vector3 C)>();
+            if (meta?.EntityPath is not string path)
+            {
+                return tris;
+            }
+            IReadOnlyList<Entity> entities;
+            try
+            {
+                entities = Read.GetEntities(path, -1, meta.FirstHunt);
+            }
+            catch (Exception ex) when (ex is IOException or ProgramException or ArgumentException)
+            {
+                return tris;
+            }
+            foreach (Entity e in entities)
+            {
+                if (e is Entity<PlatformEntityData> p && Metadata.GetPlatformById((int)p.Data.ModelId)?.Name is string name
+                    && LiftBoxes.TryGetValue(name, out var box))
+                {
+                    Vector3 up = e.UpVector.LengthSquared > 1e-6f ? e.UpVector.Normalized() : Vector3.UnitY;
+                    Matrix4 place = EntityBase.GetTransformMatrix(e.FacingVector, up);
+                    place.Row3.Xyz = e.Position;
+                    AddBox(tris, box, place);
+                }
+            }
+            return tris;
+        }
+
+        // each lift's top: snow of its own, shaped as the room's is, built where the lift is now (at rest, the room just
+        // loaded) and drawn moved with it. Its own small cache file (lift<n><room>_...)
+        static void BuildLifts(Scene scene, Source src)
+        {
+            int k = 0;
+            foreach (EntityBase e in scene.Entities)
+            {
+                if (e is not PlatformEntity pf || Metadata.GetPlatformById((int)pf.Data.ModelId)?.Name is not string name
+                    || !LiftBoxes.TryGetValue(name, out var box))
+                {
+                    continue;
+                }
+                var sw = Stopwatch.StartNew();
+                Matrix4 rest = pf.Transform;
+                var ls = new Source { Room = src.Room, Snow = src.Snow, Mat = src.Mat, Tex = src.Tex, Scale = src.Scale, Shade = src.Shade,
+                    Tint = src.Tint, RoomId = src.RoomId, Map = src.Map, Hazards = src.Hazards, SealedSides = src.SealedSides };
+                ls.Solids.AddRange(src.Solids);
+                AddBox(ls.Floors, box, rest, topOnly: true);
+                AddBox(ls.Solids, box, rest);
+                string path = Path.Combine(CacheDir, $"lift{k++}" + Path.GetFileName(CachePath(ls)));
+                List<RenderInstruction>? list = Load(path, out int triangles);
+                bool cached = list != null;
+                if (list == null)
+                {
+                    list = Shape(ls, out triangles);
+                    Save(path, ls.RoomId, list, triangles);
+                }
+                if (triangles > 0)
+                {
+                    Model model = ToModel(ls, list);
+                    scene.LoadModel(model, isRoom: true);
+                    _lifts.Add((new ModelInstance(model), pf, rest.Inverted()));
+                }
+                Console.WriteLine($"Holiday ground snow: room {src.RoomId}'s lift {name}, {triangles} triangles, {(cached ? "read from the cache" : "built")} in {sw.ElapsedMilliseconds} ms");
+            }
+        }
+
+        // dev (Tools -holidaydump): one room's floors, the up-facing faces Gather left out, the shape's points and the snow,
+        // written as text for a top-down picture. Off unless the tool sets it
+        internal static System.IO.TextWriter? DumpTo;
+
+        internal static int DumpRoom(RoomMetadata meta, int mask, System.IO.TextWriter to)
+        {
+            HolidaySnow.RoofMap map = SkyMap(meta, mask, out Model room, out var glass, out var ceiling);
+            Model snow = Read.ReadRoomModelUncached(Metadata.GetRoomByName(SnowRoom).Item1!);
+            DumpTo = to;
+            try
+            {
+                to.WriteLine($"S {map.X0} {map.Z0} {map.Cell} {map.W} {map.H}");
+                for (int j = 0; j < map.H; j++)
+                {
+                    var row = new StringBuilder(map.W);
+                    for (int i = 0; i < map.W; i++) row.Append(map.Top[j * map.W + i] == HolidaySnow.NoRoof ? '_' : map.OpenAt(new Vector3(map.X0 + (i + 0.5f) * map.Cell, 1e5f, map.Z0 + (j + 0.5f) * map.Cell)) ? 'o' : '.');
+                    to.WriteLine("R " + row);
+                }
+                if (Gather(room, meta, meta.Id, snow, glass, ceiling, map) is not Source src)
+                {
+                    return 0;
+                }
+                foreach ((Vector3 a, Vector3 b, Vector3 c) in src.Floors) to.WriteLine(FormattableString.Invariant($"F {a.X} {a.Y} {a.Z} {b.X} {b.Y} {b.Z} {c.X} {c.Y} {c.Z}"));
+                Shape(src, out int triangles);
+                return triangles;
+            }
+            finally
+            {
+                DumpTo = null;
+            }
         }
 
         static Source? Gather(Scene scene)
@@ -192,7 +449,8 @@ namespace MphRecomp.Holiday
             {
                 return null;
             }
-            var src = new Source { Room = room, Snow = snow, Mat = snow.Materials[snowMat], Scale = room.Scale.X, RoomId = roomId, Map = map };
+            var src = new Source { Room = room, Snow = snow, Mat = snow.Materials[snowMat], Scale = room.Scale.X, RoomId = roomId, Map = map,
+                Hazards = map.Hazards };
             src.Tex = snow.Recolors[0].Textures[src.Mat.TextureId];
             src.Tint = Tint(snow, src.Mat);
             var animated = new HashSet<string>();
@@ -208,6 +466,9 @@ namespace MphRecomp.Holiday
             // an imported arena's stand-in (ArenaModelWriter) is all one untextured material, solid surfaces only (its
             // blended ones left out): every floor of it counts, else Main Quarry got no piles at all (owner 2026-11-20)
             bool standIn = meta != null && EchoesArena.IsEchoesRoom(meta.Name);
+            string[]? glassFloors = meta?.InGameName is string arena && GlassFloors.TryGetValue(arena, out string[]? panes) ? panes : null;
+            src.SealedSides = meta?.InGameName is string sealedArena && SealedSides.Contains(sealedArena);
+            src.RampEnds = meta?.InGameName is string rampArena && RampEnds.Contains(rampArena);
             foreach (Node node in room.Nodes)
             {
                 if (!HolidaySnow.Drawn(room, node))
@@ -224,9 +485,14 @@ namespace MphRecomp.Holiday
                     }
                     Material m = room.Materials[mesh.MaterialId];
                     // a floor the snow can lie on: solid, still, not lava or water
-                    bool floor = !(m.RenderMode != RenderMode.Normal || (m.TextureId == -1 && !standIn) || animated.Contains(m.Name)
-                        || Has(m.Name, "lava") || Has(m.Name, "water") || Has(m.Name, "acid")
-                        || Has(m.Name, "ice") || Has(m.Name, "glass") || Has(m.Name, "light") || Has(m.Name, "glow"));
+                    // Lights, glass and decals too (owner 2026-12-03: bare patches "on ground where nothing obvious is
+                    // preventing it or on cracks and crevaces or light or glass"): "light" in a name was mostly light GREY
+                    // floor tiles and trim (Celestial Gateway's light_grey1, light_square_grey), and see-through or decal
+                    // floors (met_grating, green_wall_scan) under open sky were left bare. Still none on liquids, ice,
+                    // animated or untextured surfaces
+                    bool floor = !((m.TextureId == -1 && !standIn) || animated.Contains(m.Name)
+                        || Has(m.Name, "lava") || Has(m.Name, "water") || Has(m.Name, "acid") || Has(m.Name, "ice"))
+                        || (glassFloors != null && glassFloors.Contains(m.Name) && m.TextureId != -1); // (the list's own: animated or not)
                     bool snowy = Has(m.Name, "snow");
                     float[] v = DsDisplayList.Decode(room, mesh, isRoom: true);
                     int s = DsDisplayList.Stride;
@@ -247,6 +513,7 @@ namespace MphRecomp.Holiday
                         n.Normalize();
                         if (!floor || n.Y < Flat)
                         {
+                            if (DumpTo != null && n.Y >= Flat) DumpTo.WriteLine(FormattableString.Invariant($"X {m.Name.Replace(' ', '_')}{(animated.Contains(m.Name) ? "(anim)" : "")} {a.X} {a.Y} {a.Z} {b.X} {b.Y} {b.Z} {c.X} {c.Y} {c.Z}"));
                             continue;
                         }
                         if (snowy)
@@ -282,6 +549,19 @@ namespace MphRecomp.Holiday
             // the ceiling the drawn room leaves out (HolidaySnow.FillCeilings: Incubation Vault's glass panes) shelters the
             // ground under it; no snow lies on it (it isn't drawn)
             src.Solids.AddRange(ceiling);
+            // the room's doors, shut: the next room isn't loaded with this one, so a sky ray out through a doorway ran into
+            // nothing and counted as open sky, and snow piled in front of doors under a solid roof (owner 2026-12-03, Helm
+            // Room: "snow by a door with no gap above ... a reoccuring bug across campaign"; "solid ceiling, same with the
+            // doors between helm room and celestial gateway"). Each door's opening (its portal, DoorEntity.SetUpPort) is a
+            // wall here, a little oversized
+            List<(Vector3 A, Vector3 B, Vector3 C)> doorWalls = DoorWalls(meta, src.Doors);
+            src.Solids.AddRange(doorWalls);
+            if (DumpTo != null)
+            {
+                for (int i = 0; i + 1 < doorWalls.Count; i += 2) DumpTo.WriteLine(FormattableString.Invariant($"D {doorWalls[i].A.X} {doorWalls[i].A.Y} {doorWalls[i].A.Z} {doorWalls[i].B.X} {doorWalls[i].B.Y} {doorWalls[i].B.Z} {doorWalls[i].C.Y}"));
+            }
+            // the lifts at rest: what's under one is sheltered (BuildLifts snows their tops)
+            src.Solids.AddRange(LiftSolids(meta));
             // a room that already has snow on its ground gets no piles anywhere (owner 2026-11-20: "levels that already
             // have snow on the ground do not need snow piles anywhere")
             if (src.Floors.Count == 0 || snowFloor > SnowFloorArea)
@@ -357,6 +637,12 @@ namespace MphRecomp.Holiday
             Add(src.Tex.Width); Add(src.Tex.Height);
             AddAll(src.Floors);
             AddAll(src.Solids);
+            Add(src.Hazards.Count);
+            Add(src.SealedSides ? 1 : 0);
+            foreach ((Vector3 a, Vector3 b, Vector3 c, float deep) in src.Hazards)
+            {
+                Add(a.X); Add(a.Y); Add(a.Z); Add(b.X); Add(b.Y); Add(b.Z); Add(c.X); Add(c.Y); Add(c.Z); Add(deep);
+            }
             return Path.Combine(CacheDir, $"{src.RoomId}_v{Version}_{h:x16}.bin");
         }
 
@@ -427,6 +713,11 @@ namespace MphRecomp.Holiday
             }
             Console.WriteLine($"Holiday ground snow: room {early.RoomId}, {early.Triangles} triangles, {early.How} beside the room load"
                 + $" in {early.GotMs} ms (reading the room {early.GatherMs}, {(early.How == "built" ? "build" : "cache")} {early.GotMs - early.GatherMs}), model + scene {sw.ElapsedMilliseconds} ms after it");
+            if (early.Src is Source platformSrc)
+            {
+                BuildPlatform(scene, platformSrc);
+                BuildLifts(scene, platformSrc);
+            }
             return true;
         }
 
@@ -486,6 +777,89 @@ namespace MphRecomp.Holiday
 
         // the pause menu closed again, or the menus' backdrop is live: what was read ahead goes
         public static void DropAhead() => _ahead = null;
+
+        // ---- which arenas the menus' backdrop can show at once (MenuArenaBackdrop.PickArena) ----
+        // An arena whose snow isn't saved in this Version builds it while the menus wait: the Odin's first launch after vc 817
+        // (Version 11) picked Alinos Landfall, built its ground snow in 1.9 s and froze the main menu ~0.6 s (2026-12-01,
+        // owner: "before this holiday snow change everything loaded in what felt like instantly why cant we achieve that
+        // again"). So the backdrop picks among the arenas whose snow is ready (in the index or saved, in its layers: Battle
+        // with 4 players, as ReadAhead), and with none ready (the first launch after an update, or ever) among the ones that
+        // get no ground snow at all (an older Version's index said so, or NoSnowHint), else any. The menus then start the
+        // background build (Prebuild), so the rest are ready by the next launch.
+
+        // the vanilla arenas the sky rule gives no ground snow in the backdrop's layers (indoors, or snow of their own): the
+        // pick when nothing is saved yet. Tools -holidaynosnowtest checks it against the rule (a stale name only costs a wait)
+        public static readonly string[] NoSnowHint =
+        {
+            "MP1 SANCTORUS", "MP5 FUEL SLUICE", "MP7 PROCESSOR CORE", "MP8 FIRE CONTROL", "MP9 CRYOCHASM", "MP11 BREAKTHROUGH",
+            "MP12 SIC TRANSIT", "CTF1 FAULT LINE - EXPANDED", "CTF1_FAULT LINE", "UNIT 4 ARCTERRA BASE", "Gorea Prison", "E3 FIRST HUNT",
+        };
+
+        // pool (arena names) narrowed to what shows at once; holiday: HOLIDAY MODE as the settings have it (the backdrop
+        // picks before it applies them)
+        public static List<string> BackdropChoices(List<string> pool, bool holiday, out string why)
+        {
+            why = "holiday off";
+            if (!holiday || CacheRoot == null || pool.Count == 0)
+            {
+                return pool;
+            }
+            var sw = Stopwatch.StartNew();
+            var ready = new List<string>();
+            var none = new List<string>();
+            try
+            {
+                string indexPath = Path.Combine(CacheDir, "prebuilt.txt");
+                string[] lines = File.Exists(indexPath) ? File.ReadAllLines(indexPath) : Array.Empty<string>();
+                string[] files = Directory.Exists(CacheDir)
+                    ? Directory.GetFiles(CacheDir, $"*_v{Version}_*.bin").Select(f => Path.GetFileName(f)!).ToArray() : Array.Empty<string>();
+                foreach (string name in pool)
+                {
+                    if (Metadata.GetRoomByName(name).Item1 is not RoomMetadata meta)
+                    {
+                        continue;
+                    }
+                    int mask = SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 4); // (CampaignHost.StartMenuBackdrop's layers)
+                    string key = $"{Version}|{meta.Name}|{mask}|{Stamp(meta)}\t";
+                    string? line = lines.LastOrDefault(l => l.StartsWith(key, StringComparison.Ordinal));
+                    bool isReady = line != null
+                        ? line.Length == key.Length || File.Exists(Path.Combine(CacheDir, line[key.Length..]))
+                        : files.Count(f => f.StartsWith($"{meta.Id}_v{Version}_", StringComparison.Ordinal)) == 1; // (as ReadAhead)
+                    if (isReady)
+                    {
+                        ready.Add(name);
+                        continue;
+                    }
+                    string any = $"|{meta.Name}|{mask}|";
+                    if (NoSnowHint.Contains(meta.Name) || lines.Any(l => l.EndsWith('\t') && l.Contains(any, StringComparison.Ordinal)))
+                    {
+                        none.Add(name);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                why = $"not checked ({ex.Message})";
+                return pool;
+            }
+            List<string> pick = ready.Count > 0 ? ready : none.Count > 0 ? none : pool;
+            why = $"{ready.Count} of {pool.Count} arenas' snow ready, {none.Count} more with none, picking from "
+                + $"{(ready.Count > 0 ? "the ready" : none.Count > 0 ? "the snowless" : "all")} ({sw.ElapsedMilliseconds} ms)";
+            return pick;
+        }
+
+        // Tools -holidaynosnowtest: meta gets no ground snow in the backdrop's layers (Battle with 4 players)
+        public static bool GetsNoSnow(RoomMetadata meta)
+        {
+            int mask = SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 4);
+            HolidaySnow.RoofMap map = SkyMap(meta, mask, out Model room, out var glass, out var ceiling);
+            Model? snow = _earlySnow;
+            if (snow == null && Metadata.GetRoomByName(SnowRoom).Item1 is RoomMetadata snowMeta)
+            {
+                _earlySnow = snow = Read.ReadRoomModelUncached(snowMeta);
+            }
+            return snow != null && Gather(room, meta, meta.Id, snow, glass, ceiling, map) == null;
+        }
 
         public static bool LastReadAhead { get; private set; } // (the last Build took its snow from ReadAhead: -holidaybackdroptest)
 
@@ -719,16 +1093,23 @@ namespace MphRecomp.Holiday
         // change as arenas register)
         static List<(RoomMetadata Meta, int Mask)> PrebuildRooms()
         {
+            // the menus' backdrop layers first (Battle with 4 players: BackdropChoices picks among the ready ones), then the
+            // campaign's rooms (a door's room load waits for one not built yet: HolidaySnow.WaitCrossing; owner 2026-12-07:
+            // "make sure all rooms load smoothly and instantly with snow"), then the arenas' other layers (a match builds a
+            // missing one during its lead-in)
             var rooms = new List<(RoomMetadata, int)>();
+            var later = new List<(RoomMetadata, int)>();
             foreach (RoomMetadata meta in MphRecomp.Multiplayer.MatchArenas.All)
             {
+                int backdrop = SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 4);
+                rooms.Add((meta, backdrop));
                 foreach (int mask in new[]
                 {
-                    SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 4), SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2),
+                    SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 2),
                     SceneSetup.GetNodeLayer(GameMode.Capture, meta.NodeLayer, 4), SceneSetup.GetNodeLayer(GameMode.Capture, meta.NodeLayer, 2),
                 }.Distinct())
                 {
-                    rooms.Add((meta, mask));
+                    if (mask != backdrop) later.Add((meta, mask));
                 }
             }
             foreach (RoomMetadata meta in Metadata.RoomList)
@@ -738,6 +1119,7 @@ namespace MphRecomp.Holiday
                     rooms.Add((meta, SceneSetup.GetNodeLayer(GameMode.SinglePlayer, meta.NodeLayer, 1)));
                 }
             }
+            rooms.AddRange(later);
             return rooms;
         }
 
@@ -767,7 +1149,9 @@ namespace MphRecomp.Holiday
                         {
                             break;
                         }
-                        while (Playing)
+                        // (and while an import runs: its bot navigation takes 6 of 8 cores, so both together starved the
+                        // menus, 15 frames 102-186 ms on the Odin 2026-12-06; Prebuild(again) follows the import)
+                        while (Playing || MphRecomp.Frontend.ImportGames.AnyRunning)
                         {
                             System.Threading.Thread.Sleep(1000);
                         }
@@ -837,9 +1221,70 @@ namespace MphRecomp.Holiday
             ceiling = new List<(Vector3 A, Vector3 B, Vector3 C)>();
             facing = new List<sbyte>();
             sky = new List<Vector3>();
-            tris = HolidaySnow.DrawnTris(room, glass, facing, sky);
-            return HolidaySnow.BuildMap(meta.Id, tris, facing, HolidaySnow.DrawsSky(meta, sky, info, Vector3.Zero),
-                HolidaySnow.CeilingSource(meta, info), Vector3.Zero, ceiling);
+            var walls = new List<(Vector3 Lo, Vector3 Hi)>();
+            tris = HolidaySnow.DrawnTris(room, glass, facing, sky, walls);
+            HolidaySnow.RoofMap map = HolidaySnow.BuildMap(meta.Id, tris, facing, HolidaySnow.DrawsSky(meta, sky, info, Vector3.Zero),
+                HolidaySnow.CeilingSource(meta, info), Vector3.Zero, ceiling, walls);
+            map.Hazards = Hazards(meta.Id, info, Vector3.Zero);
+            return map;
+        }
+
+        // ---- lava and acid: no snow lies on them (owner 2026-12-01: "no snow on the purple acid please", "lava should
+        // have no snow on it") ----
+
+        const float HazardDeep = 4; // a floor this far under a lava or acid face is in it (Monitor Station's lava floor
+                                    // stands over its drawn bed)
+
+        // an imported arena's Dark Water pools (EchoesArena.Info.Fluids: Shooting Gallery's purple acid), by room; its
+        // plain water is left as it is
+        static readonly Dictionary<int, (Vector3 Min, Vector3 Max, float Surface)[]> _pools = new();
+
+        // an arena registered (info) or gone (null), as EchoesMovement.SetRoom
+        internal static void SetRoom(int roomId, EchoesArena.Info? info)
+        {
+            lock (_pools)
+            {
+                var pools = (info?.Fluids ?? new()).Where(f => f.Kind == "darkwater")
+                    .Select(f => (new Vector3(f.Min[0], f.Min[1], f.Min[2]), new Vector3(f.Max[0], f.Max[1], f.Max[2]), f.Surface)).ToArray();
+                if (pools.Length == 0) _pools.Remove(roomId);
+                else _pools[roomId] = pools;
+            }
+        }
+
+        // the room's lava and acid: its up-facing collision faces of those terrains (Monitor Station's lava floor,
+        // Prime1Rooms.LavaFloor; an MPH room's own lava), and its Dark Water pools' tops
+        internal static List<(Vector3 A, Vector3 B, Vector3 C, float Deep)> Hazards(int roomId, MphCollisionInfo? info, Vector3 shift)
+        {
+            var res = new List<(Vector3 A, Vector3 B, Vector3 C, float Deep)>();
+            if (info != null)
+            {
+                foreach (CollisionData data in info.Data)
+                {
+                    if (data.Terrain is not (Terrain.Lava or Terrain.Acid) || info.Planes[data.PlaneIndex].Y < 0.5f)
+                    {
+                        continue;
+                    }
+                    Vector3 p0 = info.Points[info.PointIndices[data.PointStartIndex]] + shift;
+                    for (int q = 1; q + 1 < data.PointIndexCount; q++)
+                    {
+                        res.Add((p0, info.Points[info.PointIndices[data.PointStartIndex + q]] + shift,
+                            info.Points[info.PointIndices[data.PointStartIndex + q + 1]] + shift, HazardDeep));
+                    }
+                }
+            }
+            lock (_pools)
+            {
+                if (_pools.TryGetValue(roomId, out var pools))
+                {
+                    foreach ((Vector3 lo, Vector3 hi, float y) in pools)
+                    {
+                        float deep = y - lo.Y + 0.3f;
+                        res.Add((new Vector3(lo.X, y, lo.Z), new Vector3(hi.X, y, lo.Z), new Vector3(hi.X, y, hi.Z), deep));
+                        res.Add((new Vector3(lo.X, y, lo.Z), new Vector3(hi.X, y, hi.Z), new Vector3(lo.X, y, hi.Z), deep));
+                    }
+                }
+            }
+            return res;
         }
 
         // one room in one layer: its cache file's name ("" when it gets no snow)
@@ -1029,6 +1474,23 @@ namespace MphRecomp.Holiday
             }
             List<int>?[] floorCol = ByColumn(floors, false);
             List<int>?[] solidCol = ByColumn(src.Solids, true);
+            // lava and acid (Hazards): a floor at or under one gets no snow
+            var hazards = src.Hazards;
+            List<int>?[] hazardCol = ByColumn(hazards.Select(t => (t.A, t.B, t.C)).ToList(), false);
+            bool InHazard(float x, float z, float y)
+            {
+                if (Column(hazardCol, x, z) is { } here)
+                {
+                    foreach (int f in here)
+                    {
+                        if (YAt((hazards[f].A, hazards[f].B, hazards[f].C), x, z, out float hy) && y < hy + 0.3f && y > hy - hazards[f].Deep)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
 
             List<int>? Column(List<int>?[] byCol, float x, float z)
             {
@@ -1043,7 +1505,7 @@ namespace MphRecomp.Holiday
                 {
                     foreach (int f in here)
                     {
-                        if (YAt(floors[f], x, z, out float fy) && MathF.Abs(fy - y) < within)
+                        if (YAt(floors[f], x, z, out float fy) && MathF.Abs(fy - y) < within && !InHazard(x, z, fy))
                         {
                             return true;
                         }
@@ -1065,6 +1527,22 @@ namespace MphRecomp.Holiday
                 }
                 return best - y;
             }
+            // the surface at height y over (x, z): how flat it is (its normal's height, either side), 1 if none
+            float UpOver(float x, float z, float y)
+            {
+                if (Column(solidCol, x, z) is { } here)
+                {
+                    foreach (int f in here)
+                    {
+                        (Vector3 a, Vector3 b, Vector3 c) = src.Solids[f];
+                        if (YAt(src.Solids[f], x, z, out float sy) && MathF.Abs(sy - y) < 0.001f)
+                        {
+                            return MathF.Abs(Vector3.Cross(b - a, c - a).Normalized().Y);
+                        }
+                    }
+                }
+                return 1;
+            }
             float Below(float x, float z, float y)
             {
                 float best = float.MinValue;
@@ -1085,6 +1563,7 @@ namespace MphRecomp.Holiday
             var nodeUp = new List<float>(); // the floor's normal, how upright
             var colStart = new int[w * h + 1];
             var levels = new List<(float Y, float Up)>?[w * h];
+            int drowned = 0; // floor points under lava or acid, left bare
             for (int j = 0; j < h; j++)
             {
                 for (int i = 0; i < w; i++)
@@ -1099,6 +1578,11 @@ namespace MphRecomp.Holiday
                     {
                         if (YAt(floors[f], x, z, out float y))
                         {
+                            if (InHazard(x, z, y))
+                            {
+                                drowned++;
+                                continue;
+                            }
                             (Vector3 a, Vector3 b, Vector3 c) = floors[f];
                             heights.Add((y, MathF.Abs(Vector3.Cross(b - a, c - a).Normalized().Y)));
                         }
@@ -1106,9 +1590,12 @@ namespace MphRecomp.Holiday
                     heights.Sort((p, q) => p.Y.CompareTo(q.Y));
                     for (int k = heights.Count - 2; k >= 0; k--)
                     {
-                        if (heights[k + 1].Y - heights[k].Y < 0.12f)
+                        // (0.3: VDO Gateway's ramps are two sloped faces 0.24 apart, each got a sheet and the two cut out
+                        // in turn, a saw of teeth: owner 2026-12-04, walk #11, "patches on the ramps around the lowest floor
+                        // central area have these 'teeth'")
+                        if (heights[k + 1].Y - heights[k].Y < 0.3f)
                         {
-                            heights.RemoveAt(k); // the same floor twice (a shared edge, a double face): the upper one
+                            heights.RemoveAt(k); // the same floor twice (a shared edge, a double face, a trim): the upper one
                         }
                     }
                     levels[j * w + i] = heights.Count > 0 ? heights : null;
@@ -1274,10 +1761,14 @@ namespace MphRecomp.Holiday
             // or on an open side of the sheet how far the floor still goes
             // open: nothing over it, and its sky map cell sees the sky (the falling snow's own rule, HolidaySnow.SeesSky)
             var cover = new float[count];
+            var headroom = new float[count]; // the nearest surface over it at all (a ramp's underside just above), for the snow's top
             var open = new bool[count];
+            var overUp = new float[count]; // how flat the surface just over it is (1: flat), for a ramp's low end
             Parallel.For(0, count, cores ?? AllCores, n =>
             {
                 cover[n] = Above(nodeX[n], nodeZ[n], nodeY[n], 0.3f);
+                headroom[n] = Above(nodeX[n], nodeZ[n], nodeY[n], 0.02f);
+                overUp[n] = src.RampEnds ? UpOver(nodeX[n], nodeZ[n], nodeY[n] + headroom[n]) : 1;
                 open[n] = cover[n] > Open && src.Map.OpenAt(new Vector3(nodeX[n], nodeY[n], nodeZ[n]));
             });
             // no floor anywhere open to the sky: no snow, and none of the sky rays below (they cost Monitor Station's ~22 s
@@ -1288,11 +1779,33 @@ namespace MphRecomp.Holiday
                 return new List<RenderInstruction>();
             }
             long grid = sw.ElapsedMilliseconds;
+            // a slanted ray past the room's sky map sees sky only if it left the map over the room's top: snow falls only
+            // over the room's open cells (HolidaySnow.SeesSky), and one that went out sideways went through the room's side,
+            // a window frame or a gap in its outer wall (owner 2026-12-01, VDO Gateway: "small snow piles against a wall"
+            // under no sky; its corridor's window frames at the room's edge)
+            float roomTop = float.MinValue;
+            foreach (short t in src.Map.Top)
+            {
+                if (t != HolidaySnow.NoRoof) roomTop = MathF.Max(roomTop, t / 8f);
+            }
+            int sideways = 0;
+            bool OverRoom(Vector3 a, Vector3 b)
+            {
+                HolidaySnow.RoofMap m = src.Map;
+                Vector3 dv = b - a;
+                float t = 1, x1 = m.X0 + m.W * m.Cell, z1 = m.Z0 + m.H * m.Cell;
+                if (dv.X > 1e-6f) t = MathF.Min(t, (x1 - a.X) / dv.X);
+                else if (dv.X < -1e-6f) t = MathF.Min(t, (m.X0 - a.X) / dv.X);
+                if (dv.Z > 1e-6f) t = MathF.Min(t, (z1 - a.Z) / dv.Z);
+                else if (dv.Z < -1e-6f) t = MathF.Min(t, (m.Z0 - a.Z) / dv.Z);
+                return a.Y + dv.Y * Math.Clamp(t, 0, 1) >= roomTop;
+            }
             var ray = new ArenaRaycaster(src.Solids);
             var blocker = new Blocker(src.Solids);
             var wallAt = new float[count * 4]; // an upright wall that way within the cell: how far; else -1
             var side = new byte[count * 4];
             var reach = new float[count * 4];
+            var kink = new bool[count * 4]; // a drop side whose floor goes on (a slope's kink): its reach is half a cell, not an edge
             var exposure = new float[count]; // under cover: the share of the sky it sees past what's over it
             Parallel.For(0, count, cores ?? AllCores, n =>
             {
@@ -1312,7 +1825,9 @@ namespace MphRecomp.Holiday
                         // HolidaySnow.CeilingFill) a slanted ray runs out before it reaches the roof. That look-up first: it is
                         // cheap, and deep under a roof it rules the ray out without casting it
                         Vector3 end = from + dir * SkyRayLength;
-                        bool sky = src.Map.CellAt(end) >= 0 ? src.Map.SeesSky(end) : Above(end.X, end.Z, end.Y, 0) > Open;
+                        bool inMap = src.Map.CellAt(end) >= 0;
+                        bool sky = inMap ? src.Map.SeesSky(end) : Above(end.X, end.Z, end.Y, 0) > Open && (!src.SealedSides || OverRoom(from, end));
+                        if (src.SealedSides && !inMap && !sky && Above(end.X, end.Z, end.Y, 0) > Open && !blocker.Blocked(from, end)) System.Threading.Interlocked.Increment(ref sideways);
                         if (sky && !blocker.Blocked(from, end)) seen++;
                     }
                     exposure[n] = seen / (float)SkyRays.Length;
@@ -1343,7 +1858,11 @@ namespace MphRecomp.Holiday
                     }
                     side[n * 4 + d] = DropSide;
                     // floor all the way: the next column's is there, just not joined (a slope's kink): meet it halfway
-                    reach[n * 4 + d] = inside > 0.85f * cell ? cell / 2 : inside;
+                    // (only when the next column's floor is there: a ledge whose edge lay just short of it was cut off at
+                    // half a cell and a strip of its top left bare, owner 2026-12-01, Elder Passage: "railing, ledge or
+                    // edge-like objects ... dont get snow on parts of their edges")
+                    kink[n * 4 + d] = inside > 0.85f * cell && FloorNear(p.X + dir.X * cell, p.Z + dir.Z * cell, p.Y, 0.05f + cell);
+                    reach[n * 4 + d] = kink[n * 4 + d] ? cell / 2 : inside;
                 }
             });
             long rays = sw.ElapsedMilliseconds - grid;
@@ -1355,6 +1874,18 @@ namespace MphRecomp.Holiday
                     int m = link[n * 4 + d];
                     if (m >= 0 && (wallAt[n * 4 + d] >= 0 || wallAt[m * 4 + (d ^ 1)] >= 0))
                     {
+                        // not a fence but the riser up to the higher node's floor at a steep slope's top: the sheet runs on
+                        // over it. Harvester's bowl curves up at 51 degrees to a step of about 0.36 under its rim; parted
+                        // there, the rim's deep snow hung its edge over the slope's thin layer in a zigzag of teeth (owner
+                        // 2026-12-06, walk #11 stop 6 on vc 882: "better but not there", Version 24). Only the low side's
+                        // ray hits (the high side's is clear over it), and the low side is an open slope (under RiserSlope: a flat step such
+                        // as a stair keeps its own edge; covered too, Celestial Gateway's covered floor took snow by its door)
+                        int rLo = nodeY[n] < nodeY[m] ? n : m, rHi = rLo == n ? m : n;
+                        int dLo = rLo == n ? d : d ^ 1;
+                        if (nodeUp[rLo] < RiserSlope && open[rLo] && wallAt[rHi * 4 + (dLo ^ 1)] < 0 && nodeY[rHi] - nodeY[rLo] > 0.2f)
+                        {
+                            continue;
+                        }
                         link[n * 4 + d] = -1;
                         link[m * 4 + (d ^ 1)] = -1;
                         side[n * 4 + d] = WallSide;
@@ -1414,18 +1945,106 @@ namespace MphRecomp.Holiday
                 return false;
             });
 
+            // how far under the cover's edge a covered node near the open is, measured straight to where the sky starts
+            // (round it, 16 ways): counted in grid steps along the sheet the snow's edge under a slanted roof edge came out
+            // in steps, a saw of teeth (owner 2026-12-04, walk #11: VDO Gateway's "patches on the ramps around the lowest
+            // floor central area have these 'teeth'", Harvester's "another teeth pattern"). Never less than the steps allow
+            // (a wall between: the sheet's way round)
+            const float UnderMax = 1.5f;
+            int nearSteps = (int)MathF.Ceiling((UnderMax + 0.5f) / cell) + 1;
+            var underBy = new float[count];
+            Parallel.For(0, count, cores ?? AllCores, n =>
+            {
+                underBy[n] = float.MaxValue;
+                if (open[n] || fromSky[n] > nearSteps)
+                {
+                    return;
+                }
+                float far = MathF.Min(UnderMax + 0.5f, (fromSky[n] + 0.5f) * cell), best = far;
+                for (int k = 0; k < 16; k++)
+                {
+                    float a = k * MathF.PI / 8, dx = MathF.Cos(a), dz = MathF.Sin(a);
+                    for (float t = 0.05f; t < best; t += 0.05f)
+                    {
+                        float x = nodeX[n] + dx * t, z = nodeZ[n] + dz * t;
+                        if (Above(x, z, nodeY[n], 0.3f) > Open && src.Map.OpenAt(new Vector3(x, nodeY[n], z)))
+                        {
+                            best = t;
+                            break;
+                        }
+                    }
+                }
+                underBy[n] = MathF.Max(best, (fromSky[n] - 0.5f) * cell / MathF.Sqrt(2) - cell / 2);
+            });
+            // the share of the sky seen under cover, smoothed over the sheet: a few rays more or less seeing the sky left
+            // scattered blobs (owner 2026-12-04, walk #11, VDO Gateway by the jump pads: "random patches where it seems like
+            // there shouldnt be or should be more solid and less patchy")
+            var seenSky = (float[])exposure.Clone();
+            Blur(seenSky, link, 8);
             // the depth: the sky (under cover, drifted in from the open edge, reaching further under higher cover),
             // drifted against walls and into corners, thinner on slopes, lumpy, blurred over the sheet
             var depth = new float[count];
+            float DoorClear(float x, float y, float z)
+            {
+                float keep = 1;
+                foreach ((Vector3 pos, Vector3 outward, Vector3 right, float height) in src.Doors)
+                {
+                    var r = new Vector3(x, y, z) - pos;
+                    float rise = Vector3.Dot(r, Vector3.Cross(right, outward));
+                    if (rise < -1.5f || rise > height + 0.5f)
+                    {
+                        continue;
+                    }
+                    float along = MathF.Abs(Vector3.Dot(r, outward)), across = MathF.Abs(Vector3.Dot(r, right));
+                    keep = MathF.Min(keep, MathF.Max(SmoothStep(3.5f, 5, along), SmoothStep(3.6f, 5.1f, across)));
+                }
+                return keep;
+            }
+            var openNodes = new List<int>();
+            for (int n = 0; n < count && src.Doors.Count > 0; n++)
+            {
+                if (open[n])
+                {
+                    openNodes.Add(n);
+                }
+            }
             for (int n = 0; n < count; n++)
             {
                 float sky = 1;
                 if (!open[n])
                 {
                     // what slants in past the cover's edge, and a little more blown in along the floor from the open
-                    float under = Math.Clamp(0.3f * cover[n], 0.3f, 1.5f);
-                    float blown = fromSky[n] == int.MaxValue ? 0 : 1 - SmoothStep(0, under, (fromSky[n] - 0.5f) * cell);
-                    sky = MathF.Max(SmoothStep(0.04f, 0.5f, exposure[n]), blown);
+                    float under = Math.Clamp(0.3f * cover[n], 0.3f, UnderMax);
+                    float blown = fromSky[n] == int.MaxValue ? 0 : 1 - SmoothStep(0, under,
+                        underBy[n] != float.MaxValue ? underBy[n] : (fromSky[n] - 0.5f) * cell);
+                    sky = MathF.Max(SmoothStep(0.04f, 0.5f, seenSky[n]), blown);
+                    // solid or none: a little sky is a thin even layer, less is bare, with a short way between (the
+                    // lumps' noise no longer breaks a sheltered sheet into patches round the thin-out)
+                    sky = MathF.Max(sky, 0.3f) * SmoothStep(0.1f, 0.2f, sky);
+                    // no snow in front of a door under cover: indoors nothing drifts up to a door, but a long, low roof let
+                    // shallow rays see far-off sky and laid a patch at Celestial Gateway's door to the Helm Room corridor,
+                    // 13 m from open sky (owner 2026-12-06, walk #11: "theres still snow in front of the door in celestial
+                    // gateway where there definitely shouldnt be we need a better rule to solve for this"). Every door:
+                    // bare 3.5 m out from its opening and 1.5 m past each side, easing back in over the next 1.5 m. A door
+                    // in the open keeps its snow (open nodes never get here), and so does one with open sky near it:
+                    // only snow more than 5 m in a straight line from open sky on its level (within 3 m up or down; easing
+                    // in by 7) is cleared. Measured on PC over every room, door snow the sky really reaches (Thermal Vast,
+                    // owner 12-04 "it all should be there"; Alinos Perch, Alimbic Gardens, High Ground, Piston Cave) lies
+                    // within 4 m of open sky, the wrong ones (Celestial Gateway, Helm Room, Alinos Gateway, Echo Hall) 12 m
+                    // or more from it. Along the floor (fromSky) was no good: past a ledge or step the walk is far longer
+                    float clear = 1 - DoorClear(nodeX[n], nodeY[n], nodeZ[n]);
+                    if (clear > 0)
+                    {
+                        float near = float.MaxValue;
+                        foreach (int o in openNodes)
+                        {
+                            if (MathF.Abs(nodeY[o] - nodeY[n]) < 3)
+                            {
+                                near = MathF.Min(near, MathF.Sqrt((nodeX[o] - nodeX[n]) * (nodeX[o] - nodeX[n]) + (nodeZ[o] - nodeZ[n]) * (nodeZ[o] - nodeZ[n])));
+                            }
+                        }
+                        sky *= 1 - SmoothStep(5, 7, near) * clear;
+                    }
                 }
                 float drift = 1 + Drift * 0.8f * (1 - SmoothStep(0, WallReach, fromWall[n] * cell));
                 if (Walls(n) >= 2)
@@ -1433,9 +2052,92 @@ namespace MphRecomp.Holiday
                     drift += 0.2f * Drift;
                 }
                 float slope = SmoothStep(0.6f, 0.85f, nodeUp[n]);
+                // solid or none on a slope too: one just steep enough came out at about the thin-out depth and the lumps
+                // broke it into scallops (owner 2026-12-04, walk #11, Harvester: "on a slope of the glass near a bouncer")
+                slope = MathF.Max(slope, 0.3f) * SmoothStep(0.1f, 0.2f, slope);
                 depth[n] = Depth * sky * drift * slope * (0.7f + 0.6f * Noise(nodeX[n] / 2.2f, nodeZ[n] / 2.2f));
             }
             Blur(depth, link, 3);
+            FillSpecks(depth, link, exposure, count, cell);
+            FillSteepBands(depth, link, nodeUp, nodeX, nodeZ, nodeY, count);
+            DropFaintIslands(depth, link, open, count);
+            // none under a ramp's low end: the covered sheet ran on under the low end of a ramp over the floor, and its
+            // edge showed through the ramp as patches (owner 2026-12-06, walk #11 stop 3, VDO Gateway: "two patches of snow
+            // that somehow go through the glass ramp those need to be fixed", still there with the snow's top capped under
+            // the ramp, Version 19). Under cover only, where the surface over it is less than RampOver up and slopes like a
+            // ramp's underside (not flat, not a wall): a flat roof that low, or a roof's edge, keeps its snow. Only in the
+            // RampEnds arenas.
+            // A low tilted panel (|normal.y| from RampPanel: VDO's light panels 0.8 over the middle bay's rim, 0.87) is no
+            // ramp's end: cutting the rim under each panel and keeping it between them left a V notch at every panel (owner
+            // 2026-12-06, walk #11 stop 3, vc 880: "took a screenshot still has notches", Version 22). There the snow stays,
+            // its top kept under the panel over all of its own footprint (footHead below), so the rim runs on unbroken
+            for (int n = 0; n < count; n++)
+            {
+                if (src.RampEnds && !open[n] && headroom[n] < RampOver && overUp[n] > 0.3f && overUp[n] < RampPanel)
+                {
+                    DumpTo?.WriteLine(FormattableString.Invariant($"C {nodeX[n]} {nodeZ[n]} {nodeY[n]} {depth[n]:0.###} {headroom[n]:0.##} {overUp[n]:0.##}"));
+                    depth[n] = 0;
+                }
+            }
+            // and what that cut left standing alone goes too: a faint covered point just past RampOver (VDO's upper walkways'
+            // inner corners, 2.0 under the ramp, 0.04 deep) was joined to the open snow only through the points the cut took,
+            // and stood as a tab beside the gap (owner 2026-12-06, walk #11 stop 3, vc 878: "its not in the ramps anymoe but
+            // it left these notches where the snow was removed")
+            if (src.RampEnds)
+            {
+                DropFaintIslands(depth, link, open, count);
+            }
+            // never through what's over it: snow under a surface close above (the low end of a glass ramp over the floor)
+            // rose through it (owner 2026-12-06, walk #11 stop 3, VDO: "two patches of snow that somehow go through the
+            // glass ramp those need to be fixed"). The snow's top stays 0.05 under the surface over it (headroom: any
+            // surface more than 0.02 up; faces facing up that close are one level already), and where that leaves less
+            // than twice the thin-out depth there is none
+            // In the RampEnds arenas the room is the least over the snow's footprint (out half a cell all round) under a low
+            // tilted panel: its low edge half a cell off came down through the sheet between the points
+            var footHead = headroom;
+            if (src.RampEnds)
+            {
+                footHead = (float[])headroom.Clone();
+                Parallel.For(0, count, cores ?? AllCores, n =>
+                {
+                    if (depth[n] <= 0)
+                    {
+                        return;
+                    }
+                    for (int k = 0; k < 8; k++)
+                    {
+                        float ang = k * MathF.PI / 4;
+                        for (int r = 1; r <= 2; r++)
+                        {
+                            float sx = nodeX[n] + MathF.Cos(ang) * 0.25f * r * cell, sz = nodeZ[n] + MathF.Sin(ang) * 0.25f * r * cell;
+                            // the floor there: the nearest surface under 0.15 over this point's floor, none past 0.3 down
+                            // (a drop's far side), so a sloped floor beside it is never taken for something over it
+                            float floorS = nodeY[n] + 0.15f - Below(sx, sz, nodeY[n] + 0.15f);
+                            if (floorS < nodeY[n] - 0.3f)
+                            {
+                                continue;
+                            }
+                            float h = Above(sx, sz, floorS, 0.02f);
+                            if (h < RampOver && floorS - nodeY[n] + h < footHead[n])
+                            {
+                                float up = UpOver(sx, sz, floorS + h);
+                                if (up >= RampPanel && up < 0.95f) // a low tilted panel only: a ramp's end is cut above
+                                {
+                                    footHead[n] = floorS - nodeY[n] + h;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            for (int n = 0; n < count; n++)
+            {
+                float room = footHead[n] - Lift - 0.05f;
+                if (depth[n] > room)
+                {
+                    depth[n] = room < 2 * Thin ? 0 : room;
+                }
+            }
             var top = new float[count];
             for (int n = 0; n < count; n++)
             {
@@ -1451,6 +2153,57 @@ namespace MphRecomp.Holiday
             for (int n = 0; n < count; n++)
             {
                 top[n] = MathF.Max(top[n], nodeY[n] + Lift);
+                top[n] = MathF.Min(top[n], MathF.Max(nodeY[n] + Lift, nodeY[n] + footHead[n] - 0.05f)); // (the smoothing doesn't lift it back through)
+            }
+            // over a crest (a slope's top meeting flatter ground) the sheet's straight span between two nodes ran under the
+            // ridge between them, and the ground showed through in a row of notches (owner 2026-12-01, Alinos Gateway: "the
+            // top of a slope that connects to a flatter surface where the snow pile doesnt pile up"): each span, across and
+            // corner to corner, raised to clear the floor along it by half its snow. Flat and hollow ground: no change
+            float FloorAt(float x, float z, float expect)
+            {
+                float res = float.NaN, gap = 0.5f;
+                if (Column(floorCol, x, z) is { } here)
+                {
+                    foreach (int f in here)
+                    {
+                        if (YAt(floors[f], x, z, out float fy) && MathF.Abs(fy - expect) < gap)
+                        {
+                            gap = MathF.Abs(fy - expect);
+                            res = fy;
+                        }
+                    }
+                }
+                return res;
+            }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int n = 0; n < count; n++)
+                {
+                    int r = link[n * 4 + 0], d = link[n * 4 + 2];
+                    int rd = r >= 0 ? link[r * 4 + 2] : d >= 0 ? link[d * 4 + 0] : -1;
+                    foreach (int m in new[] { r, d, rd })
+                    {
+                        if (m < 0 || depth[n] < Thin || depth[m] < Thin)
+                        {
+                            continue;
+                        }
+                        float want = 0.5f * MathF.Min(depth[n], depth[m]), need = 0;
+                        for (int q = 1; q <= 3; q++)
+                        {
+                            float t = q / 4f;
+                            float fy = FloorAt(Lerp(nodeX[n], nodeX[m], t), Lerp(nodeZ[n], nodeZ[m], t), Lerp(nodeY[n], nodeY[m], t));
+                            if (!float.IsNaN(fy))
+                            {
+                                need = MathF.Max(need, fy + Lift + want - Lerp(top[n], top[m], t));
+                            }
+                        }
+                        if (need > 0)
+                        {
+                            top[n] += need;
+                            top[m] += need;
+                        }
+                    }
+                }
             }
 
             // each node's corner: out to the wall or the floor's edge on an open side, lit by the sheet's slope
@@ -1524,9 +2277,122 @@ namespace MphRecomp.Holiday
                 }
                 Array.Copy(next, pos, count);
             }
+            // then out to the floor's own edge again over a drop: the rounding (and the corner clamp) pulled a ledge's edge
+            // in and left a strip of it bare (owner 2026-12-01, Elder Passage: "railing, ledge or edge-like objects ... dont
+            // get snow on parts of their edges"). Along the drop sides' outward direction, never past the floor's edge
+            int snapped = 0;
+            for (int n = 0; n < count; n++)
+            {
+                if (!edge[n])
+                {
+                    continue;
+                }
+                var edgeOut = Vector2.Zero;
+                for (int d = 0; d < 4; d++)
+                {
+                    // every real drop (not a kink), a far one too: only near ones were taken, and a ledge whose edge lay
+                    // over half a cell out stayed short by the corner clamp (owner 2026-12-05, Elder Passage's stump top:
+                    // "the 'stump edge' that still doesnt have snow going all the way to the edge"; "this is likely a
+                    // problem in other maps")
+                    if (side[n * 4 + d] == DropSide && !kink[n * 4 + d])
+                    {
+                        edgeOut += new Vector2(Di[d], Dj[d]);
+                    }
+                }
+                if (edgeOut.LengthSquared < 0.5f)
+                {
+                    continue;
+                }
+                edgeOut = Vector2.Normalize(edgeOut);
+                float range = cell, inside = 0, outside = range;
+                for (int it = 0; it < 6; it++)
+                {
+                    float t = (inside + outside) / 2;
+                    if (FloorNear(nodeX[n] + edgeOut.X * t, nodeZ[n] + edgeOut.Y * t, nodeY[n], 0.05f + t)) inside = t; else outside = t;
+                }
+                float s = (pos[n].X - nodeX[n]) * edgeOut.X + (pos[n].Z - nodeZ[n]) * edgeOut.Y;
+                float want = inside - 0.02f;
+                float push = want - s;
+                // the rounding's sideways shift kept: on a slanted edge that point may be past it, so less then
+                for (int it = 0; it < 4 && push > 0.005f
+                    && !FloorNear(pos[n].X + edgeOut.X * push, pos[n].Z + edgeOut.Y * push, nodeY[n], 0.05f + cell); it++)
+                {
+                    push /= 2;
+                }
+                if (push > 0.005f)
+                {
+                    pos[n].X += edgeOut.X * push;
+                    pos[n].Z += edgeOut.Y * push;
+                    snapped++;
+                }
+                // a corner (a drop on one side, a drop or a wall on the other): out along each side's own axis to the floor's edge as measured, as far
+                // as the floor goes on the way there. The rounding and the corner clamp pulled it in along the diagonal,
+                // and pushed back out diagonally it left the floor through one side at once, so the outline cut across an
+                // octagon's cut corner and left a bare wedge (Elder Passage's stump and a ledge by a pillar, owner
+                // 2026-12-06, walk #11 stop 10 on vc 883: "one is better but both still dont pass", Version 25)
+                bool Open(int d) => (side[n * 4 + d] == DropSide && !kink[n * 4 + d]) || side[n * 4 + d] == WallSide;
+                // on a flat floor only, and only onto floor at its height: on rough ground (Mining Plaza) a corner reached
+                // onto ground a step lower and made a spike
+                if (nodeUp[n] > 0.95f && (Open(0) || Open(1)) && (Open(2) || Open(3)))
+                {
+                    var goal = new Vector2(pos[n].X, pos[n].Z);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        if (Open(d))
+                        {
+                            float far = MathF.Min(reach[n * 4 + d] - (side[n * 4 + d] == WallSide ? 0.03f : 0.02f), cell);
+                            if (Di[d] != 0 && (goal.X - nodeX[n]) * Di[d] < far) goal.X = nodeX[n] + Di[d] * far;
+                            if (Dj[d] != 0 && (goal.Y - nodeZ[n]) * Dj[d] < far) goal.Y = nodeZ[n] + Dj[d] * far;
+                        }
+                    }
+                    var from = new Vector2(pos[n].X, pos[n].Z);
+                    float got = 0;
+                    for (int k = 1; k <= 8; k++)
+                    {
+                        var p = Vector2.Lerp(from, goal, k / 8f);
+                        if (!FloorNear(p.X, p.Y, nodeY[n], 0.1f)) break;
+                        got = k / 8f;
+                    }
+                    if (got > 0)
+                    {
+                        var p = Vector2.Lerp(from, goal, got);
+                        pos[n].X = p.X;
+                        pos[n].Z = p.Y;
+                        snapped++;
+                    }
+                }
+            }
+            // and back out to a wall: the rounding pulled a wall side's corner in too, a strip about 0.1 wide left bare at
+            // the wall's foot (Elder Passage's stump top against its wall, owner 2026-12-05 "snow not going to edges on some
+            // spots. this is likely a problem in other maps"). Each wall side's axis back to the corner's own reach (as
+            // placed above), never past it
+            for (int n = 0; n < count; n++)
+            {
+                if (!edge[n])
+                {
+                    continue;
+                }
+                for (int d = 0; d < 4; d++)
+                {
+                    if (side[n * 4 + d] != WallSide)
+                    {
+                        continue;
+                    }
+                    var dir = new Vector2(Di[d], Dj[d]);
+                    float want = Math.Clamp(reach[n * 4 + d] - 0.03f, 0, 0.75f * cell);
+                    float s = (pos[n].X - nodeX[n]) * dir.X + (pos[n].Z - nodeZ[n]) * dir.Y;
+                    if (want - s > 0.005f)
+                    {
+                        pos[n].X += dir.X * (want - s);
+                        pos[n].Z += dir.Y * (want - s);
+                        snapped++;
+                    }
+                }
+            }
 
             // the top: two triangles a quad of the sheet
             var tops = new List<(Corner A, Corner B, Corner C)>(count * 2);
+            var inSheet = new bool[count]; // a corner of a top triangle with snow on it
             bool Level(int a, int b, int c, int e)
             {
                 float lo = MathF.Min(MathF.Min(nodeY[a], nodeY[b]), MathF.Min(nodeY[c], nodeY[e]));
@@ -1543,8 +2409,19 @@ namespace MphRecomp.Holiday
                 }
                 if (r >= 0 && d >= 0 && rd >= 0)
                 {
-                    Triangle(n, d, rd);
-                    Triangle(n, rd, r);
+                    // where the snow thins out across the quad, split it along the diagonal whose ends agree, so the
+                    // thin-out line runs straight; split the one fixed way, a line along the other diagonal came out a
+                    // saw (Elder Passage's pit floor under the overhang, one side only: owner 2026-12-01)
+                    if ((depth[n] >= Thin) != (depth[rd] >= Thin) && (depth[r] >= Thin) == (depth[d] >= Thin))
+                    {
+                        Triangle(n, d, r);
+                        Triangle(r, d, rd);
+                    }
+                    else
+                    {
+                        Triangle(n, d, rd);
+                        Triangle(n, rd, r);
+                    }
                 }
                 else if (r >= 0 && d >= 0)
                 {
@@ -1574,6 +2451,203 @@ namespace MphRecomp.Holiday
                 {
                     Triangle(left, n, above);
                 }
+            }
+
+            // a wedge left bare between two edge corners: where the floor runs on past the straight line between them (the
+            // cut corner of an octagon, a pillar's slanted foot), one more triangle out to the floor's edge at their middle.
+            // Two corners a cell apart give one straight line, and an edge that bends between them left a bare wedge
+            // (Elder Passage's stump and the ledge by a pillar, owner 2026-12-06, walk #11 stop 10 on vc 883: "one is better
+            // but both still dont pass", Version 25)
+            int wedges = 0;
+            for (int a = 0; a < count; a++)
+            {
+                if (!edge[a] || depth[a] < Thin)
+                {
+                    continue;
+                }
+                for (int d = 0; d < 4; d += 2)
+                {
+                    int b = link[a * 4 + d];
+                    // flat floors only, as the corners above (rough ground's edges stay as they were)
+                    if (b < 0 || !edge[b] || depth[b] < Thin || nodeUp[a] <= 0.95f || nodeUp[b] <= 0.95f
+                        || MathF.Abs(nodeY[a] - nodeY[b]) > 0.1f)
+                    {
+                        continue;
+                    }
+                    for (int e = d == 0 ? 2 : 0; e < (d == 0 ? 4 : 2); e++)
+                    {
+                        bool OpenAt(int q) => link[q * 4 + e] < 0
+                            && ((side[q * 4 + e] == DropSide && !kink[q * 4 + e]) || side[q * 4 + e] == WallSide);
+                        if (!OpenAt(a) || !OpenAt(b))
+                        {
+                            continue;
+                        }
+                        var dir = new Vector2(Di[e], Dj[e]);
+                        float y = (nodeY[a] + nodeY[b]) / 2;
+                        Corner ca = At(a), cb = At(b);
+                        // out from a point along dir as far as the floor goes, never through a wall, up to a cell
+                        float Out(Vector2 from)
+                        {
+                            float most = cell, got = 0;
+                            var lift = new Vector3(0, 0.25f, 0);
+                            for (int k = 1; k <= 12; k++)
+                            {
+                                float t = most * k / 12;
+                                var to = from + dir * t;
+                                if (!FloorNear(to.X, to.Y, y, 0.1f)
+                                    || blocker.Blocked(new Vector3(from.X, y, from.Y) + lift, new Vector3(to.X, y, to.Y) + lift)) break;
+                                got = t;
+                            }
+                            return got;
+                        }
+                        // a point on floor no other grid point stands on (a cut corner between the grid's points): floor
+                        // beside another point is that point's, cut off from this sheet by a lip or a step, and a point out
+                        // onto it made a tooth (Piston Cave, Main Quarry, Version 25 first try)
+                        bool Unowned(Vector2 q, float got)
+                        {
+                            if (got < 0.06f) return true;
+                            var at = q + dir * got;
+                            int ci = (int)MathF.Floor((at.X - x0) / cell), cj = (int)MathF.Floor((at.Y - z0) / cell);
+                            for (int j = cj - 1; j <= cj + 1; j++)
+                            {
+                                for (int i = ci - 1; i <= ci + 1; i++)
+                                {
+                                    if (i < 0 || j < 0 || i >= w || j >= h) continue;
+                                    for (int o = colStart[j * w + i]; o < colStart[j * w + i + 1]; o++)
+                                    {
+                                        if (o != a && o != b && MathF.Abs(nodeY[o] - y) < 0.3f
+                                            && Vector2.Distance(new Vector2(nodeX[o], nodeZ[o]), at) < 0.7f * cell) return false;
+                                    }
+                                }
+                            }
+                            return true;
+                        }
+                        Corner Point(Vector2 from, float got, float h, float light)
+                        {
+                            var q = new Vector3(from.X + dir.X * got, h, from.Y + dir.Y * got);
+                            return new Corner(q, light, y, q.X / Tile, q.Z / Tile);
+                        }
+                        var pa = new Vector2(pos[a].X, pos[a].Z);
+                        var pb = new Vector2(pos[b].X, pos[b].Z);
+                        var mid = (pa + pb) / 2;
+                        float ga = Out(pa), gb = Out(pb), gm = Out(mid);
+                        if (!Unowned(pa, ga) || !Unowned(pb, gb) || !Unowned(mid, gm))
+                        {
+                            continue;
+                        }
+                        // only where the floor bulges out past the straight line (a cut corner): along a straight edge the
+                        // corners stop short by the same margin at both ends and the middle, and a point out there made a saw
+                        // (Elder Passage's far rim, Version 25 first try)
+                        Corner? m = null;
+                        if (gm > (ga + gb) / 2 + 0.06f)
+                        {
+                            m = Point(mid, gm, (ca.P.Y + cb.P.Y) / 2, (ca.Light + cb.Light) / 2);
+                            Up(ca, cb, m.Value);
+                        }
+                        // an end of the run (no edge corner on past it the same way) with the floor on past it further than at
+                        // the middle: its own point out too (the floor's tip by a pillar's slanted foot)
+                        bool tipB = link[b * 4 + d] < 0 && gb > gm + 0.06f, tipA = link[a * 4 + (d ^ 1)] < 0 && ga > gm + 0.06f;
+                        if (tipB)
+                        {
+                            Up(cb, Point(pb, gb, cb.P.Y, cb.Light), m ?? ca);
+                        }
+                        if (tipA)
+                        {
+                            Up(ca, m ?? cb, Point(pa, ga, ca.P.Y, ca.Light));
+                        }
+                        if (m is null && !tipA && !tipB)
+                        {
+                            continue;
+                        }
+                        wedges++;
+                    }
+                }
+            }
+
+            // a thin floor out under the sky (a rail, a narrow ledge's top) that falls between the grid's columns, so the sheet
+            // left it bare: capped by itself, its own triangles raised (owner 2026-12-01, Alinos Gateway's rail by the lava: "if
+            // its a thin long rail like surface it sometimes doesnt get any at all"). Only a floor with no sheet at all on, by
+            // or just over it: anything the sheet reaches stays as it is
+            bool Sheeted(float x, float z, float y)
+            {
+                int ci = (int)MathF.Floor((x - x0) / cell), cj = (int)MathF.Floor((z - z0) / cell);
+                for (int j = cj - 1; j <= cj + 1; j++)
+                {
+                    for (int i = ci - 1; i <= ci + 1; i++)
+                    {
+                        if (i < 0 || j < 0 || i >= w || j >= h)
+                        {
+                            continue;
+                        }
+                        for (int m = colStart[j * w + i]; m < colStart[j * w + i + 1]; m++)
+                        {
+                            if (inSheet[m] && nodeY[m] > y - 0.3f && nodeY[m] < y + 0.7f) return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            // the sky over a cap's corner, as the sheet's (open, or the share of the slanted rays that reach it under cover)
+            var capSky = new Dictionary<Vector3, float>();
+            float CapSky(Vector3 f)
+            {
+                if (capSky.TryGetValue(f, out float known))
+                {
+                    return known;
+                }
+                float sky = 1;
+                if (!(Above(f.X, f.Z, f.Y, 0.3f) > Open && src.Map.OpenAt(f)))
+                {
+                    int seen = 0;
+                    Vector3 from = f + new Vector3(0, 0.3f, 0);
+                    foreach (Vector3 dir in SkyRays)
+                    {
+                        Vector3 end = from + dir * SkyRayLength;
+                        bool see = src.Map.CellAt(end) >= 0 ? src.Map.SeesSky(end)
+                            : Above(end.X, end.Z, end.Y, 0) > Open && (!src.SealedSides || OverRoom(from, end));
+                        if (see && !blocker.Blocked(from, end)) seen++;
+                    }
+                    sky = SmoothStep(0.04f, 0.5f, seen / (float)SkyRays.Length);
+                }
+                capSky[f] = sky;
+                return sky;
+            }
+            int capped = 0;
+            foreach ((Vector3 a, Vector3 b, Vector3 c) in floors)
+            {
+                Vector3 fn = Vector3.Cross(b - a, c - a);
+                if (fn.LengthSquared < 1e-10f || MathF.Abs(fn.Normalized().Y) < 0.85f)
+                {
+                    continue;
+                }
+                Vector3 mid = (a + b + c) / 3;
+                if (CapSky(mid) < 0.25f)
+                {
+                    continue; // under cover, as the sheet would be there
+                }
+                float longest = MathF.Max((b - a).Length, MathF.Max((c - b).Length, (a - c).Length));
+                int steps = Math.Clamp((int)MathF.Ceiling(longest / 0.25f), 2, 40);
+                bool bare = true;
+                for (int u = 0; u <= steps && bare; u++)
+                {
+                    for (int v = 0; u + v <= steps && bare; v++)
+                    {
+                        // a little in from the corners: one shared with a sheeted floor is that floor's
+                        Vector3 sp = Vector3.Lerp(a + (b - a) * (u / (float)steps) + (c - a) * (v / (float)steps), mid, 0.1f);
+                        bare = !Sheeted(sp.X, sp.Z, sp.Y) && !InHazard(sp.X, sp.Z, sp.Y);
+                    }
+                }
+                if (bare)
+                {
+                    Up(Cap(a), Cap(b), Cap(c));
+                    capped++;
+                }
+            }
+            Corner Cap(Vector3 f)
+            {
+                float d = 0.8f * Depth * CapSky(f) * (0.7f + 0.6f * Noise(f.X / 2.2f, f.Z / 2.2f));
+                var p = new Vector3(f.X, f.Y + Lift + d, f.Z);
+                return new Corner(p, Light(Vector3.UnitY), f.Y, p.X / Tile, p.Z / Tile);
             }
 
             // the sheet's edges closed: its outline (the edges only one top triangle has), and round each outline corner a
@@ -1679,8 +2753,32 @@ namespace MphRecomp.Holiday
             }
             list.Add(new RenderInstruction(InstructionCode.END_VTXS));
             triangles = tops.Count + lips.Count;
+            if (DumpTo is { } dump)
+            {
+                for (int n = 0; n < count; n++)
+                {
+                    dump.WriteLine(FormattableString.Invariant($"N {nodeX[n]} {nodeZ[n]} {nodeY[n]} {(open[n] ? 1 : 0)} {exposure[n]:0.###} {depth[n]:0.###} {MathF.Min(cover[n], 999):0.#} {(edge[n] ? 1 : 0)} {nodeUp[n]:0.###} {MathF.Min(headroom[n], 999):0.##} {overUp[n]:0.##}"));
+                }
+                foreach ((Corner a, Corner b, Corner c) in tops) dump.WriteLine(FormattableString.Invariant($"T {a.P.X} {a.P.Y} {a.P.Z} {b.P.X} {b.P.Y} {b.P.Z} {c.P.X} {c.P.Y} {c.P.Z}"));
+                // the top through what's over it (dev check): each top triangle's corners, edge middles and middle against
+                // the nearest drawn surface over its floor there
+                foreach ((Corner a, Corner b, Corner c) in tops)
+                {
+                    foreach ((float u, float v) in new[] { (1f, 0f), (0f, 1f), (0f, 0f), (0.5f, 0.5f), (0.5f, 0f), (0f, 0.5f), (1 / 3f, 1 / 3f) })
+                    {
+                        Vector3 p = a.P * u + b.P * v + c.P * (1 - u - v);
+                        float fl = a.Floor * u + b.Floor * v + c.Floor * (1 - u - v);
+                        float over = Above(p.X, p.Z, fl, 0.02f);
+                        if (over < 3 && p.Y > fl + over)
+                        {
+                            dump.WriteLine(FormattableString.Invariant($"P {p.X:0.##} {p.Z:0.##} {p.Y:0.##} floor {fl:0.##} over {fl + over:0.##}"));
+                        }
+                    }
+                }
+            }
             Console.WriteLine($"Holiday ground snow: room {src.RoomId}, {w}x{h} columns of {cell:0.##}, {count} points, "
                 + $"{tops.Count} top + {lips.Count} edge triangles ({drops} lip, {rounds} rounded, {skirts} wall corners), "
+                + $"{hazards.Count} lava/acid faces ({drowned} floor points under them bare), {sideways} side rays out of the room, {snapped} edge corners out to the floor edge, {capped} thin floors capped, "
                 + $"{src.Solids.Count} drawn triangles, shaped in {sw.ElapsedMilliseconds} ms (grid {grid}, rays {rays})");
             return triangles > 0 ? list : new List<RenderInstruction>();
 
@@ -1695,7 +2793,11 @@ namespace MphRecomp.Holiday
                 int inCount = 0;
                 foreach (int q in k)
                 {
-                    if (depth[q] >= Thin) inCount++;
+                    if (depth[q] >= Thin)
+                    {
+                        inCount++;
+                        inSheet[q] = true;
+                    }
                 }
                 if (inCount == 0)
                 {
@@ -1743,7 +2845,12 @@ namespace MphRecomp.Holiday
                     (m, n) = (n, m);
                 }
                 float t = Math.Clamp((Thin - depth[m]) / (depth[n] - depth[m]), 0, 1);
-                Vector3 p = Vector3.Lerp(pos[m], pos[n], t);
+                // a bare end at its grid point: an edge corner's shift out to a wall or the floor's edge is for the snow
+                // that reaches it, and side by side those shifts differ, so the thin-out line borrowed them as a saw
+                // (owner 2026-12-04, walk #11: VDO Gateway's and Harvester's ramps, "teeth")
+                Vector3 pm = depth[m] >= Thin ? pos[m] : new Vector3(nodeX[m], pos[m].Y, nodeZ[m]);
+                Vector3 pn = depth[n] >= Thin ? pos[n] : new Vector3(nodeX[n], pos[n].Y, nodeZ[n]);
+                Vector3 p = Vector3.Lerp(pm, pn, t);
                 float floor = Lerp(nodeY[m], nodeY[n], t);
                 p.Y = floor + Lift + Thin;
                 return new Corner(p, Lerp(light[m], light[n], t), floor, p.X / Tile, p.Z / Tile);
@@ -1760,12 +2867,14 @@ namespace MphRecomp.Holiday
                 {
                     // against a wall: straight down into the floor
                     skirts++;
+                    DumpTo?.WriteLine(FormattableString.Invariant($"L W {p.X} {p.Y} {p.Z} {o.X} {o.Z} {floor}"));
                     for (int k = 0; k < 6; k++) prof[k] = new Vector2(0, -(p.Y - floor + 0.03f) * k / 5);
                 }
                 else if (FloorNear(p.X + o.X * 0.15f, p.Z + o.Z * 0.15f, floor, 0.25f))
                 {
                     // the floor goes on: a quarter round down onto it
                     rounds++;
+                    DumpTo?.WriteLine(FormattableString.Invariant($"L R {p.X} {p.Y} {p.Z} {o.X} {o.Z} {floor}"));
                     float r = Math.Clamp(dep, 0.02f, 0.25f), down = p.Y - floor + 0.03f;
                     for (int k = 0; k < 6; k++)
                     {
@@ -1778,6 +2887,7 @@ namespace MphRecomp.Holiday
                     // a drop: bulging out over the edge, curled under and hanging, closed back onto the platform's side
                     // (Shorelines: out 0.09..0.27, down 0.6..1.2 below the top), no further down than the platform is thick
                     drops++;
+                    DumpTo?.WriteLine(FormattableString.Invariant($"L D {p.X} {p.Y} {p.Z} {o.X} {o.Z} {floor}"));
                     float bulge = Math.Clamp(0.35f * dep + 0.08f, 0.08f, 0.27f);
                     float hang = Math.Clamp(2.2f * dep + 0.25f, 0.3f, 1.1f) * (0.5f + Noise(p.X / 1.3f, p.Z / 1.3f));
                     float thick = MathF.Min(3, Below(p.X - o.X * 0.1f, p.Z - o.Z * 0.1f, floor - 0.02f));
@@ -1858,6 +2968,220 @@ namespace MphRecomp.Holiday
         }
 
         // each value averaged with its sheet neighbours' (twice its own weight), passes times
+        // Gather: each door's opening as two triangles (DoorEntity.SetUpPort's portal: 2.1 each side of the door's position,
+        // 3.4 up, 6.4 for a boss door), 0.3 bigger all round; none for a room without an entity file (imported arenas)
+        static List<(Vector3 A, Vector3 B, Vector3 C)> DoorWalls(RoomMetadata? meta,
+            List<(Vector3 Pos, Vector3 Out, Vector3 Right, float Height)>? doors = null)
+        {
+            var tris = new List<(Vector3 A, Vector3 B, Vector3 C)>();
+            if (meta?.EntityPath is not string path)
+            {
+                return tris;
+            }
+            IReadOnlyList<Entity> entities;
+            try
+            {
+                entities = Read.GetEntities(path, -1, meta.FirstHunt);
+            }
+            catch (Exception ex) when (ex is IOException or ProgramException or ArgumentException)
+            {
+                return tris;
+            }
+            foreach (Entity e in entities)
+            {
+                if (e is not Entity<DoorEntityData> door)
+                {
+                    continue;
+                }
+                Vector3 up = e.UpVector.LengthSquared > 1e-6f ? e.UpVector.Normalized() : Vector3.UnitY;
+                Vector3 facing = e.FacingVector;
+                Vector3 right = Vector3.Cross(facing, up);
+                if (right.LengthSquared < 1e-6f)
+                {
+                    continue;
+                }
+                right.Normalize();
+                float height = door.Data.DoorType == DoorType.Boss ? 6.4f : 3.4f;
+                Vector3 bl = e.Position - right * 2.4f - up * 0.3f, br = e.Position + right * 2.4f - up * 0.3f;
+                Vector3 h = up * (height + 0.6f);
+                tris.Add((bl, br, br + h));
+                tris.Add((bl, br + h, bl + h));
+                doors?.Add((e.Position, Vector3.Cross(up, right), right, height));
+            }
+            return tris;
+        }
+
+        // small bare specks inside a snow sheet filled to the snow around them (owner 2026-12-03, Celestial Gateway: "blank
+        // patches ... on ground where nothing obvious is preventing it"): under cover the sky is sampled by a few rays, and
+        // where most happened to hit something the thin snow got pinholes. A speck is a bare patch whose every point has
+        // all four neighbours and snow all round it, up to 6 sq units if any ray there saw the sky, up to 1 sq unit if none
+        // did (a strut's shadow); anything larger, or reaching a wall or the sheet's edge, stays as it was
+        // a faint island under cover dropped: a patch of snow that touches no open sky and is nowhere deeper than the thin
+        // layer a little sky gives (under 3 x Thin) stood alone on the floor as a round blob (owner 2026-12-06, walk #11
+        // stop 3, VDO by the jump pads: "one side has two circles"). Solid or none: it goes. Deeper covered snow (Thermal
+        // Vast's, owner 12-04 "it all should be there") and anything joined to open-sky snow stay
+        static void DropFaintIslands(float[] depth, int[] link, bool[] open, int count)
+        {
+            var seen = new bool[count];
+            var comp = new List<int>();
+            var stack = new Stack<int>();
+            for (int s = 0; s < count; s++)
+            {
+                if (seen[s] || depth[s] < Thin)
+                {
+                    continue;
+                }
+                comp.Clear();
+                seen[s] = true;
+                stack.Push(s);
+                bool faint = true;
+                while (stack.Count > 0)
+                {
+                    int n = stack.Pop();
+                    comp.Add(n);
+                    if (open[n] || depth[n] >= 3 * Thin)
+                    {
+                        faint = false;
+                    }
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int m = link[n * 4 + d];
+                        if (m >= 0 && !seen[m] && depth[m] >= Thin)
+                        {
+                            seen[m] = true;
+                            stack.Push(m);
+                        }
+                    }
+                }
+                if (faint)
+                {
+                    foreach (int n in comp)
+                    {
+                        depth[n] = 0;
+                    }
+                }
+            }
+        }
+
+        // a bare strip of steep slope (steeper than SteepBand, so the solid-or-none cut took some of it) with snow on every
+        // side of it gets a thin layer, however long: Harvester's bowl curves up to its rim at about 51 degrees (normal.y
+        // 0.627-0.63), right on the cut, so half that strip kept snow and the blur left the rest bare in scallops between
+        // the snowed bowl and the snowed rim (owner 2026-12-06, walk #11 stop 6 on vc 881: "everything looks good except
+        // for 6", Version 23). Lowering the cut itself snowed 52-53 degree faces in 25 rooms, the sides of Harvester's
+        // bridges among them, so only a strip that snow borders on at least half its rim is filled (half the snow beside
+        // it deep, at least 2 x Thin); a face that drops off an edge (those bridge sides: 0-2 snow, about 120 edge) keeps
+        // the cut. Dump: a B line per strip
+        static void FillSteepBands(float[] depth, int[] link, List<float> nodeUp, List<float> nodeX, List<float> nodeZ, List<float> nodeY, int count)
+        {
+            var seen = new bool[count];
+            var comp = new List<int>();
+            var stack = new Stack<int>();
+            bool Steep(int n) => depth[n] < Thin && nodeUp[n] < SteepBand && nodeUp[n] > 0.5f;
+            for (int s = 0; s < count; s++)
+            {
+                if (seen[s] || !Steep(s))
+                {
+                    continue;
+                }
+                comp.Clear();
+                seen[s] = true;
+                stack.Push(s);
+                int snow = 0, edge = 0, other = 0;
+                float snowSum = 0;
+                while (stack.Count > 0)
+                {
+                    int n = stack.Pop();
+                    comp.Add(n);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int m = link[n * 4 + d];
+                        if (m < 0)
+                        {
+                            edge++;
+                        }
+                        else if (depth[m] >= Thin)
+                        {
+                            snow++;
+                            snowSum += depth[m];
+                        }
+                        else if (!Steep(m))
+                        {
+                            other++;
+                        }
+                        else if (!seen[m])
+                        {
+                            seen[m] = true;
+                            stack.Push(m);
+                        }
+                    }
+                }
+                bool fill = snow > 0 && snow >= edge + other;
+                DumpTo?.WriteLine(FormattableString.Invariant($"B {comp.Count} snow {snow} edge {edge} other {other} at {nodeX[comp[0]]:0.#} {nodeZ[comp[0]]:0.#} {nodeY[comp[0]]:0.#} up {nodeUp[comp[0]]:0.###} {(fill ? "filled" : "kept")}"));
+                if (fill)
+                {
+                    float layer = MathF.Max(2 * Thin, 0.5f * snowSum / snow);
+                    foreach (int n in comp)
+                    {
+                        depth[n] = layer;
+                    }
+                }
+            }
+        }
+
+        static void FillSpecks(float[] depth, int[] link, float[] exposure, int count, float cell)
+        {
+            var seen = new bool[count];
+            var comp = new List<int>();
+            var stack = new Stack<int>();
+            for (int s = 0; s < count; s++)
+            {
+                if (seen[s] || depth[s] >= Thin)
+                {
+                    continue;
+                }
+                comp.Clear();
+                seen[s] = true;
+                stack.Push(s);
+                bool enclosed = true;
+                float ringSum = 0, sawSky = 0;
+                int ringN = 0;
+                while (stack.Count > 0)
+                {
+                    int n = stack.Pop();
+                    comp.Add(n);
+                    sawSky = MathF.Max(sawSky, exposure[n]);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int m = link[n * 4 + d];
+                        if (m < 0)
+                        {
+                            enclosed = false;
+                        }
+                        else if (depth[m] >= Thin)
+                        {
+                            ringSum += depth[m];
+                            ringN++;
+                        }
+                        else if (!seen[m])
+                        {
+                            seen[m] = true;
+                            stack.Push(m);
+                        }
+                    }
+                }
+                float area = comp.Count * cell * cell;
+                if (!enclosed || ringN == 0 || area > (sawSky > 0 ? 6 : 1))
+                {
+                    continue;
+                }
+                float fill = ringSum / ringN;
+                foreach (int n in comp)
+                {
+                    depth[n] = fill;
+                }
+            }
+        }
+
         static void Blur(float[] values, int[] link, int passes)
         {
             var next = new float[values.Length];

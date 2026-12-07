@@ -47,6 +47,7 @@ namespace MphRead.Entities
             _height = data.Height.FloatValue;
             SetTransform(data.Header.FacingVector, data.Header.UpVector, data.Header.Position);
             Scale = new Vector3(_width, _height, 1.0f);
+            if (!GameState.IsFreeRoom(_scene.RoomId)) // the map maker's PLAY room keeps its room state for the match
             Debug.Assert(GameState.Mode == GameMode.SinglePlayer);
             int state = GameState.StorySave.InitRoomState(_scene.RoomId, Id, active: _data.Active != 0);
             _active = state != 0;

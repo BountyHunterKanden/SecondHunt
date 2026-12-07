@@ -131,7 +131,7 @@ namespace MphRead
             FieldInfo aimField = typeof(PlayerEntity).GetField("_aimPosition", Priv)!;
             FieldInfo muzzleField = typeof(PlayerEntity).GetField("_muzzlePos", Priv)!;
             FieldInfo gunVecField = typeof(PlayerEntity).GetField("_gunVec1", Priv)!;
-            MethodInfo rayHit = typeof(PlayerEntity).GetMethod("HostAimRayHit", Priv)!;
+            MethodInfo rayHit = typeof(PlayerEntity).GetMethod("HostAimRayHit", Priv, new[] { typeof(Vector3), typeof(Vector3) })!;
             var spots = new List<(Vector3 Pos, Vector3 Facing)>();
             // from where the room was entered and each open doorway's middle
             foreach (Vector3 from in portals.Where(p => p.Active && !p.IsForceField).Select(p => p.Position).Prepend(spawn))

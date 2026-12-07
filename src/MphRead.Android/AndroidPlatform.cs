@@ -39,9 +39,12 @@ internal static class AndroidPlatform
         AppPlatform.DecodeImage = DecodeImage;
         AppPlatform.EncodePng = EncodePng;
         AppPlatform.SaveScreenshot = (rgba, w, h, name) => AndroidScreenshots.Save(context, rgba, w, h, name); // photo mode
+        AppPlatform.VideoEncoder = spec => VideoEncoderAndroid.Create(context, spec); // a replay's EXPORT (R7)
         AppPlatform.CacheDir = context.FilesDir!.AbsolutePath;
         AppPlatform.RuntimeStat = name => Int64.TryParse(Android.OS.Debug.GetRuntimeStat(name), out long v) ? v : 0;
         ReplayPrepService.Install(context); // replay keyframes made in the :replayprep process (fast seeking)
+        MoveSolveService.Install(context); // the bot move solve at import, over :movesolve0..5 (BotMoveSolver.SolveParallel)
+        KeptCheckService.Install(context); // the import copies' check after an update, in the :keptcheck process (KeptCheckHost)
     }
 
     // "" in the app's main process, "replayprep" in the keyframe service's (the part after the ':')

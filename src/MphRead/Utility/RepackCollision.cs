@@ -72,6 +72,63 @@ namespace MphRead.Utility
         }
     }
 
+    // the MPH collision file's shared lists: each polygon's corners and plane are stored once (-0 and 0 the same point). The
+    // packer (RepackMphCollision) builds its lists with this, and the map maker counts with it before a match: the format
+    // holds at most 65,535 polygons, points and planes (16-bit indices)
+    public sealed class MphCollisionLists
+    {
+        public const int Limit = ushort.MaxValue;
+        public List<Vector3> Points { get; } = new List<Vector3>();
+        public List<Vector4> Planes { get; } = new List<Vector4>();
+        public int Polygons { get; private set; }
+        public bool TooBig => Polygons > Limit || Points.Count > Limit || Planes.Count > Limit;
+
+        private readonly Dictionary<Vector3, int> _pointLookup = new Dictionary<Vector3, int>();
+        private readonly Dictionary<Vector4, int> _planeLookup = new Dictionary<Vector4, int>();
+
+        private static Vector3 Key(Vector3 v) => new Vector3(v.X + 0f, v.Y + 0f, v.Z + 0f);
+
+        // the point's index; isNew when it was added now
+        public int PointIndex(Vector3 point, out bool isNew)
+        {
+            isNew = !_pointLookup.TryGetValue(Key(point), out int index);
+            if (isNew)
+            {
+                index = Points.Count;
+                _pointLookup.Add(Key(point), index);
+                Points.Add(point);
+            }
+            return index;
+        }
+
+        public int PlaneIndex(Vector4 plane)
+        {
+            var planeKey = new Vector4(plane.X + 0f, plane.Y + 0f, plane.Z + 0f, plane.W + 0f);
+            if (!_planeLookup.TryGetValue(planeKey, out int index))
+            {
+                index = Planes.Count;
+                _planeLookup.Add(planeKey, index);
+                Planes.Add(plane);
+            }
+            return index;
+        }
+
+        // one polygon (counting only: the packer adds its points and plane itself)
+        public void Add(IReadOnlyList<Vector3> points, Vector4 plane)
+        {
+            foreach (Vector3 point in points)
+            {
+                PointIndex(point, out _);
+            }
+            PlaneIndex(plane);
+            Polygons++;
+        }
+
+        public void Add(CollisionDataEditor item) => Add(item.Points, item.Plane);
+
+        internal void CountPolygon() => Polygons++;
+    }
+
     public static class RepackCollision
     {
         public static byte[] RepackMphRoom(string room)
@@ -668,8 +725,9 @@ namespace MphRead.Utility
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
 
-            var points = new List<Vector3>();
-            var planes = new List<Vector4>();
+            var lists = new MphCollisionLists();
+            List<Vector3> points = lists.Points;
+            List<Vector4> planes = lists.Planes;
             var pointIdxs = new List<ushort>();
             var dataPack = new List<CollisionDataPack>();
             int partsX = 1;
@@ -683,22 +741,20 @@ namespace MphRead.Utility
             float maxZ = Single.MinValue;
             var dataIdxs = new List<ushort>();
             var entries = new List<(int, int)>();
-            var pointLookup = new Dictionary<Vector3, int>();
-            var planeLookup = new Dictionary<Vector4, int>();
-            // -0 and 0 are the same point (Vector3 ==), so keep them the same key
-            static Vector3 Key(Vector3 v) => new Vector3(v.X + 0f, v.Y + 0f, v.Z + 0f);
+            // (-0 and 0 are the same point: MphCollisionLists keys them alike)
 
             Debug.Assert(data.Count > 0);
+            var itemIdxs = new List<int>();
             for (int i = 0; i < data.Count; i++)
             {
                 CollisionDataEditor item = data[i];
                 ThrowIfInvalid(item);
+                itemIdxs.Clear();
                 foreach (Vector3 point in item.Points)
                 {
-                    if (!pointLookup.ContainsKey(Key(point)))
+                    itemIdxs.Add(lists.PointIndex(point, out bool isNew));
+                    if (isNew)
                     {
-                        pointLookup.Add(Key(point), points.Count);
-                        points.Add(point);
                         minX = MathF.Min(minX, point.X);
                         minY = MathF.Min(minY, point.Y);
                         minZ = MathF.Min(minZ, point.Z);
@@ -707,26 +763,20 @@ namespace MphRead.Utility
                         maxZ = MathF.Max(maxZ, point.Z);
                     }
                 }
-                Vector4 plane = item.Plane;
-                var planeKey = new Vector4(plane.X + 0f, plane.Y + 0f, plane.Z + 0f, plane.W + 0f);
-                if (!planeLookup.TryGetValue(planeKey, out int planeIndex))
-                {
-                    planeIndex = planes.Count;
-                    planeLookup.Add(planeKey, planeIndex);
-                    planes.Add(plane);
-                }
+                int planeIndex = lists.PlaneIndex(item.Plane);
+                lists.CountPolygon();
                 int idxCount = item.Points.Count;
                 int idxStart = pointIdxs.Count;
-                foreach (Vector3 point in item.Points)
+                foreach (int index in itemIdxs)
                 {
-                    pointIdxs.Add((ushort)pointLookup[Key(point)]);
+                    pointIdxs.Add((ushort)index);
                 }
                 pointIdxs.Add(pointIdxs[idxStart]);
                 dataPack.Add(new CollisionDataPack(item, planeIndex, idxCount, idxStart));
             }
             // faces, points and planes are 16-bit indices in every variant; a face's start in the point index list and
             // the grid lists are 32-bit in "wc32", written only when a map needs it (vanilla-size files stay "wc01")
-            if (points.Count > ushort.MaxValue || planes.Count > ushort.MaxValue || data.Count > ushort.MaxValue)
+            if (lists.TooBig)
                 throw new InvalidOperationException($"Collision too big for the format ({data.Count} polygons, {points.Count} points, {planes.Count} planes; the limit is {ushort.MaxValue} each)");
             bool wide = pointIdxs.Count > ushort.MaxValue;
             while (minX + partsX * 4 <= maxX)

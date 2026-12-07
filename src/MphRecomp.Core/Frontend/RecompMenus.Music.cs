@@ -154,7 +154,11 @@ namespace MphRecomp.Frontend
 
         private List<RowModel> MusicSettingRows()
         {
-            int imported = MusicLibrary.Imported(ImportRoot).Count;
+            // one scan of the songs for the whole list (it was three: each is a folder and an import record per song, and
+            // every settings page and CONTROLS on Android makes these rows)
+            List<Track> songs = MusicLibrary.Imported(ImportRoot);
+            int imported = songs.Count;
+            int ShownOf(ICollection<string>? hidden) => songs.Count(t => hidden == null || !hidden.Contains(t.Id)); // (MusicLibrary.Shown)
             string none = imported == 0 ? " import songs in import games." : "";
             return new List<RowModel>
             {
@@ -187,7 +191,7 @@ namespace MphRecomp.Frontend
                 {
                     Label = "arena\nsongs",
                     Description = imported == 0 ? "the songs you import show here: turn off the ones you never want in your matches."
-                        : $"the songs match music and the match shuffle pick from. {MusicLibrary.Shown(ImportRoot, _settings.HiddenSongs).Count} of {imported} on.",
+                        : $"the songs match music and the match shuffle pick from. {ShownOf(_settings.HiddenSongs)} of {imported} on.",
                     Value = () => "OPEN",
                     Step = _ => OpenSongBrowser(SongPick.HideArena),
                     Action = true
@@ -196,7 +200,7 @@ namespace MphRecomp.Frontend
                 {
                     Label = "menu\nsongs",
                     Description = imported == 0 ? "the songs you import show here: turn off the ones you never want in the menus."
-                        : $"the songs menu music and the menu shuffle pick from. {MusicLibrary.Shown(ImportRoot, _settings.MenuHiddenSongs()).Count} of {imported} on.",
+                        : $"the songs menu music and the menu shuffle pick from. {ShownOf(_settings.MenuHiddenSongs())} of {imported} on.",
                     Value = () => "OPEN",
                     Step = _ => OpenSongBrowser(SongPick.HideMenu),
                     Action = true

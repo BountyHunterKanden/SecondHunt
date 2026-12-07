@@ -35,6 +35,7 @@ namespace MphRead.Entities
             SetTransform(data.Header.FacingVector, data.Header.UpVector, data.Header.Position);
             _volume = CollisionVolume.Move(data.Volume, Position);
             AddPlaceholderModel();
+            if (!GameState.IsFreeRoom(_scene.RoomId)) // the map maker's PLAY room keeps its room state for the match
             Debug.Assert(GameState.Mode == GameMode.SinglePlayer);
             int state = GameState.StorySave.InitRoomState(_scene.RoomId, Id, active: data.Active != 0);
             if (data.AlwaysActive != 0)

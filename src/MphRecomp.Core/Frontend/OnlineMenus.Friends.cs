@@ -412,14 +412,14 @@ namespace MphRecomp.Frontend
 
         private void Answer(PlayerRow row, bool accept)
         {
-            string name = StreamerPrivacy.Display(row.Card.Name, row.Card.Tag).ToLowerInvariant();
+            string name = StreamerPrivacy.Display(row.Card.Name, row.Card.Tag);
             Act(new AnswerReq { Code = row.Card.Code, Kind = row.Kind, Accept = accept },
                 ok => accept ? $"you and {name} are {row.Kind}s now." : null);
         }
 
         private void AddLink(PlayerCard c, string kind)
         {
-            string name = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+            string name = StreamerPrivacy.Display(c.Name, c.Tag);
             Act(new AddReq { Code = c.Code, Kind = kind }, ok => ok.Done ? $"you and {name} are {kind}s now."
                 : $"{kind} request sent to {name}.\n\nthey'll see it in their requests.");
         }
@@ -748,7 +748,7 @@ namespace MphRecomp.Frontend
                 try
                 {
                     PlayerMsg p = await client.RequestAsync<PlayerMsg>(new GetPlayerReq { Code = code });
-                    name = StreamerPrivacy.Display(p.Player.Name, p.Player.Tag).ToLowerInvariant();
+                    name = StreamerPrivacy.Display(p.Player.Name, p.Player.Tag);
                 }
                 catch (Exception ex) when (ex is OnlineException or System.Net.WebSockets.WebSocketException or OperationCanceledException
                     or ObjectDisposedException or InvalidOperationException)
@@ -877,7 +877,7 @@ namespace MphRecomp.Frontend
                 Fill(Mx(x + 5), My(y + 5), Mx(x + w - 5), My(y + 5 + 8 * 3.6f + 16), HeaderBar.R, HeaderBar.G, HeaderBar.B, 1, tag);
                 TextS(j == 0 ? "your code" : "new code", Mx(x + w / 2), My(y + 12), 2, Dark, tag, SizeM);
                 Model(@"results\medalsilver", Mx(x + 50), My(y + 130), Mw(w - 100), Mw(w - 100), tag, alpha: 0.18f);
-                string name = j == 0 ? me != null ? StreamerPrivacy.Display(me.Name, me.Tag).ToLowerInvariant() : ""
+                string name = j == 0 ? me != null ? StreamerPrivacy.Display(me.Name, me.Tag) : ""
                     : _codeName is { Length: > 0 } n ? n : _codeName != null ? "nobody has this code" : "?";
                 TextS(Fit(name, 22), Mx(x + w / 2), My(y + 90), 2, j == 1 && _codeName == "" ? Red : Orange, tag, SizeM);
                 string digits = j == 0 ? mine : _codeTyped;
@@ -930,7 +930,7 @@ namespace MphRecomp.Frontend
             {
                 PersonDisc(Mx(116), My(by + 8), Mw(94), tag, row.Dim ? 0.4f : 1); // (offline: darker)
             }
-            string name = StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant();
+            string name = StreamerPrivacy.Display(c.Name, c.Tag);
             TextS(name, Mx(240), My(by + 16), 0, row.Dim ? OnGrey : White, tag, SizeM);
             if (row.Badge != null)
             {

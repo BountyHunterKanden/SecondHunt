@@ -76,6 +76,8 @@ namespace MphRead.Entities
             private readonly Scene _scene;
             private NodeData _nodeData = null!;
             private bool _forceDisable = false;
+            // recomp (BotMoveSolver): the solve keeps its bot deactivated (it only lends the graph), so its AI is skipped
+            public static bool SkipInactive { get; set; }
 
             public PlayerAiData(PlayerEntity player)
             {
@@ -97,7 +99,13 @@ namespace MphRead.Entities
             private readonly int[] _slotDamage = new int[SlotCapacity];
 
             // todo: member names
-            private NodeData3? _node3C = null;
+            // recomp (HostBotGoalReach, PlayerAiGoalReach.cs): on an imported arena a goal with no route from her node is
+            // swapped as it is stored; everywhere else this is the plain field it was
+            private NodeData3? _node3C
+            {
+                get => _goalNode3C;
+                set => _goalNode3C = GoalReachOn ? GoalNodePick(value) : value;
+            }
             private NodeData3? _node40 = null;
             private NodeData3? _node44 = null;
             private NodeData3? _node48 = null;
@@ -875,7 +883,7 @@ namespace MphRead.Entities
 
             public void Process()
             {
-                if (_nodeData == null || _forceDisable)
+                if (_nodeData == null || _forceDisable || SkipInactive && !_player.LoadFlags.TestFlag(LoadFlags.Active))
                 {
                     return;
                 }
@@ -909,6 +917,8 @@ namespace MphRead.Entities
                     BotUnstickTick();
                 }
                 BotWallCling(); // recomp: a Trooper bot's Wall Cling (PlayerAiWallCling.cs; after the unstick's climbs)
+                PadThrowGuard(); // recomp (HostBotPadThrow): nothing cuts a jump pad's throw short (PlayerAiPadThrow.cs; before the hazard step)
+                HazardStep(); // recomp (HostBotHazardEscape): off a floor that hurts it, last so it wins (PlayerAiHazard.cs)
                 if (TickFrame) // recomp (HostBotTickPace): the tick's hits stay until the state checks (tick frames) saw them
                 {
                     Array.Fill(_slotHits, 0);
@@ -6281,7 +6291,7 @@ namespace MphRead.Entities
                         _node40 = _entityRefs.Field1;
                     }
                     Debug.Assert(_node40 != null);
-                    if (_node40.NodeType != NodeType.AltForm || _player.Hunter == Hunter.Guardian)
+                    if (_node40.NodeType != NodeType.AltForm || _player.GuardianNoAlt)
                     {
                         context.Field18 = 1;
                     }
@@ -6375,7 +6385,7 @@ namespace MphRead.Entities
                         if (position.HasValue)
                         {
                             NodeData3 node = FindClosestNonHazardNodeToPosition(position.Value);
-                            if (node.NodeType == NodeType.AltForm && _player.Hunter != Hunter.Guardian
+                            if (node.NodeType == NodeType.AltForm && !_player.GuardianNoAlt
                                 && context.FieldD != 29)
                             {
                                 context.FieldD = 29;
@@ -6594,7 +6604,7 @@ namespace MphRead.Entities
                         {
                             _node48 = _node44 = _node40;
                             _field4C[0] = _node40 = v25;
-                            if (_node40.NodeType != NodeType.AltForm || _player.Hunter == Hunter.Guardian)
+                            if (_node40.NodeType != NodeType.AltForm || _player.GuardianNoAlt)
                             {
                                 context.Field18 = 1;
                             }
@@ -7829,7 +7839,12 @@ namespace MphRead.Entities
                     BotUnstickSteer();
                 }
                 Debug.Assert(_node40 != null);
-                context.Field18 = _node40.NodeType == NodeType.AltForm && _player.Hunter != Hunter.Guardian ? 2 : 0;
+                context.Field18 = _node40.NodeType == NodeType.AltForm && !_player.GuardianNoAlt ? 2 : 0;
+                if (context.Field18 != 2 && TunnelRoll()) // recomp (HostBotTunnelRoll): out of a morph node, rolled while no room to stand (PlayerAiTunnel.cs)
+                {
+                    context.Field18 = 2;
+                }
+                _navDbg = (context.Field14, context.Field1C, context.Field20, context.Field24, context.Field28, (int)_node40.NodeType); // dev trace (HostNavDebug)
                 if (_player.IsAltForm)
                 {
                     if (_player._deathaltTimer == 0 && (context.Field1C == 1 || !context.Field28 && context.Field18 != 2))
@@ -7969,7 +7984,7 @@ namespace MphRead.Entities
                         }
                         _node48 = _node44 = _node40;
                         _field4C[0] = _node40 = node1;
-                        context.Field18 = _node40.NodeType == NodeType.AltForm && _player.Hunter != Hunter.Guardian ? 2 : 0;
+                        context.Field18 = _node40.NodeType == NodeType.AltForm && !_player.GuardianNoAlt ? 2 : 0;
                         Flags2 |= AiFlags2.Bit7;
                         return context.Field24 != 0;
                     }
@@ -7993,7 +8008,7 @@ namespace MphRead.Entities
                             FindEntityRef(AiEntRefType.Type1);
                             _node40 = _entityRefs.Field1;
                             Debug.Assert(_node40 != null);
-                            context.Field18 = _node40.NodeType == NodeType.AltForm && _player.Hunter != Hunter.Guardian ? 2 : 0;
+                            context.Field18 = _node40.NodeType == NodeType.AltForm && !_player.GuardianNoAlt ? 2 : 0;
                         }
                         else if (Flags2.TestFlag(AiFlags2.TargetPlayer) && _targetPlayer != null
                             && _targetPlayer.Hunter == Hunter.Sylux && _targetPlayer.IsAltForm)
@@ -8032,7 +8047,7 @@ namespace MphRead.Entities
                         FindEntityRef(AiEntRefType.Type1);
                         _node40 = _entityRefs.Field1;
                         Debug.Assert(_node40 != null);
-                        context.Field18 = _node40.NodeType == NodeType.AltForm && _player.Hunter != Hunter.Guardian ? 2 : 0;
+                        context.Field18 = _node40.NodeType == NodeType.AltForm && !_player.GuardianNoAlt ? 2 : 0;
                     }
                     else
                     {
@@ -9333,6 +9348,10 @@ namespace MphRead.Entities
                         {
                             _entityRefs.Field1 = BotUnstickPick(_entityRefs.Field1);
                         }
+                        if (HostBotHazardEscape) // recomp: not a node on a hurting floor (PlayerAiHazard.cs)
+                        {
+                            _entityRefs.Field1 = HazardAvoidPick(_entityRefs.Field1, _player.Position);
+                        }
                         return;
                     }
                     Vector3 position = _player.Position;
@@ -9343,6 +9362,10 @@ namespace MphRead.Entities
                     if (BotUnstickOn) // recomp: not a node she gave up on here (PlayerAiUnstick.cs)
                     {
                         _entityRefs.Field1 = BotUnstickPick(_entityRefs.Field1);
+                    }
+                    if (HostBotHazardEscape) // recomp: not a node on a hurting floor (PlayerAiHazard.cs)
+                    {
+                        _entityRefs.Field1 = HazardAvoidPick(_entityRefs.Field1, position);
                     }
                 }
                 else if (type == AiEntRefType.Type2)
@@ -10582,6 +10605,10 @@ namespace MphRead.Entities
 
             private bool IsNodeInRange(NodeData3 node)
             {
+                if (PadThrowReached(node)) // recomp (HostBotPadThrow): a pad's throw reaches the pad's node (PlayerAiPadThrow.cs)
+                {
+                    return true;
+                }
                 if (_player._timeSinceJumpPad > 5 * 2 && IsJumpPadNode(node)) // todo: FPS stuff
                 {
                     return false;
@@ -10591,6 +10618,10 @@ namespace MphRead.Entities
                     && !(HostBotUnstick && BotJustLaunched())) // recomp: a node on a jump pad (PlayerAiUnstick.cs)
                 {
                     return false;
+                }
+                if (HostBotHazardEscape && HazardNodeReached(node)) // recomp: a node on a hurting floor, from safe floor beside it (PlayerAiHazard.cs)
+                {
+                    return true;
                 }
                 Vector3 between = node.Position - _player.Position;
                 between = between.AddY(_player.IsAltForm
@@ -11117,7 +11148,8 @@ namespace MphRead.Entities
                 // UNIT 4 ARCTERRA BASE (Arcterra Gateway)
                 return GameState.IsOctolithMode && _scene.RoomId == 117
                     && _octolithFlagDC?.Carrier == _player && item.Owner?.Id == 53
-                    || HostBotUnstick && HostBotMoves && BotItemSkipped(item); // recomp: Echoes bots T7 (PlayerAiUnstick)
+                    || HostBotUnstick && HostBotMoves && BotItemSkipped(item) // recomp: Echoes bots T7 (PlayerAiUnstick)
+                    || GoalReachOn && GoalItemOff(item); // recomp: no route to it (PlayerAiGoalReach.cs)
             }
 
             private NodeDefenseEntity? FindClosestNodeDefense(Vector3 position)

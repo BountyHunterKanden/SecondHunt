@@ -42,7 +42,7 @@ namespace SecondHunt.Server
                     throw new IOException($"exit {p.ExitCode}, {arenas.Count} arenas");
                 }
                 _servedArenas = arenas;
-                Console.WriteLine($"served games: Find Game in {arenas.Count} arenas");
+                Console.WriteLine($"served games: Find Game in {arenas.Count(a => a != CustomMapsMark)} arenas{(arenas.Contains(CustomMapsMark) ? ", custom maps on" : "")}");
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
@@ -57,6 +57,7 @@ namespace SecondHunt.Server
             int players = m.Players.Count;
             if (m.Arena.Length == 0 || _servedArenas?.Contains(m.Arena) != true || players > RelayWire.MaxPlayers)
             {
+                Console.WriteLine($"Find Game {m.Mode} in {m.Arena} for {players}: player-hosted (arena or player count not served)");
                 return false;
             }
             GameInfo info = Clean(new GameInfo
@@ -64,8 +65,9 @@ namespace SecondHunt.Server
                 Mode = m.Mode, Arena = m.Arena, MaxPlayers = players, Friends = false, Rivals = false, Public = false, Version = m.Version,
                 Mods = GameInfo.NoMods, ExtraPickups = !m.NoExtraPickups, ExtraCharacters = !m.NoExtraCharacters,
             });
-            if (!CanServe(info))
+            if (WhyNotServed(info) is string why)
             {
+                Console.WriteLine($"Find Game {m.Mode} in {m.Arena} for {players}: player-hosted ({why})");
                 return false;
             }
             info.Served = true;

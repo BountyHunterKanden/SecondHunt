@@ -24,7 +24,8 @@ internal static class Program
         System.Windows.Forms.Application.EnableVisualStyles(); // (the first start's data folder question: a task dialog)
 #endif
         // a fresh install asks where its files go; a test run or replay prepare never does
-        DesktopPaths.Init(options.Data, ask: !options.Background && !args.Contains("--replayprep"));
+        DesktopPaths.Init(options.Data, ask: !options.Background && !args.Contains("--replayprep") && !args.Contains("--movesolve")
+            && !args.Contains("--keptcheck"));
         // --replayprep <replay> --sidecar <file>: this app as a replay's keyframe prepare, started by the game itself at a
         // low priority (ReplayPrepHost; thread B fast seeking): no window, its own log, gone when done
         int prep = Array.IndexOf(args, "--replayprep"), side = Array.IndexOf(args, "--sidecar");
@@ -34,6 +35,26 @@ internal static class Program
             RecompSettings.DesktopHost = true;
             DesktopLog.RunInfo();
             return MphRecomp.App.ReplayPrepHost.Run(DesktopPaths.Game, DesktopPaths.Root, args[prep + 1], args[side + 1]) == null ? 0 : 1;
+        }
+        // --keptcheck <token>: this app as the import copies' check after an update (KeptCheckHost, owner 2026-12-07), started
+        // by the game at idle priority as soon as it starts: no window, its own log, gone when done
+        int kept = Array.IndexOf(args, "--keptcheck");
+        if (kept >= 0 && kept + 1 < args.Length)
+        {
+            DesktopLog.Init(DesktopPaths.Logs, "log-keptcheck");
+            RecompSettings.DesktopHost = true;
+            RecompSettings.PublicBuild = BuildFlags.Public; // (the items IMPORT GAMES offers)
+            return MphRecomp.App.KeptCheckHost.Run(DesktopPaths.Game, DesktopPaths.Root, args[kept + 1]).StartsWith("done", StringComparison.Ordinal) ? 0 : 1;
+        }
+        // --movesolve <room> --worker <k>: this app as one of an arena import's bot move solve workers (BotMoveSolver.SolveWorker,
+        // any-map plan A5, 12-04), started by the import at a low priority: no window, its own log, gone when done
+        int solve = Array.IndexOf(args, "--movesolve"), worker = Array.IndexOf(args, "--worker");
+        if (solve >= 0 && worker >= 0 && solve + 1 < args.Length && worker + 1 < args.Length
+            && int.TryParse(args[solve + 1], out int solveRoom) && int.TryParse(args[worker + 1], out int solveWorker))
+        {
+            DesktopLog.Init(DesktopPaths.Logs, $"log-movesolve{solveWorker}");
+            RecompSettings.DesktopHost = true;
+            return MphRecomp.App.MoveSolveHost.Worker(DesktopPaths.Game, DesktopPaths.Root, solveRoom, solveWorker) == null ? 0 : 1;
         }
         DesktopLog.Init(DesktopPaths.Logs);
         DesktopCrashLog.Install();

@@ -101,8 +101,10 @@ namespace MphRead.Entities
         public static System.Func<PlayerEntity, bool>? HostBotNoJumpAt { get; set; }
         // jumps HostBotNoJumpAt dropped since the start (Tools -botprobe prints it)
         public static int HostNoJumpCount;
-        // this room's link kinds: (from node id, to node id) -> ArenaNav.Link* (1 jump, 2 double jump, 3 gap, 4 boost)
+        // this room's link kinds: (from node id, to node id) -> ArenaNav.Link* (1 jump, 2 double jump, 3 gap, 4 boost, 5 bridge)
         public static System.Collections.Generic.IReadOnlyDictionary<(int, int), int>? HostNavLinks { get; set; }
+        // ArenaNav.LinkBridge: a cooked bridge played by its proven move (BotLinkTick); with no stored move it is a kind 2
+        public const int NavKindBridge = 5;
         // unmorphs, climbs, give-ups, drifts, link jumps, items skipped since the start (Tools -echoesarena jitter prints them)
         public static readonly int[] HostUnstickCounts = new int[6];
         // each give-up, when set (Tools -echoesarena jitter, env GIVEUPS=1): the bot, the node it gave up on
@@ -164,6 +166,60 @@ namespace MphRead.Entities
             private readonly System.Collections.Generic.Dictionary<ItemInstanceEntity, bool> _itemCoveredBy = new();
             private int _itemCoveredAt = -1;
             private readonly System.Collections.Generic.Dictionary<int, bool> _itemCovered = new();
+            // (12-06, Mining Plaza's Odin dips) the cover rays' answers for this step, shared by every bot: the bots'
+            // AI runs back to back after every entity's step (Scene's step), so the room and its entities' collision stand
+            // still across it and each bot's rays gave the same answer. All bots refresh their looks on the same tick (every
+            // 30), and 8 bots casting 1-2 rays per item at once took ~4-7 ms of one PC step (one missed Odin refresh in 30).
+            // Up: 1 an entity over it, 2 under a grate box, 0 open. Wall: by its node too (each bot's node set)
+            private static Scene? _coverScene;
+            private static ulong _coverStep;
+            private static readonly System.Collections.Generic.Dictionary<ItemInstanceEntity, byte> _coverUp = new();
+            private static readonly System.Collections.Generic.Dictionary<(ItemInstanceEntity, NodeData3), bool> _coverWall = new();
+            // (12-06) the step's entity collisions as CollisionDetection.GetEntityCandidates bounds them (centre +-
+            // MaxDistance, active, its entity types): a cover ray whose box meets none of them can't hit an entity first, so it
+            // answers no without being cast (Main Quarry: ~100 rays every 30 ticks, all bots' refresh on the same step)
+            private static readonly System.Collections.Generic.List<(Vector3 Min, Vector3 Max)> _coverEnts = new();
+            private static bool _coverEntsOk;
+
+            private bool CoverEntityNear(Vector3 a, Vector3 b)
+            {
+                if (!_coverEntsOk)
+                {
+                    _coverEntsOk = true;
+                    _coverEnts.Clear();
+                    foreach (EntityBase entity in _scene.Entities)
+                    {
+                        if (entity.Type != EntityType.Object && entity.Type != EntityType.Platform && entity.Type != EntityType.FhPlatform
+                            && (entity.Type != EntityType.EnemyInstance || CollisionDetection.HostEntityCollision == null
+                            || !CollisionDetection.HostEntityCollision(entity)))
+                        {
+                            continue;
+                        }
+                        for (int i = 0; i < 2; i++)
+                        {
+                            MphRead.Formats.Collision.EntityCollision? entCol = entity.EntityCollision[i];
+                            if (entCol?.Collision == null || !entCol.Collision.Active || entCol.Collision.Info.FirstHunt)
+                            {
+                                continue;
+                            }
+                            var reach = new Vector3(entCol.MaxDistance);
+                            _coverEnts.Add((entCol.CurrentCenter - reach, entCol.CurrentCenter + reach));
+                        }
+                    }
+                }
+                // (a unit of margin past the ray's own box: GetCandidatesForLimits pads it by the query's margin)
+                Vector3 min = Vector3.ComponentMin(a, b) - Vector3.One;
+                Vector3 max = Vector3.ComponentMax(a, b) + Vector3.One;
+                foreach ((Vector3 entMin, Vector3 entMax) in _coverEnts)
+                {
+                    if (entMin.X <= max.X && entMax.X >= min.X && entMin.Y <= max.Y && entMax.Y >= min.Y
+                        && entMin.Z <= max.Z && entMax.Z >= min.Z)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
 
             // Tools traces: the execution path (Func24Id per depth)
             public string HostDebugState()
@@ -350,6 +406,7 @@ namespace MphRead.Entities
                     _unstickAvoidCount = 0;
                     _unstickSeenValid = false;
                     EdgeSpotReset();
+                    MoveSpotReset(); // (HostBotMovePlay)
                     return;
                 }
                 BotUnstickSteer();
@@ -373,10 +430,11 @@ namespace MphRead.Entities
                 // (HostBotUnderGiveUp) under her node: the first climb at half a second, not 1.5 s (a stair step 1.1 up was
                 // given up before any jump, and she paced between its two nodes: Mining Plaza 11-05)
                 _unstickFrames++;
+                bool movePlay = MovePlayBackstop; // (HostBotMovePlay) a stored jump: the backstop's rungs, on MPH's cadence
                 bool underClimb = HostBotUnderGiveUp && HostBotUnstick && _unstickClimbs == 0 && _unstickFrames >= UnderGiveUpFrames
-                    && !_player.IsAltForm && UnstickUnder;
-                if (!underClimb && _unstickFrames % UnstickStep != 0 || _unstickClimb > 0 || _unstickDrift > 0 || !(UnstickAbove || UnstickAway)
-                    || EdgeJumpOn && EdgeBusy)
+                    && !_player.IsAltForm && UnstickUnder && !movePlay;
+                if (!underClimb && _unstickFrames % (movePlay ? MoveRungFrames : UnstickStep) != 0 || _unstickClimb > 0 || _unstickDrift > 0
+                    || !(UnstickAbove || UnstickAway) || EdgeJumpOn && EdgeBusy || movePlay && _edgeAside > 0)
                 {
                     return;
                 }
@@ -392,7 +450,14 @@ namespace MphRead.Entities
                 }
                 else if (!_player.IsMorphing && UnstickGrounded)
                 {
-                    if (EdgeJumpOn && _unstickClimbs >= UnstickClimbsMax)
+                    if (movePlay)
+                    {
+                        if (!MoveRungsDone)
+                        {
+                            BotMoveRung(); // (HostBotMovePlay) PlayerAiMovePlay.cs
+                        }
+                    }
+                    else if (EdgeJumpOn && _unstickClimbs >= UnstickClimbsMax)
                     {
                         // (HostBotEdgeJump) the 2 climbs used: the backstop's steps in place of the give-up
                         BotEdgeRung();
@@ -431,26 +496,29 @@ namespace MphRead.Entities
                     return;
                 }
                 bool edge = EdgeJumpOn;
+                bool movePlay = MovePlayBackstop; // (HostBotMovePlay) the backstop's rungs first, then marked, not dropped
                 bool outOfReach = HostBotUnstick && HostBotOutOfReach && (UnstickOutOfReach
                     || HostBotUnderGiveUp && _unstickFrames >= UnderGiveUpFrames && _unstickClimbs > 0 && _unstickClimb == 0 && UnstickUnder);
                 if (outOfReach)
                 {
                     HostOutOfReachCount++;
                 }
-                else if (_node40 == null || _unstickFrames < (edge ? UnstickStep * 6 : UnstickGiveUpFrames) || _unstickClimb > 0
-                    || _unstickDrift > 0 || (_unstickClimbs < UnstickClimbsMax || edge && !EdgeRungsDone) && UnstickGrounded
-                    && !_player.IsAltForm)
+                else if (_node40 == null || _unstickFrames < (edge ? UnstickStep * 6 : movePlay ? MoveRungFrames * 4 : UnstickGiveUpFrames)
+                    || _unstickClimb > 0 || _unstickDrift > 0 || (movePlay ? !MoveRungsDone : _unstickClimbs < UnstickClimbsMax || edge && !EdgeRungsDone)
+                    && UnstickGrounded && !_player.IsAltForm)
                 {
                     return;
                 }
                 _unstickFrames = 0;
                 HostUnstickCounts[2]++;
                 HostUnstickGiveUp?.Invoke(_player, _node40);
-                if (edge)
+                if (edge || movePlay)
                 {
-                    // (HostBotEdgeJump) marked bad for 5 s, not dropped
+                    // (HostBotEdgeJump, HostBotMovePlay) marked bad for 5 s, not dropped
                     EdgeMarkBad(_node40.Id);
                     EdgeSpotReset();
+                    MoveSpotReset();
+                    if (movePlay) HostMovePlayCounts[9]++;
                 }
                 else if (_unstickAvoidCount < _unstickAvoid.Length && !UnstickAvoided(_node40.Id))
                 {
@@ -464,7 +532,7 @@ namespace MphRead.Entities
                 }
                 FindEntityRef(AiEntRefType.Type1);
                 _node40 = UnstickSeen() ?? _entityRefs.Field1;
-                context.Field18 = _node40?.NodeType == NodeType.AltForm && _player.Hunter != Hunter.Guardian ? 2 : 0;
+                context.Field18 = _node40?.NodeType == NodeType.AltForm && !_player.GuardianNoAlt ? 2 : 0;
             }
 
             // MphRead re-picked a node she gave up on in this spot (its node picks run on every change of behaviour, and
@@ -586,7 +654,8 @@ namespace MphRead.Entities
                 return true;
             }
 
-            private bool UnstickAvoided(int id) => EdgeJumpOn ? EdgeMarked(id) : System.Array.IndexOf(_unstickAvoid, (ushort)id, 0, _unstickAvoidCount) >= 0;
+            private bool UnstickAvoided(int id) => EdgeJumpOn ? EdgeMarked(id)
+                : MovePlayOn && EdgeMarked(id) || System.Array.IndexOf(_unstickAvoid, (ushort)id, 0, _unstickAvoidCount) >= 0; // (HostBotMovePlay: a stored jump's give-up marks)
 
             // FindEntityRef's closest node (MphRead's picks ignore walls and forget the avoid list): not one she gave up
             // on in this spot
@@ -816,6 +885,25 @@ namespace MphRead.Entities
                     _navTries = 0;
                     _navKind = _navFrom != null && _node40 != null && HostNavLinks != null
                         && HostNavLinks.TryGetValue((_navFrom.Id, _node40.Id), out int kind) ? kind : 0;
+                    MovePlayBegin(); // (HostBotMovePlay) PlayerAiMovePlay.cs
+                }
+                // a cooked bridge with a stored move that isn't a roll: the solver proved it on foot, so she takes it on foot.
+                // Vanilla's travel rolls at will on generated graphs (no jump lists in their node files): a ball stands up at
+                // the bridge's start and no roll is pressed on it (as PadThrowGuard). Spires 67->39 (12-07): Trace rolled onto
+                // the hop over the rock, 9 m from the far node, so nothing jumped
+                if (_navKind == NavKindBridge && MovePlayHas && _mpMove is { Alt: false } && !_player.IsMorphing)
+                {
+                    if (_player.IsAltForm)
+                    {
+                        CheckUnmorph();
+                        return;
+                    }
+                    _touchButtons.Morph.IsDown = false;
+                }
+                if (MovePlayLeads || MovePlayEdge()) // (HostBotMoveEdge: a stored ledge jump takes over at the edge)
+                {
+                    MovePlayTick(); // (HostBotMovePlay) the stored move plays the link: the kind triggers stand down
+                    return;
                 }
                 if (_navKind == 0 || _node40 == null || _unstickClimb > 0 || _unstickDrift > 0 || _player.IsMorphing
                     || _navTries >= 3 || _player.Health == 0)
@@ -842,7 +930,7 @@ namespace MphRead.Entities
                 {
                     // at the ledge: close to the node, or the wall in front of her
                     // (HostBotLedgeLand: close to it only once it is in reach, a ramp under a ledge took her jumps low)
-                    1 or 2 => grounded && up > 0.6f && (across < 2 && (!HostBotLedgeLand || up < (_navKind == 1 ? 2.2f : 3.8f))
+                    1 or 2 or NavKindBridge => grounded && up > 0.6f && (across < 2 && (!HostBotLedgeLand || up < (_navKind == 1 ? 2.2f : 3.8f))
                         || BotWallAhead(dir)),
                     // out of the water, held (the Gravity Boost lasts while the button is down)
                     4 => (grounded || _player.EchoesSubmerged) && up > 0.6f && across < 4,
@@ -875,6 +963,32 @@ namespace MphRead.Entities
 
             // T7: an item she has been beside for 3 s without getting it is skipped for 20 s
             private const float ItemOutOfReachRise = 6;
+
+            // the highest item over her position a standing jump takes: the apex (JumpSpeed^2 / 2g) plus the pickup sphere
+            // (PickUpItems: volume radius + 0.45 round the volume's centre), and a margin
+            private float ItemJumpReach
+            {
+                get
+                {
+                    float g = System.MathF.Abs(Fixed.ToFloat(_player.Values.BipedGravity));
+                    float jump = Fixed.ToFloat(_player.Values.JumpSpeed);
+                    float apex = g > 0 ? jump * jump / (2 * g) : 0;
+                    return apex + _player._volume.SphereRadius + 0.45f + (_player._volume.SpherePosition.Y - _player.Position.Y) + 0.5f;
+                }
+            }
+
+            private bool ItemPadNear(ItemInstanceEntity item)
+            {
+                foreach (JumpPadEntity pad in _scene.GetJumpPadEntities())
+                {
+                    if ((pad.Position - item.Position).Xz.LengthSquared < 4 * 4 || (pad.Position - _player.Position).Xz.LengthSquared < 4 * 4)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             private void BotItemTick()
             {
                 ItemInstanceEntity? item = Flags2.TestFlag(AiFlags2.TargetItem) ? _itemC8 : null;
@@ -902,8 +1016,14 @@ namespace MphRead.Entities
                 // (HostBotUnderGiveUp) right under an item far above her on the ground (a ledge over Mining Plaza's stairs,
                 // 12 up): the item walk only steers at it, so she stood under it until the 3 s give-up (11-05). No jump reaches it;
                 // half a second in that spot first (a jump pad under an item throws her up it)
-                bool under = HostBotUnderGiveUp && UnstickGrounded && _unstickFrames >= UnderGiveUpFrames && !BotJustLaunched() && item.Position.Y - _player.Position.Y > ItemOutOfReachRise
-                    && (item.Position - _player.Position).Xz.LengthSquared < 2.5f * 2.5f;
+                // recomp (HostBotHazardEscape's format, 12-02): far above means out of her own jump's reach (its apex plus her
+                // pickup reach), not 6 up: Shooting Gallery's health on the ledges above the spawns and the grapple points is
+                // 5.3 up, and Trace jumped at it from under it 1-1.5 s at a time (owner's Battle 12-01)
+                // and at once, not after half a second in one spot (that wait is for a jump pad under the item: none near)
+                float outOfReach = HostBotHazardEscape ? System.MathF.Min(ItemOutOfReachRise, ItemJumpReach) : ItemOutOfReachRise;
+                bool under = HostBotUnderGiveUp && UnstickGrounded && !BotJustLaunched() && item.Position.Y - _player.Position.Y > outOfReach
+                    && (item.Position - _player.Position).Xz.LengthSquared < 2.5f * 2.5f
+                    && (HostBotHazardEscape ? !ItemPadNear(item) : _unstickFrames >= UnderGiveUpFrames);
                 if (++_itemNearFrames < 90 * 2 && !under && !noGain) // todo: FPS stuff
                 {
                     return;
@@ -941,30 +1061,53 @@ namespace MphRead.Entities
                 bool covered;
                 if (HostBotItemWalled ? !_itemCoveredBy.TryGetValue(item, out covered) : !_itemCovered.TryGetValue(item.Id, out covered))
                 {
-                    var result = new CollisionResult();
-                    covered = CollisionDetection.CheckBetweenPoints(item.Position, item.Position.AddY(1.3f), TestFlags.Players, _scene, ref result)
-                        && result.EntityCollision != null;
-                    if (!covered && HostBotGrateItems && HostGrateBoxes != null)
+                    // (the rays' answers shared by every bot this step, see _coverStep)
+                    if (_coverScene != _scene || _coverStep != _scene.FrameCount)
                     {
-                        Vector3 p = item.Position;
-                        foreach ((Vector3 min, Vector3 max) in HostGrateBoxes)
+                        _coverScene = _scene;
+                        _coverStep = _scene.FrameCount;
+                        _coverUp.Clear();
+                        _coverWall.Clear();
+                        _coverEntsOk = false;
+                    }
+                    if (!_coverUp.TryGetValue(item, out byte up))
+                    {
+                        var result = new CollisionResult();
+                        up = (byte)(CoverEntityNear(item.Position, item.Position.AddY(1.3f))
+                            && CollisionDetection.CheckBetweenPoints(item.Position, item.Position.AddY(1.3f), TestFlags.Players, _scene, ref result)
+                            && result.EntityCollision != null ? 1 : 0);
+                        if (up == 0 && HostBotGrateItems && HostGrateBoxes != null)
                         {
-                            if (p.X > min.X - 0.5f && p.X < max.X + 0.5f && p.Z > min.Z - 0.5f && p.Z < max.Z + 0.5f
-                                && p.Y > min.Y - 2 && p.Y < max.Y + 1.3f)
+                            Vector3 p = item.Position;
+                            foreach ((Vector3 min, Vector3 max) in HostGrateBoxes)
                             {
-                                covered = true;
-                                HostGrateItemCount++;
-                                break;
+                                if (p.X > min.X - 0.5f && p.X < max.X + 0.5f && p.Z > min.Z - 0.5f && p.Z < max.Z + 0.5f
+                                    && p.Y > min.Y - 2 && p.Y < max.Y + 1.3f)
+                                {
+                                    up = 2;
+                                    break;
+                                }
                             }
                         }
+                        _coverUp[item] = up;
+                    }
+                    covered = up != 0;
+                    if (up == 2)
+                    {
+                        HostGrateItemCount++;
                     }
                     if (!covered && HostBotItemWalled && _nodeList.Count > 0)
                     {
                         // walled off from its node by an entity's collision (a shut gate): a level wall isn't an entity
                         NodeData3 node = item.ClosestNode ?? FindClosestNonHazardNodeToPosition(item.Position);
-                        result = new CollisionResult();
-                        covered = CollisionDetection.CheckBetweenPoints(item.Position.AddY(0.5f), node.Position.AddY(0.5f), TestFlags.Players, _scene, ref result)
-                            && result.EntityCollision != null;
+                        if (!_coverWall.TryGetValue((item, node), out covered))
+                        {
+                            var result = new CollisionResult();
+                            covered = CoverEntityNear(item.Position.AddY(0.5f), node.Position.AddY(0.5f))
+                                && CollisionDetection.CheckBetweenPoints(item.Position.AddY(0.5f), node.Position.AddY(0.5f), TestFlags.Players, _scene, ref result)
+                                && result.EntityCollision != null;
+                            _coverWall[(item, node)] = covered;
+                        }
                         if (covered) HostItemWalledCount++;
                     }
                     if (HostBotItemWalled) _itemCoveredBy[item] = covered;

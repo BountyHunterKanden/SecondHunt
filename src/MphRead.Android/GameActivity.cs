@@ -55,9 +55,18 @@ public class GameActivity : Activity
         }
         if (Intent?.GetStringExtra("fedump") == "1") _renderer.DumpPath = System.IO.Path.Combine(ExternalDir, "frontend_dump.md");
         if (Intent?.GetStringExtra("allocprobe") == "1") AllocProbeUiTick.Start(); // dev: menu allocations by thread (ThreadAllocProbe.cs)
+        if (Intent?.GetStringExtra("touchpics") == "1" && !MphRecomp.Config.RecompSettings.PublicBuild) // dev: the touch pictures sheet
+            TouchPictures.DumpSheet(ExternalDir, Resources?.DisplayMetrics?.Density ?? 2); // (TouchPictures.cs: <external>/touchpics.png)
         _renderer.RequestSink = r => RunOnUiThread(() => OnRequest(r));
         // CONTROLS > TOUCH > EDIT TOUCH LAYOUT (TouchLayoutEditor.cs): both layouts (MATCH / CAMPAIGN), over the menu
         _renderer.EditTouchLayout = () => RunOnUiThread(OpenTouchEditor);
+        // its TRY IT's pop-up closed with no hunter picked: the editor again, as it was
+        _renderer.TouchEditorShow = () => RunOnUiThread(() =>
+        {
+            if (_touchEditor == null) return;
+            _touchEditor.Visibility = ViewStates.Visible;
+            TouchLayoutEditor.ResumeAt = null;
+        });
         MultiplayerMenu.MulticastLock = () => MenuLan.AcquireMulticast(this); // AVAILABLE GAMES hears LAN beacons (M3)
         // the last run crashed: "share its crash report?" on the main menu (FrontendSession.TickCrashNotice)
         FrontendSession.CrashUnseen = CrashLog.HasUnseen;
@@ -90,7 +99,7 @@ public class GameActivity : Activity
     string SettingsPath => System.IO.Path.Combine(ExternalDir, "recomp_settings.json");
     string ModsDir => System.IO.Path.Combine(ExternalDir, "mods");
 
-    protected override void OnPause() { base.OnPause(); _view?.OnPause(); _renderer?.PauseAudio(); MphRecomp.Frontend.FrontendSession.CloudFlush("app paused"); }
+    protected override void OnPause() { base.OnPause(); _view?.OnPause(); _renderer?.PauseAudio(); MphRecomp.Frontend.FrontendSession.CloudFlush("app paused"); _refresh?.Stop(); _refresh = null; }
 
     protected override void OnResume()
     {
@@ -101,14 +110,25 @@ public class GameActivity : Activity
         ApplyFrameRate();
     }
 
-    // RECOMP SETTINGS > FRAME RATE: ask the display for that refresh rate (MAX = whatever it does best)
+    // the screen's top refresh (DisplayRefresh.cs; owner 2026-12-03 "the highest locked frame rate as possible"). Was
+    // RecompSettings.FrameRate, 60 by default and never offered in a menu, so the menus' arena backdrop drew at 60 on the
+    // Odin's 120 Hz screen. A FrameRate other than the old default (30, 90, 120) is still a cap.
     void ApplyFrameRate()
     {
         var settings = MphRecomp.Config.RecompSettings.Load(SettingsPath);
-        var attrs = Window!.Attributes!;
-        attrs.PreferredRefreshRate = settings.FrameRate;
-        Window.Attributes = attrs;
+        _refresh?.Stop();
+        if (BuildFlags.Public) // (issue 13 paused by the owner 2026-12-03: a public build asks as 0.5.3 did)
+        {
+            var attrs = Window!.Attributes!;
+            attrs.PreferredRefreshRate = settings.FrameRate;
+            Window.Attributes = attrs;
+            // the refresh it gets, read for the paced clock (owner 2026-12-06 "Yes, all three": every build)
+            _refresh = DisplayRefresh.Ask(this, askMode: false);
+            return;
+        }
+        _refresh = DisplayRefresh.Ask(this, settings.FrameRate is 60 or 0 ? 0 : settings.FrameRate);
     }
+    DisplayRefresh? _refresh;
 
     // back from a game: the main menu
     protected override void OnRestart()
@@ -151,12 +171,15 @@ public class GameActivity : Activity
             intent.PutExtra(saved ? "save" : "slot", slot.ToString());
             // the file's hunter (a new file can play as another once the campaign has been beaten: FileSelect.CreateFile),
             // so the body and gun load as that hunter from the start
-            if (saved && new MphRecomp.Campaign.CampaignSaves(System.IO.Path.Combine(baseDir, "saves")).TryLoad(slot, out var file, out _)
-                && file!.Hunter != MphRead.Hunter.Samus)
+            if (saved && new MphRecomp.Campaign.CampaignSaves(System.IO.Path.Combine(baseDir, "saves")).TryLoad(slot, out var file, out _))
             {
-                intent.PutExtra("hunter", file.Hunter.ToString());
-                if (file.Character != null) intent.PutExtra("character", file.Character); // (the Trooper on Weavel)
-                if (file.Skin != null) intent.PutExtra("skin", file.Skin);
+                if (file!.Hunter != MphRead.Hunter.Samus)
+                {
+                    intent.PutExtra("hunter", file.Hunter.ToString());
+                    if (file.Character != null) intent.PutExtra("character", file.Character); // (the Trooper on Weavel)
+                    if (file.Skin != null) intent.PutExtra("skin", file.Skin);
+                }
+                if (file.Colour > 0) intent.PutExtra("colour", file.Colour.ToString()); // (its colour: the file select's colour box)
             }
             Log.Info("MPHFrontend", $"StartAdventure -> CampaignActivity slot {slot} ({(saved ? "save" : "new")})");
             AppNav.ReturnToGame = true;
@@ -424,7 +447,7 @@ public class GameActivity : Activity
     public override bool OnKeyDown(Keycode keyCode, KeyEvent? e)
     {
         if (_renderer == null) return base.OnKeyDown(keyCode, e);
-        if (_touchEditor != null)
+        if (TouchEditorUp)
         {
             if (e?.RepeatCount == 0 && keyCode is Keycode.Back or Keycode.Escape or Keycode.ButtonB) _touchEditor.Back();
             return true;
@@ -480,7 +503,7 @@ public class GameActivity : Activity
 
     public override bool OnKeyUp(Keycode keyCode, KeyEvent? e)
     {
-        if (_touchEditor != null) return true;
+        if (TouchEditorUp) return true;
         if (keyCode == Keycode.ButtonSelect) _selectHeld = false;
         // a button let go while the customizer waits: the capture commits once every pressed button is up (combos)
         if (_renderer?.CaptureDevice != null
@@ -522,11 +545,22 @@ public class GameActivity : Activity
     // the touch layout editor, while it's up: nothing else takes input (Back = its CANCEL)
     FrameLayout? _root;
     TouchLayoutEditor? _touchEditor;
+    // (stepped aside for its TRY IT's pop-up: the menus take input meanwhile)
+    bool TouchEditorUp => _touchEditor is { Visibility: ViewStates.Visible };
 
     void OpenTouchEditor()
     {
-        if (_touchEditor != null || _root == null) return;
+        if (_root == null) return;
         FrameLayout root = _root;
+        if (_touchEditor != null)
+        {
+            if (_touchEditor.Visibility == ViewStates.Visible) return;
+            // (left hidden by its TRY IT: the run comes back to this same activity, brought to the front, not a new one, so
+            // the hidden editor was still here and every open after it did nothing; owner 2026-11-30 "it doesnt open at
+            // all". A new one takes its place, at ResumeAt)
+            root.RemoveView(_touchEditor);
+            _touchEditor = null;
+        }
         TouchLayoutEditor editor = null!;
         editor = new TouchLayoutEditor(this, campaign: false, SettingsPath, allowSwitch: true, saved =>
         {
@@ -534,13 +568,61 @@ public class GameActivity : Activity
             _touchEditor = null;
             if (saved) _renderer?.Post(s => s.Settings.ReloadFrom(SettingsPath)); // the menus' copy of the settings
         });
+        // TRY IT (owner 2026-11-30): saved, the editor steps aside and TRY CONTROLS' pop-up opens over a picture of it (as
+        // the HUD editor's TRY IT, owner 2026-11-30 "the touch editor should work the same way"); the run's Start comes back
+        // here with the editor where it was (FrontendRenderer.StepTouchTry -> EditTouchLayout -> ResumeAt)
+        editor.Try = () =>
+        {
+            (byte[]? shot, int w, int h) = Snapshot(editor);
+            editor.Visibility = ViewStates.Gone;
+            _renderer?.Post(s => s.Settings.ReloadFrom(SettingsPath)); // (TRY IT saved: the menus' copy, before the run)
+            _renderer?.TryFromTouchEditor(shot, w, h);
+        };
+        if (TouchLayoutEditor.ResumeAt is { } at)
+        {
+            editor.Resume(at);
+            TouchLayoutEditor.ResumeAt = null;
+        }
         _touchEditor = editor;
         root.AddView(editor, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
     }
 
+    // a view's picture (RGBA bytes, straight alpha, top row first) for the GL side to draw: the touch editor's under TRY IT
+    static (byte[]? Rgba, int W, int H) Snapshot(View view)
+    {
+        int w = view.Width, h = view.Height;
+        if (w <= 0 || h <= 0) return (null, 0, 0);
+        try
+        {
+            using Android.Graphics.Bitmap bitmap = Android.Graphics.Bitmap.CreateBitmap(w, h, Android.Graphics.Bitmap.Config.Argb8888!)!;
+            using (var canvas = new Android.Graphics.Canvas(bitmap)) view.Draw(canvas);
+            var bytes = new byte[w * h * 4];
+            using (Java.Nio.ByteBuffer buffer = Java.Nio.ByteBuffer.Allocate(bytes.Length)!)
+            {
+                bitmap.CopyPixelsToBuffer(buffer); // (RGBA order, alpha premultiplied)
+                buffer.Rewind();
+                buffer.Get(bytes);
+            }
+            for (int i = 0; i < bytes.Length; i += 4)
+            {
+                int a = bytes[i + 3];
+                if (a == 0 || a == 255) continue;
+                bytes[i] = (byte)Math.Min(255, bytes[i] * 255 / a);
+                bytes[i + 1] = (byte)Math.Min(255, bytes[i + 1] * 255 / a);
+                bytes[i + 2] = (byte)Math.Min(255, bytes[i + 2] * 255 / a);
+            }
+            return (bytes, w, h);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("MPHTouch", "touch layout editor TRY IT: no picture of it (" + ex.Message + ")");
+            return (null, 0, 0);
+        }
+    }
+
     public override bool OnGenericMotionEvent(MotionEvent? e)
     {
-        if (_touchEditor != null) return true;
+        if (TouchEditorUp) return true;
         if (e != null && e.Source.HasFlag(InputSourceType.Joystick) && e.Action == MotionEventActions.Move)
         {
             int hx = Step(e.GetAxisValue(Axis.HatX)), hy = Step(e.GetAxisValue(Axis.HatY));
@@ -581,6 +663,15 @@ public class GameActivity : Activity
 
     public override bool OnTouchEvent(MotionEvent? e)
     {
+        // a second finger: a pinch (the main menu's CUSTOMIZE HUD sizes its picked part; FrontendSession.PinchCanvas)
+        if (e != null && _renderer != null && e.PointerCount >= 2
+            && e.ActionMasked is MotionEventActions.PointerDown or MotionEventActions.Move or MotionEventActions.PointerUp)
+        {
+            float span = MathF.Sqrt(MathF.Pow(e.GetX(1) - e.GetX(0), 2) + MathF.Pow(e.GetY(1) - e.GetY(0), 2));
+            int pinch = e.ActionMasked switch { MotionEventActions.PointerDown => 0, MotionEventActions.Move => 1, _ => 2 };
+            _renderer.Post(s => s.PinchCanvas(span, pinch));
+            if (pinch != 1) return true;
+        }
         // down, move, up, cancel: a drag scrolls settings and CONTROLS, a tap is a tap (FrontendSession.TouchCanvas)
         int kind = e?.ActionMasked switch
         {

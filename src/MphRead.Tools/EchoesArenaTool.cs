@@ -85,6 +85,11 @@ namespace MphRead
                 PadCompare(args.Length > 2 && !args[2].Contains('=') ? args[2] : null);
                 return;
             }
+            if (verb == "padgravity")
+            {
+                PadGravity(args.Length > 2 && !args[2].Contains('=') ? args[2] : null);
+                return;
+            }
             if (verb == "padtest")
             {
                 PadTest(args.Length > 2 && !args[2].Contains('=') ? args[2] : null);
@@ -324,15 +329,18 @@ namespace MphRead
                     // (Prime 1: mp1's own AudioGrp.pak and MiscData.pak, the snow, splash and runoff sounds: Prime1Fx)
                     if (prime1 && mp1Audio == null) { mp1Audio = new Pak(mp1!.ReadFile("AudioGrp.pak"), "AudioGrp.pak"); mp1Misc = new Pak(mp1.ReadFile("MiscData.pak"), "MiscData.pak"); }
                     Pak? audioFor = prime1 ? mp1Audio : audio, hudFor = prime1 ? null : hud, gunFxFor = prime1 ? null : gunFx, miscFor = prime1 ? mp1Misc : null;
+                    // (Prime 1: the door lock model's pak for rooms whose own lacks it, Prime1DoorLock: Metroid3.pak, as the recipes' lockPak)
+                    Pak? lockFor = null;
+                    if (prime1 && !paks.TryGetValue("mp1:Metroid3.pak", out lockFor)) paks["mp1:Metroid3.pak"] = lockFor = new Pak(mp1!.ReadFile("Metroid3.pak"), "Metroid3.pak");
                     // out=<dir> (T6 2026-10-10): one folder per arena there (the in-app import's layout, pads not tuned), not
                     // the shared staged file system
                     if (Arg(args, "out") is string outDir)
                     {
-                        EchoesArena.Import(defPak, def, EchoesArena.Layout.Folder(Path.Combine(outDir, def.Key)), scale, null, Console.WriteLine, audio: audioFor, hud: hudFor, gunFx: gunFxFor, misc: miscFor);
+                        EchoesArena.Import(defPak, def, EchoesArena.Layout.Folder(Path.Combine(outDir, def.Key)), scale, null, Console.WriteLine, audio: audioFor, hud: hudFor, gunFx: gunFxFor, misc: miscFor, lockPak: lockFor);
                         Console.WriteLine($"  ({sw.ElapsedMilliseconds} ms)");
                         continue;
                     }
-                    EchoesArena.Import(defPak, def, Paths.FileSystem, scale, Console.WriteLine, audioFor, hudFor, gunFxFor, miscFor);
+                    EchoesArena.Import(defPak, def, Paths.FileSystem, scale, Console.WriteLine, audioFor, hudFor, gunFxFor, miscFor, lockFor);
                     Console.WriteLine($"  ({sw.ElapsedMilliseconds} ms)");
                 }
             }
@@ -1124,6 +1132,43 @@ namespace MphRead
         // the arenas' jump pads fired the way the device fires them: pad data read back from the arena's entity file (no
         // reflection; the ControlLockTime the device gets), the Samus seat walking onto the pad from 3 units back, then
         // either letting go of the stick or holding it toward the target for the whole flight
+        // -echoesarena padgravity [arena]: the tuner's gravity reading (ArenaCannons.MeasureGravity) in each arena of the
+        // desktop extraction, with its cannons as arena.json holds them; reads only, writes nothing. The old reading was
+        // the highest straight-up rise from the cannons' slots alone (12-03: Main Gyro Chamber's one slot is under its
+        // housing, 2.8 up).
+        static void PadGravity(string? only)
+        {
+            EchoesArena.Register(Paths.FileSystem);
+            foreach (EchoesArena.Def d in EchoesArena.All)
+            {
+                if (only != null && EchoesArena.Find(only) != d) continue;
+                string json = Path.Combine(Paths.FileSystem, "_archives", d.Archive, "arena.json");
+                if (!File.Exists(json)) continue;
+                EchoesArena.Info info = System.Text.Json.JsonSerializer.Deserialize<EchoesArena.Info>(File.ReadAllText(json))!;
+                List<ArenaCannons.Cannon> cannons = info.Cannons.Where(c => !c.Dropped).ToList();
+                if (cannons.Count == 0) { Console.WriteLine($"{d.InGameName}: no pads"); continue; }
+                RoomMetadata meta = Metadata.GetRoomByName(d.Room).Item1!;
+                var col = MphRead.Formats.Collision.Collision.GetCollision(meta, roomLayerMask: -1);
+                var cinfo = (MphRead.Formats.Collision.MphCollisionInfo)col.Info;
+                var tris = new List<(OpenTK.Mathematics.Vector3, OpenTK.Mathematics.Vector3, OpenTK.Mathematics.Vector3)>();
+                foreach (MphRead.Formats.Collision.CollisionData data in cinfo.Data)
+                {
+                    var pts = Enumerable.Range(0, data.PointIndexCount).Select(i => cinfo.Points[cinfo.PointIndices[data.PointStartIndex + i]]).ToList();
+                    for (int j = 1; j + 1 < pts.Count; j++) tris.Add((pts[0], pts[j], pts[j + 1]));
+                }
+                var ray = new ArenaRaycaster(tris);
+                var settings = MphRecomp.Multiplayer.MatchSettings.Quick(GameMode.Battle, d.Room, Hunter.Samus, 1, 0);
+                settings.TimeLimitSeconds = 36000;
+                settings.PointGoal = 999;
+                using MphRecomp.Campaign.CampaignHost host = MphRecomp.Campaign.CampaignHost.StartMatch(settings);
+                var idle = new MphRecomp.Campaign.CampaignInput { SelectWeapon = BeamType.None };
+                for (int f = 0; f < 600 && !(PlayerEntity.Main.Health > 0 && PlayerEntity.Main.LoadFlags.TestFlag(LoadFlags.Active)); f++) host.Step(idle);
+                if (PlayerEntity.Players.Count > 1) PlayerEntity.Players[1].IsBot = false;
+                float g = ArenaCannons.MeasureGravity(host, cannons, info.KillHeight, ray, out float apex, out string where);
+                Console.WriteLine($"{d.InGameName,-22} {cannons.Count} pads: gravity {g:0.0000} (rise {apex:0.00}){(where == "" ? " (slots, as before)" : where)}");
+            }
+        }
+
         static void PadTest(string? only)
         {
             EchoesArena.Register(Paths.FileSystem);

@@ -438,6 +438,10 @@ namespace MphRecomp.Replay
             _dataDir = dataDir;
         }
 
+        // the feed's files being written on a worker (Step), and the sidecar they're for
+        System.Threading.Tasks.Task<(string Path, FileStream Steps)>? _begin;
+        string? _beginSidecar;
+
         // after each recorded step: true once, when the feed has begun (its files are written: start the prepare)
         public bool Step()
         {
@@ -445,10 +449,40 @@ namespace MphRecomp.Replay
             int n = _file.Steps.Count;
             if (_steps == null)
             {
+                if (_begin != null)
+                {
+                    if (!_begin.IsCompleted) return false;
+                    var begun = _begin;
+                    _begin = null;
+                    (string path, FileStream steps) = begun.GetAwaiter().GetResult(); // (a failure throws to the caller: no live keyframes)
+                    _steps = steps;
+                    ReplayPath = path;
+                    Sidecar = _beginSidecar;
+                    if (n - _written >= ReplayPrep.Every) Flush(); // the steps recorded while the files were written
+                    return true;
+                }
                 if (n < ReplayPrep.KeySteps) return false;
+                // the file so far is put in bytes here (the match adds to its lists), and its files are written on a worker:
+                // writing them in the step was a 24 ms step on the Odin (public 0.5.3, 8-bot Mining Plaza, 2026-12-06)
+                var head = new MemoryStream();
+                _file.Write(head);
+                _written = n;
+                _eventsWritten = _file.NetEvents.Count;
+                _beginSidecar = ReplayPrep.SidecarPath(_dataDir, _file);
+                string beginKey = ReplayPrep.Key(_file);
+                _begin = System.Threading.Tasks.Task.Run(() => Begin(head, beginKey));
+                return false;
+            }
+            if (n - _written >= ReplayPrep.Every) Flush();
+            return false;
+        }
+
+        // a worker: the feed's files (the replay so far, its steps file opened for the steps to come)
+        (string Path, FileStream Steps) Begin(MemoryStream head, string key)
+        {
+            {
                 string dir = Dir(_dataDir);
                 Directory.CreateDirectory(dir);
-                string key = ReplayPrep.Key(_file);
                 // (owner 11-22 "everyone in every case": a feed's files are its own. A guest that left and rejoined, or
                 // whose app restarted mid-match, feeds the same match again; the earlier feed's prepare (still running in
                 // its own process) read the new files rewritten under it and stopped ("differs"), and held the lock so
@@ -457,18 +491,12 @@ namespace MphRecomp.Replay
                 EndOthers(dir, key);
                 string path = Path.Combine(dir, $"{key}-{DateTime.UtcNow.Ticks:x}{ReplayLibrary.Extension}");
                 string temp = path + ".part";
-                _file.Save(temp);
+                using (FileStream t = File.Create(temp)) head.WriteTo(t);
                 File.Delete(EndPath(path));
-                _steps = new FileStream(StepsPath(path), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                var steps = new FileStream(StepsPath(path), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
                 File.Move(temp, path, overwrite: true);
-                _written = n;
-                _eventsWritten = _file.NetEvents.Count;
-                ReplayPath = path;
-                Sidecar = ReplayPrep.SidecarPath(_dataDir, _file);
-                return true;
+                return (path, steps);
             }
-            if (n - _written >= ReplayPrep.Every) Flush();
-            return false;
         }
 
         // the end mark on every other feed of this key still going (its recording app gone, or an earlier stream of the match)
@@ -516,6 +544,25 @@ namespace MphRecomp.Replay
         {
             if (_ended) return;
             _ended = true;
+            if (_begin is { } begun)
+            {
+                // ended while its files were still being written: closed and marked ended when they are (no prepare started)
+                _begin = null;
+                int written = _written;
+                begun.ContinueWith(t =>
+                {
+                    if (!t.IsCompletedSuccessfully) return;
+                    try
+                    {
+                        t.Result.Steps.Dispose();
+                        File.WriteAllText(EndPath(t.Result.Path), written.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    catch (Exception)
+                    {
+                        // (nothing reads it: no prepare was started)
+                    }
+                });
+            }
             try
             {
                 Flush();

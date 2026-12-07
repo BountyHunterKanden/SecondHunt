@@ -27,7 +27,8 @@ internal sealed partial class CampaignRetroBody
                 return null;
             }
             var b = new CampaignRetroBody("enemy:" + name, dir, body, clips);
-            Log.Info(Tag, $"enemy {name}: {body.Data.BoneCount} bones, {body.Data.Anims.Count} clips; loaded in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
+            _ = b.Fx; // its effects and sounds read here on the loader's worker, not on the first frame it plays them
+            Log.Info(Tag, $"enemy {name}: {body.Data.BoneCount} bones, {body.Data.Anims.Count} clips, effects; loaded in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
             return b;
         }
         catch (Exception ex)
@@ -50,4 +51,16 @@ internal sealed partial class CampaignRetroBody
 
     // a gone enemy's clock
     public void ForgetEnemy(object e) => _anims.Remove(e);
+
+    // its fx/ holds Echoes PARTs (the enemies import is Echoes-only so far and names its items MP2<Name>): read as Echoes'
+    // (Prime 1's reader stops at their INDM, and the effects were dropped)
+    bool FxEchoes => Id.StartsWith("enemy:MP2", StringComparison.Ordinal);
+
+    // the clip this enemy's body plays now, its time and length (its clip events: CampaignRenderer.EnemyFx.cs), or null
+    public (string Clip, float Time, float Duration)? EnemyClock(EchoesSplinter e)
+        => _anims.TryGetValue(e, out NativeBodyAnimator? a) && a.Playing.Length > 0 ? (a.Playing, a.Time, ClipSeconds(a.Playing)) : null;
+
+    // this enemy posed as it draws: its model -> world matrix (Body.World then holds its bones until the next pose), or null
+    public Matrix4? PoseEnemy(EchoesSplinter e)
+        => _anims.TryGetValue(e, out NativeBodyAnimator? a) && a.Pose(null) ? EchoesSplinter.ModelMatrix(Body, e.Position, e.Yaw) : null;
 }

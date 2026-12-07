@@ -21,7 +21,7 @@ namespace MphRecomp.Arenas
     // the affinity weapon), so they can run over it, break it, take it. Every change is saved straight away to
     // <data>/placements/<room>.json, which are read to bake the picks into the match data (docs/PICKUPS.md).
     // Nothing here runs in a real match: the solo run (SoloArena.cs) is dev only and never recorded or networked.
-    public sealed class PickupPlacement
+    public sealed partial class PickupPlacement
     {
         // what can be placed, in the D-pad's order: the new pickups first
         public static readonly ItemType[] Placeable =
@@ -100,10 +100,91 @@ namespace MphRecomp.Arenas
             // away in the match or if the octolith is sitting on its pedestal"). 0 = no such rule
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
             public float OctolithSpawnClear { get; set; }
+            // jump pads (the editor's jump pad mode, owner 2026-10-31): MPH's own pad, its launch solved to land on Target
+            // (MapPads, as the map maker's); in every multiplayer match (PlacedPickups.Extra)
             public List<JumpPadSpotData> JumpPads { get; set; } = new();
             // the modes' octoliths, bases and nodes (the editor's mode choices, owner 2026-11-01): when the file has any for
             // a match's mode, they replace the room's own (PlacedPickups.Extra; MatchArenas.Census counts them)
             public List<ModeSpotData> Modes { get; set; } = new();
+            // the placer's props (PlacedProps: Main Gyro Chamber's Cliff Crate, owner 2026-12-01), solid, in every multiplayer
+            // match like the jump pads (PlacedPickups.Extra); left out of a file that has none, so older files keep their bytes
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<PropSpotData>? Props { get; set; }
+            // invisible walls (PlacedWalls, owner 2026-12-02): solid to players only, in every multiplayer match like the jump
+            // pads (PlacedPickups.Extra); left out of a file that has none, so older files keep their bytes
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<WallSpotData>? Walls { get; set; }
+            // the arena's own jump pads and pickups switched off in some modes (the placer's "Off in a mode", owner
+            // 2026-12-03: "remove some jump pads in main gyro chamber for capture only"); the placed ones carry their own
+            // Skip. Left out of a file that has none, so older files keep their bytes
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<ModeOffData>? ModeOff { get; set; }
+            // the arena's own jump pads (where they stand) an octolith carrier is too heavy for: bunted off, not thrown
+            // (JumpPadEntity.HostHeavyCarry; the placer's "Pad octolith rule", owner 2026-12-03). The game's pads let a
+            // carrier ride unless listed here; the placed ones carry their own Carry. Left out of a file that has none
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<float[]>? HeavyPads { get; set; }
+            // the placer's "Bot paths" marks (owner 2026-12-03, BotMarks.cs): spots the owner says no bot should go (their nodes
+            // and links cut as the room loads, ModeNav) and spots a bot can stand on (ArenaNav keeps or adds them at import).
+            // Left out of a file that has none, so older files keep their bytes
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<NoBotData>? NoBots { get; set; }
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<float[]>? BotStands { get; set; }
+            // the placer's bot height limit (owner 2026-12-04 "no one goes higher than here"): no bot node above this height
+            // (ModeNav cuts them as the room loads, as the no-bot marks). Left out when unset
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public float? BotCeiling { get; set; }
+        }
+
+        public sealed class ModeOffData
+        {
+            public string Kind { get; set; } = "";              // ModeOffPad / ModeOffItem
+            public float[] Pos { get; set; } = new float[3];    // where it stands (the entity's position)
+            public List<string> Skip { get; set; } = new();     // the modes it's off in (ModeName)
+        }
+
+        public const string ModeOffPad = "pad", ModeOffItem = "item";
+
+        // the modes an element can be switched off in, in the placer's order (a Teams mode counts as its plain one)
+        public static readonly string[] OffModes = { "Battle", "Survival", "Capture", "Bounty", "Nodes", "Defender", "PrimeHunter" };
+
+        // a mode as Skip lists name it: a Teams mode counts as its plain one (as SpawnSpotData.In)
+        public static string ModeName(GameMode mode)
+        {
+            string name = mode.ToString();
+            return name.EndsWith("Teams", StringComparison.Ordinal) ? name[..^5] : name;
+        }
+
+        // off in a match of this mode
+        public static bool Off(List<string>? skip, GameMode mode) => skip != null && skip.Contains(ModeName(mode));
+
+        // an arena's own pad / pickup the file switches off in this mode (by where it stands, 0.5 units)
+        // one of the arena's own pads the file makes too heavy for an octolith carrier (HeavyPads)
+        public static bool ArenaHeavy(FileData file, Vector3 pos) =>
+            file.HeavyPads != null && file.HeavyPads.Any(h => h is { Length: 3 } && (V(h) - pos).LengthSquared < 0.25f);
+
+        public static bool ArenaOff(FileData file, string kind, Vector3 pos, GameMode mode) =>
+            file.ModeOff != null && file.ModeOff.Any(m => m.Kind == kind && (V(m.Pos) - pos).LengthSquared < 0.25f && Off(m.Skip, mode));
+
+        public sealed class WallSpotData
+        {
+            public float[] A { get; set; } = new float[3];      // one end, on the floor
+            public float[] B { get; set; } = new float[3];      // the other end, on the floor
+            public float Height { get; set; } = PlacedWalls.Height; // its top over the higher end (MPH units)
+            // the modes it's off in (the placer's "Off in a mode", owner 2026-12-03; ModeOff): left out when none
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<string>? Skip { get; set; }
+        }
+
+        public sealed class PropSpotData
+        {
+            public string Name { get; set; } = "";              // PlacedProps' name
+            public float[] Pos { get; set; } = new float[3];    // its foot, on the floor
+            public float Yaw { get; set; }                      // its turn about up (radians)
+            // the modes it's off in (the placer's "Off in a mode", owner 2026-12-03; ModeOff): left out when none
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<string>? Skip { get; set; }
         }
 
         public sealed class ModeSpotData
@@ -117,6 +198,13 @@ namespace MphRecomp.Arenas
         {
             public float[] Pos { get; set; } = new float[3];    // the pad, on the floor
             public float[] Target { get; set; } = new float[3]; // where it lands you, on the floor
+            // true: an octolith carrier rides it like anyone (the placer's "Pad octolith rule", owner 2026-12-03); left out
+            // (null): the carrier is too heavy and only gets bunted off it, Mining Plaza's rule (owner 2026-11-01)
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public bool? Carry { get; set; }
+            // the modes it's off in (the placer's "Off in a mode", owner 2026-12-03; ModeOff): left out when none
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<string>? Skip { get; set; }
         }
 
         public sealed class SpawnSpotData
@@ -135,9 +223,7 @@ namespace MphRecomp.Arenas
             public bool In(GameMode mode, bool teamSpawns)
             {
                 if (mode == GameMode.Capture && teamSpawns && Team == null) return false;
-                string name = mode.ToString();
-                if (name.EndsWith("Teams", StringComparison.Ordinal)) name = name[..^5];
-                return Skip == null || !Skip.Contains(name);
+                return !Off(Skip, mode);
             }
         }
 
@@ -146,6 +232,9 @@ namespace MphRecomp.Arenas
             public string Item { get; set; } = "";
             public float[] Pos { get; set; } = new float[3]; // the spawner's base (on the floor); the item floats 0.65 over it
             public int RespawnSeconds { get; set; }
+            // the modes it's off in (the placer's "Off in a mode", owner 2026-12-03; ModeOff): left out when none
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<string>? Skip { get; set; }
         }
 
         public sealed class CrateSpotData
@@ -178,7 +267,10 @@ namespace MphRecomp.Arenas
         readonly List<(PlayerSpawnEntity Entity, SpawnSpotData Spot)> _spawns = new();
         readonly List<(JumpPadEntity Entity, JumpPadSpotData Spot)> _pads = new();
         readonly List<(PlacedModeMarker Entity, ModeSpotData Spot)> _modes = new();
+        readonly List<(PlacedPropEntity Entity, PropSpotData Spot)> _props = new();
+        readonly List<(PlacedWallEntity Entity, PlacedWallMarker Marker, WallSpotData Spot)> _walls = new();
         int _nextId = 20000;
+        readonly int _roomId;
 
         public bool IsEchoes { get; }
         public string? Path => _path;
@@ -186,6 +278,8 @@ namespace MphRecomp.Arenas
         public int DeletedCount => _data.RemovedItems.Count + _data.RemovedCrates.Count;
         public int SpawnCount => _spawns.Count;
         public int PadCount => _pads.Count;
+        public int PropCount => _props.Count;
+        public int WallCount => _walls.Count;
         public int ModeCount(string kind, int team = -1) => _modes.Count(m => m.Spot.Kind == kind && (team < 0 || m.Spot.Team == team));
         // a match's seats
         public const int SpawnsWanted = 8;
@@ -195,6 +289,7 @@ namespace MphRecomp.Arenas
         public PickupPlacement(Scene scene, int roomId, string? dir)
         {
             _scene = scene;
+            _roomId = roomId;
             RoomMetadata? meta = Metadata.GetRoomById(roomId);
             IsEchoes = MphRecomp.Arenas.EchoesArena.All.Any(d => d.Id == roomId);
             string name = meta?.Name ?? roomId.ToString();
@@ -224,7 +319,7 @@ namespace MphRecomp.Arenas
                 _data.OctolithSpawnClear = saved.OctolithSpawnClear;
                 foreach (PickupSpot s in saved.Pickups)
                 {
-                    if (Enum.TryParse(s.Item, out ItemType t)) AddItem(t, V(s.Pos), s.RespawnSeconds);
+                    if (Enum.TryParse(s.Item, out ItemType t)) { AddItem(t, V(s.Pos), s.RespawnSeconds); _items[^1].Spot.Skip = s.Skip; }
                 }
                 foreach (CrateSpotData c in saved.Crates)
                 {
@@ -237,8 +332,30 @@ namespace MphRecomp.Arenas
                     foreach (PlayerSpawnEntity sp in ArenaSpawns()) Destroy(sp);
                 }
                 foreach (SpawnSpotData sp in saved.Spawns) AddSpawn(V(sp.Pos), V(sp.Facing), sp);
-                foreach (JumpPadSpotData jp in saved.JumpPads) AddJumpPad(V(jp.Pos), V(jp.Target), out _);
+                foreach (JumpPadSpotData jp in saved.JumpPads)
+                {
+                    if (AddJumpPad(V(jp.Pos), V(jp.Target), out _) is JumpPadEntity e)
+                    {
+                        _pads[^1].Spot.Skip = jp.Skip;
+                        _pads[^1].Spot.Carry = jp.Carry;
+                        e.HostHeavyCarry = jp.Carry != true;
+                    }
+                }
                 foreach (ModeSpotData m in saved.Modes) AddMode(m.Kind, m.Team, V(m.Pos));
+                foreach (PropSpotData pr in saved.Props ?? new())
+                {
+                    if (AddProp(pr.Name, V(pr.Pos), pr.Yaw) != null) _props[^1].Spot.Skip = pr.Skip;
+                }
+                foreach (WallSpotData w in saved.Walls ?? new())
+                {
+                    if (AddWall(V(w.A), V(w.B), w.Height) != null) _walls[^1].Spot.Skip = w.Skip;
+                }
+                _data.ModeOff = saved.ModeOff;
+                _data.HeavyPads = saved.HeavyPads;
+                _data.NoBots = saved.NoBots;
+                _data.BotStands = saved.BotStands;
+                _data.BotCeiling = saved.BotCeiling;
+                foreach (JumpPadEntity e in ArenaPads()) e.HostHeavyCarry = ArenaHeavy(_data, e.Position);
                 foreach (RemovedItem r in saved.RemovedItems)
                 {
                     if (_scene.TryGetEntity(r.Id, out EntityBase? e) && e is ItemSpawnEntity s && s.Data.ItemType.ToString() == r.Item)
@@ -332,6 +449,52 @@ namespace MphRecomp.Arenas
         }
 
         public bool CanPlaceCrate => IsEchoes;
+        // the room's placer props (PlacedProps; none: no prop choice)
+        public PlacedProps.PropModel? Prop(string name) => PlacedProps.Find(_roomId, name);
+        public bool CanPlaceProp(string name) => IsEchoes && Prop(name) != null;
+
+        // a prop standing on the floor, turned to `yaw` (null: the room has no such prop)
+        public PlacedPropEntity? AddProp(string name, Vector3 floor, float yaw)
+        {
+            if (Prop(name) is not { } model) return null;
+            var e = new PlacedPropEntity(NextId(), model, floor, yaw, _scene);
+            _scene.AddEntity(e);
+            var spot = new PropSpotData { Name = name, Pos = A(floor), Yaw = yaw };
+            _props.Add((e, spot));
+            (_data.Props ??= new()).Add(spot);
+            return e;
+        }
+
+        // an invisible wall from one floor mark to the other, solid to players, shown here as a see-through force field
+        // (null: the marks are too close together)
+        public PlacedWallEntity? AddWall(Vector3 a, Vector3 b, float height = PlacedWalls.Height)
+        {
+            if (PlacedWalls.Box(a, b, height) == null) return null;
+            var e = new PlacedWallEntity(NextId(), a, b, height, _scene);
+            _scene.AddEntity(e);
+            var marker = new PlacedWallMarker(a, b, height, _scene);
+            _scene.AddEntity(marker);
+            marker.NodeRef = NodeAt(e.Center);
+            var spot = new WallSpotData { A = A(a), B = A(b), Height = height };
+            _walls.Add((e, marker, spot));
+            (_data.Walls ??= new()).Add(spot);
+            return e;
+        }
+
+        // the wall nearest to p (along the floor, from its line between the marks), within reach
+        public Target? NearestWall(Vector3 p)
+        {
+            Target? best = null;
+            for (int i = 0; i < _walls.Count; i++)
+            {
+                PlacedWallEntity w = _walls[i].Entity;
+                Vector2 a = w.A.Xz, b = w.B.Xz, q = p.Xz, ab = b - a;
+                float t = Math.Clamp(Vector2.Dot(q - a, ab) / MathF.Max(ab.LengthSquared, 1e-6f), 0, 1);
+                float d = (a + ab * t - q).Length;
+                if (d <= DeleteReach && (best == null || d < best.Value.Distance)) best = new Target(w, $"wall {i + 1}", d);
+            }
+            return best;
+        }
 
         // the room part a spot on the floor belongs to (drawn and heard only while that part is): the part whose own
         // geometry is there, the smallest node box around the spot. Scene.GetNodeRefByPosition tests each part's
@@ -467,7 +630,7 @@ namespace MphRecomp.Arenas
 
         // deleting one of the arena's spawns: a file with spawns replaces all the room's in a match, so the rest of
         // them move into the file first (kept where they are), then that one goes
-        void AdoptArenaSpawns(PlayerSpawnEntity except)
+        void AdoptArenaSpawns(PlayerSpawnEntity? except)
         {
             foreach (PlayerSpawnEntity e in ArenaSpawns())
             {
@@ -485,12 +648,15 @@ namespace MphRecomp.Arenas
             if (e == null) return null;
             _scene.AddEntity(e);
             e.NodeRef = NodeAt(pad);
+            e.HostHeavyCarry = true;   // a new placed pad: Mining Plaza's rule until the pad octolith rule says otherwise
             var spot = new JumpPadSpotData { Pos = A(pad), Target = A(target) };
             _pads.Add((e, spot));
             _data.JumpPads.Add(spot);
             return e;
         }
 
+        // a placed pad as a room file would hold it (the map maker's compile, MapCompiler: vanilla MP pad, radius 1 height 1,
+        // no cooldown, biped + alt form). Echoes arenas: every form on the biped's arc, as their cannons (SameArcBit)
         internal static JumpPadEntity? MakeJumpPad(int id, Vector3 pad, Vector3 target, bool echoes, string node, Scene scene,
             out MapPads.Launch launch)
         {
@@ -595,6 +761,9 @@ namespace MphRecomp.Arenas
             return (flags, bases, nodes);
         }
 
+        // MphRead's own entities for a placed mode element in a match of `mode` (none when it isn't that mode's), as the
+        // map maker compiles them (MapCompiler): a Capture base = the team's octolith + its base at one spot (r1 h1); Bounty
+        // = an octolith, and a team-1 base as the drop-off; a node r2.5 h4; Defender's ring r4 h4
         internal static List<EntityBase> ModeEntities(ModeSpotData spot, GameMode mode, ref int id, Scene scene)
         {
             var list = new List<EntityBase>();
@@ -704,6 +873,11 @@ namespace MphRecomp.Arenas
             }
             foreach ((ItemSpawnEntity e, _) in _items) Consider(e, "your " + Label(e.Data.ItemType));
             foreach ((EchoesCrateEntity e, _) in _crates) Consider(e, "your " + CrateLabel(e));
+            foreach ((PlacedPropEntity e, PropSpotData spot) in _props)
+            {
+                float d = (e.Center - p).Length;
+                if (d <= DeleteReach && (best == null || d < best.Value.Distance)) best = new Target(e, "your " + spot.Name.ToLowerInvariant(), d);
+            }
             foreach (ItemSpawnEntity e in ArenaItems()) Consider(e, "arena's " + Label(e.Data.ItemType));
             foreach (EchoesCrateEntity e in ArenaCrates()) Consider(e, "arena's " + CrateLabel(e));
             return best;
@@ -740,6 +914,19 @@ namespace MphRecomp.Arenas
                 _data.Modes.Remove(_modes[i].Spot);
                 _modes.RemoveAt(i);
             }
+            else if ((i = _props.FindIndex(p => p.Entity == e)) >= 0)
+            {
+                _data.Props?.Remove(_props[i].Spot);
+                if (_data.Props is { Count: 0 }) _data.Props = null;
+                _props.RemoveAt(i);
+            }
+            else if ((i = _walls.FindIndex(p => p.Entity == e)) >= 0)
+            {
+                _data.Walls?.Remove(_walls[i].Spot);
+                if (_data.Walls is { Count: 0 }) _data.Walls = null;
+                Destroy(_walls[i].Marker);
+                _walls.RemoveAt(i);
+            }
             else if (e is PlayerSpawnEntity ps)
             {
                 AdoptArenaSpawns(ps);
@@ -767,6 +954,164 @@ namespace MphRecomp.Arenas
             }
             e.Destroy();
             _scene.RemoveEntity(e);
+        }
+
+        // ---- "Off in a mode" (owner 2026-12-03): any jump pad (placed or the arena's own), pickup (placed or the arena's
+        // own), prop, wall or spawn switched off in one mode's matches, kept everywhere else (PlacedPickups.Extra drops
+        // it; ModeNav takes a pad's flight out of the bots' routes in that mode). The solo run plays Battle, so while that
+        // choice is picked the editor shows the room as the picked mode would have it (ShowOff)
+
+        // the element of any of those kinds nearest to p, within reach
+        public Target? NearestOffable(Vector3 p)
+        {
+            Target? best = null;
+            void Consider(EntityBase e, Vector3 at, string label)
+            {
+                float d = (at - p).Length;
+                if (d <= DeleteReach && (best == null || d < best.Value.Distance)) best = new Target(e, label, d);
+            }
+            for (int i = 0; i < _pads.Count; i++) Consider(_pads[i].Entity, _pads[i].Entity.Position, $"your jump pad {i + 1}");
+            int k = 0;
+            foreach (JumpPadEntity e in ArenaPads()) Consider(e, e.Position, $"arena's jump pad {++k}");
+            foreach ((ItemSpawnEntity e, _) in _items) Consider(e, e.Position, "your " + Label(e.Data.ItemType));
+            foreach (ItemSpawnEntity e in ArenaItems()) Consider(e, e.Position, "arena's " + Label(e.Data.ItemType));
+            foreach ((PlacedPropEntity e, PropSpotData spot) in _props) Consider(e, e.Center, "your " + spot.Name.ToLowerInvariant());
+            for (int i = 0; i < _walls.Count; i++) Consider(_walls[i].Entity, _walls[i].Entity.Center, $"wall {i + 1}");
+            for (int i = 0; i < _spawns.Count; i++) Consider(_spawns[i].Entity, _spawns[i].Entity.Position, $"spawn {i + 1}");
+            List<PlayerSpawnEntity> arena = ArenaSpawns();
+            for (int i = 0; i < arena.Count; i++) Consider(arena[i], arena[i].Position, $"arena's spawn {i + 1}");
+            return best;
+        }
+
+        // the room's jump pads not placed here (an Echoes arena's cannons, the elevators' pads, a vanilla arena's own)
+        List<JumpPadEntity> ArenaPads()
+        {
+            var list = new List<JumpPadEntity>();
+            foreach (JumpPadEntity e in _scene.GetJumpPadEntities())
+            {
+                if (!_pads.Any(p => p.Entity == e)) list.Add(e);
+            }
+            return list;
+        }
+
+        // the Skip list that says where e is off (created when `make`); null: e isn't one the editor switches
+        List<string>? SkipOf(EntityBase e, bool make)
+        {
+            int i;
+            if ((i = _pads.FindIndex(x => x.Entity == e)) >= 0) return make ? _pads[i].Spot.Skip ??= new() : _pads[i].Spot.Skip;
+            if ((i = _items.FindIndex(x => x.Entity == e)) >= 0) return make ? _items[i].Spot.Skip ??= new() : _items[i].Spot.Skip;
+            if ((i = _props.FindIndex(x => x.Entity == e)) >= 0) return make ? _props[i].Spot.Skip ??= new() : _props[i].Spot.Skip;
+            if ((i = _walls.FindIndex(x => x.Entity == e)) >= 0) return make ? _walls[i].Spot.Skip ??= new() : _walls[i].Spot.Skip;
+            if ((i = _spawns.FindIndex(x => x.Entity == e)) >= 0) return make ? _spawns[i].Spot.Skip ??= new() : _spawns[i].Spot.Skip;
+            string? kind = e is JumpPadEntity ? ModeOffPad : e is ItemSpawnEntity ? ModeOffItem : null;
+            if (kind == null) return null;
+            ModeOffData? m = _data.ModeOff?.FirstOrDefault(m => m.Kind == kind && (V(m.Pos) - e.Position).LengthSquared < 0.25f);
+            if (m == null && make)
+            {
+                m = new ModeOffData { Kind = kind, Pos = A(e.Position) };
+                (_data.ModeOff ??= new()).Add(m);
+            }
+            return m?.Skip;
+        }
+
+        public bool IsOff(EntityBase e, string mode) => SkipOf(e, make: false)?.Contains(mode) == true;
+
+        // switch e off in `mode`, or back on; true = now off there. One of the arena's spawns: as deleting one, a file
+        // with spawns replaces all the room's in a match, so they all move into the file first (kept where they are)
+        public bool ToggleOff(EntityBase e, string mode)
+        {
+            if (e is PlayerSpawnEntity ps && !_spawns.Any(x => x.Entity == ps))
+            {
+                AdoptArenaSpawns(except: null);
+            }
+            List<string>? skip = SkipOf(e, make: true);
+            if (skip == null) return false;
+            bool off = !skip.Remove(mode);
+            if (off) skip.Add(mode);
+            // empty lists leave the file (older files' shape)
+            foreach (var x in _pads) if (x.Spot.Skip is { Count: 0 }) x.Spot.Skip = null;
+            foreach (var x in _items) if (x.Spot.Skip is { Count: 0 }) x.Spot.Skip = null;
+            foreach (var x in _props) if (x.Spot.Skip is { Count: 0 }) x.Spot.Skip = null;
+            foreach (var x in _walls) if (x.Spot.Skip is { Count: 0 }) x.Spot.Skip = null;
+            foreach (var x in _spawns) if (x.Spot.Skip is { Count: 0 }) x.Spot.Skip = null;
+            _data.ModeOff?.RemoveAll(m => m.Skip.Count == 0);
+            if (_data.ModeOff is { Count: 0 }) _data.ModeOff = null;
+            ShowOff(_shownOff);
+            return off;
+        }
+
+        // how many elements are off in `mode`
+        public int OffCount(string mode) =>
+            _pads.Count(x => x.Spot.Skip?.Contains(mode) == true) + _items.Count(x => x.Spot.Skip?.Contains(mode) == true)
+            + _props.Count(x => x.Spot.Skip?.Contains(mode) == true) + _walls.Count(x => x.Spot.Skip?.Contains(mode) == true)
+            + _spawns.Count(x => x.Spot.Skip?.Contains(mode) == true) + (_data.ModeOff?.Count(m => m.Skip.Contains(mode)) ?? 0);
+
+        // ---- "Pad octolith rule" (owner 2026-12-03: "allow me to choose a pads octalith behavior? wether a player is
+        // refused or not when holding an octolith"): per jump pad, placed or the arena's own, whether an octolith carrier
+        // rides it or is too heavy (bunted off; JumpPadEntity.HostHeavyCarry). Placed pads start too heavy (Mining
+        // Plaza's rule), the game's pads start ridden. A match takes it from the shipped file (PlacedPickups.Extra), the
+        // bots' carrier routes from the import (EchoesArena Nav: a ridden placed pad joins the carrier's set)
+
+        // the jump pad nearest to p within reach, placed or the arena's own
+        public Target? NearestAnyPad(Vector3 p)
+        {
+            Target? best = null;
+            void Consider(JumpPadEntity e, string label)
+            {
+                float d = (e.Position - p).Length;
+                if (d <= DeleteReach && (best == null || d < best.Value.Distance)) best = new Target(e, label, d);
+            }
+            for (int i = 0; i < _pads.Count; i++) Consider(_pads[i].Entity, $"your jump pad {i + 1}");
+            int k = 0;
+            foreach (JumpPadEntity e in ArenaPads()) Consider(e, $"arena's jump pad {++k}");
+            return best;
+        }
+
+        // true: an octolith carrier rides this pad; false: too heavy (bunted off)
+        public bool CarrierRides(JumpPadEntity e)
+        {
+            int i = _pads.FindIndex(x => x.Entity == e);
+            return i >= 0 ? _pads[i].Spot.Carry == true : !ArenaHeavy(_data, e.Position);
+        }
+
+        // switch the pad's rule; true = a carrier now rides it
+        public bool ToggleCarry(JumpPadEntity e)
+        {
+            bool rides = !CarrierRides(e);
+            int i = _pads.FindIndex(x => x.Entity == e);
+            if (i >= 0) _pads[i].Spot.Carry = rides ? true : null;
+            else if (rides)
+            {
+                _data.HeavyPads?.RemoveAll(h => h is { Length: 3 } && (V(h) - e.Position).LengthSquared < 0.25f);
+                if (_data.HeavyPads is { Count: 0 }) _data.HeavyPads = null;
+            }
+            else (_data.HeavyPads ??= new()).Add(A(e.Position));
+            e.HostHeavyCarry = !rides;
+            return rides;
+        }
+
+        string? _shownOff;
+
+        // the room as a match of `mode` has it: what's off there hidden (a pad also stops launching); null = all of it
+        public void ShowOff(string? mode)
+        {
+            _shownOff = mode;
+            void Show(EntityBase e)
+            {
+                bool off = mode != null && IsOff(e, mode);
+                e.Hidden = off;
+                if (e is JumpPadEntity pad && pad.Active == off)
+                {
+                    pad.HandleMessage(new MessageInfo(Message.SetActive, pad, pad, off ? 0 : 1, 0, 0, 0));
+                }
+            }
+            foreach (var x in _pads) Show(x.Entity);
+            foreach (JumpPadEntity e in ArenaPads()) Show(e);
+            foreach (var x in _items) Show(x.Entity);
+            foreach (ItemSpawnEntity e in ArenaItems()) Show(e);
+            foreach (var x in _props) Show(x.Entity);
+            foreach (var x in _walls) { Show(x.Entity); x.Marker.Hidden = x.Entity.Hidden; }
+            foreach (var x in _spawns) Show(x.Entity);
         }
 
         public bool Save()

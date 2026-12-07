@@ -39,7 +39,7 @@ internal sealed partial class CampaignRenderer
     float _lookCarryAngle;
     // the aim preview's sources, as the last step took them (BuildInput, GyroAimDelta): its aim came in, the right stick
     // aimed, the mouse aimed, the gyro's scale (0 = off)
-    bool _lookInput, _lookStick, _lookMouse;
+    bool _lookInput, _lookStick, _lookMouse, _lookStylus;
     float _lookGyroScale;
 
     // after each step (SmoothRecordStep): the aim, for smooth frames' carry
@@ -127,6 +127,7 @@ internal sealed partial class CampaignRenderer
         var d = System.Numerics.Vector2.Zero;
         if (_lookStick) d += StickAim(Pad) * phase;
         if (_lookMouse) d += PointerAim(Pad.PeekAim());
+        if (_lookStylus) d += StylusAimPreview(Pad.PeekStylusAim()); // TOUCH AIM: STYLUS (the plain rule; issue 13 gap 5)
         IGyroAimSource? g = _gyro;
         if (_lookGyroScale > 0 && g != null && g.Running) d += MphRecomp.Input.GyroAim.ToMphAim(g.Aim.PeekDegrees() * _lookGyroScale);
         return float.IsFinite(d.X) && float.IsFinite(d.Y) ? d : default;
@@ -164,7 +165,7 @@ internal sealed partial class CampaignRenderer
     // the step's view (the facing-to-aim turn, plus the aim's carried turn with smooth frames)
     float LookCullWiden(Scene scene)
     {
-        if (LookPlayer(scene) is not PlayerEntity main) return 0;
+        if (LookPlayer(scene) is not PlayerEntity main) return SmoothCullWiden(scene);
         Vector3 facing = main.FacingVector, aim = main.NetAimVector;
         if (facing.LengthSquared < 1e-6f || aim.LengthSquared < 1e-6f) return 0;
         facing.Normalize();
@@ -173,6 +174,17 @@ internal sealed partial class CampaignRenderer
         if (_smoothFrames && _lookHave1)
             widen += MathF.Min(MathF.Acos(Math.Clamp(Vector3.Dot(_lookGun1, aim), -1f, 1f)), SmoothTurnJump);
         return widen + LookCullMargin;
+    }
+
+    // the same for a view smooth frames turns on its own (alt form, a third-person camera, a replay's watched hunter): the
+    // carried pictures turn on by up to 1.25 of the camera's last turn (SmoothBegin), so walls at the edge of a fast turn
+    // popped in (issue 13 gap 4). Nothing while the camera holds still
+    float SmoothCullWiden(Scene scene)
+    {
+        if (!_smoothFrames || !_sfCamCur || scene != _sfScene || CameraSequence.Current != null || ReplayFreeCam) return 0;
+        Vector3 fwd = -scene.ViewMatrix.Inverted().Row2.Xyz.Normalized();
+        float turn = MathF.Acos(Math.Clamp(Vector3.Dot(_sfFwd1, fwd), -1f, 1f));
+        return turn < 0.002f || turn >= SmoothTurnJump ? 0 : turn * 1.25f + 0.02f;
     }
 
     // DrawHud: how far to move the reticle (NDC) to where the aim lands in the turned view

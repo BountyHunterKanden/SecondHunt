@@ -35,6 +35,7 @@ namespace MphRead
             public int Level = 1;
             public float Time = 60;
             public int Delay;
+            public float TurretKill; // turretkill=<s> (11-27, GHOSTTURRETS): the host kills each turret up that long (OnlineMatchTool.KillTurrets)
             public bool Trooper; // -netloop trooper=1: the client plays a Trooper and splits / merges its Scout Drone every 3 s
             public int Jitter; // -lantest jitter=<ms>: each LAN send also waits 0..this (reorders, bunches); delay= frames each way
             public Hunter Hunter = Hunter.Samus;
@@ -49,6 +50,7 @@ namespace MphRead
             public float RejoinWait = 12; // rejoinwait=<s>: how long it stays away (past 10 s: the host's match drops the seat first)
             public int HostPort; // -lanjoin hostport=<n>: only this host (several sessions run -lantest on one PC at once)
             public bool Again; // -lanjoin again=1: the restarted app, rejoining its held seat from the LAN list
+            public int[]? Teams; // -lantest teams=0,1,2,3: each seat's team (issue 18, 12-03)
             public string? Fh; // -lantest fh=<import root>: a First Hunt deathmatch (arena=Level MP1..3; Samus, no bots, ROM key FIRST HUNT)
         }
 
@@ -70,6 +72,8 @@ namespace MphRead
                 case "delay": o.Delay = Int32.Parse(value); break;
                 case "jitter": o.Jitter = Int32.Parse(value); break;
                 case "trooper": o.Trooper = value != "0"; break;
+                case "turretkill": o.TurretKill = Single.Parse(value, System.Globalization.CultureInfo.InvariantCulture); break;
+                case "turretfollow": MphRead.Entities.PlayerEntity.NetTurretFollow = value != "0"; break; // 0 = A/B (11-27, GHOSTTURRETS)
                 case "weapons": _seekWeapons = value != "0"; break;
                 case "hunter": o.Hunter = Enum.Parse<Hunter>(value, ignoreCase: true); break;
                 case "remote": o.Remote = Enum.Parse<Hunter>(value, ignoreCase: true); break;
@@ -84,6 +88,7 @@ namespace MphRead
                 case "again": o.Again = value != "0"; break;
                 case "hostport": o.HostPort = Int32.Parse(value); break;
                 case "fh": o.Fh = value; break;
+                case "teams": o.Teams = value.Split(',').Select(Int32.Parse).ToArray(); break;
                 default: throw new ArgumentException($"unknown option {arg}");
                 }
             }
@@ -96,7 +101,8 @@ namespace MphRead
                 + $"time={o.Time.ToString(System.Globalization.CultureInfo.InvariantCulture)} delay={o.Delay} "
                 + $"hunter={o.Hunter} remote={o.Remote} leave={o.Leave.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
                 + (o.Looks ? " looks=1" : "") + $" players={o.Players}" + (o.Jitter > 0 ? $" jitter={o.Jitter}" : "") + (o.Trooper ? " trooper=1" : "")
-                + (_seekWeapons ? " weapons=1" : "") + (o.Fh != null ? $" \"fh={o.Fh}\"" : "");
+                + (_seekWeapons ? " weapons=1" : "") + (o.Fh != null ? $" \"fh={o.Fh}\"" : "")
+                + (MphRead.Entities.PlayerEntity.NetTurretFollow ? "" : " turretfollow=0");
         }
 
         // fh=<import root>: First Hunt's game registered (its arenas, Core FirstHunt/FirstHuntGame.cs), its own lobbies
@@ -583,12 +589,19 @@ namespace MphRead
                 Thread.Sleep(20);
             }
             string? hostScores = null, hostEvents = null, hostBoard = null, hostResults = null, hostResultsProblem = null, hostEnd = null;
+            string? turretKillProblem = null;
             if (net.Joiners.Count(j => !j.Left) < o.Players - 1)
             {
                 Console.WriteLine($"host: {net.Joiners.Count(j => !j.Left)} of {o.Players - 1} joined in 30 s");
             }
             else
             {
+                // teams= (issue 18, 12-03): each seat's team in the match START sends (any split, up to four teams)
+                for (int i = 0; o.Teams != null && i < o.Teams.Length && i < net.Settings!.Players.Count; i++)
+                {
+                    net.Settings.Players[i].Team = o.Teams[i];
+                }
+                if (o.Teams != null) Console.WriteLine($"host: teams {string.Join(",", net.Settings!.TeamAssignment())}");
                 if (o.Players > 2 || o.Rejoin > 0) // (rejoin=: as the app's menus do; a held seat is one that got its START)
                 {
                     net.SendStart(); // every joiner's final seat
@@ -613,8 +626,16 @@ namespace MphRead
                         Console.WriteLine($"host: joiner {o.Players - 1} STARTED AGAIN at frame {host.Frame}");
                     }, null, (int)((o.Rejoin + o.RejoinWait) * 1000), Timeout.Infinite);
                 }
-                RealTime(host, () => driver.Step(new CampaignInput { SelectWeapon = BeamType.None }),
-                    o.HostLeave > 0 ? o.HostLeave : o.Time + 12 + (o.Rejoin > 0 ? 20 : 0));
+                RealTime(host, () =>
+                {
+                    driver.Step(new CampaignInput { SelectWeapon = BeamType.None });
+                    if (o.TurretKill > 0) OnlineMatchTool.KillTurrets(net.Settings!.Players.Count, (int)(o.TurretKill * 60));
+                }, o.HostLeave > 0 ? o.HostLeave : o.Time + 12 + (o.Rejoin > 0 ? 20 : 0));
+                if (o.TurretKill > 0)
+                {
+                    Console.WriteLine($"host: turretkill= killed {OnlineMatchTool.TurretKills} turret(s)");
+                    if (OnlineMatchTool.TurretKills == 0) turretKillProblem = "turretkill=: the host killed no turret";
+                }
                 hostEnd = host.Ended ? OnlineMatchTool.EndedAt() : null;
                 killTimer?.Dispose();
                 backTimer?.Dispose();
@@ -638,6 +659,7 @@ namespace MphRead
             }
             net.Dispose();
             var problems = new List<string>();
+            if (turretKillProblem != null) problems.Add(turretKillProblem);
             for (int k = 0; k < clients.Count; k++)
             {
                 (Process process, List<string> output) = clients[k];
@@ -666,6 +688,12 @@ namespace MphRead
                         && !(o.Rejoin > 0 && k == clients.Count - 1)) // (the killed app: the restarted one's scores count)
                     {
                         problems.Add($"client {k + 1} {scores ?? "no SCORES"} / {events ?? "no OBJEVENTS"}");
+                    }
+                    // 11-27: no turret stood here that the host lost (LAN: the snapshot's Turret flag)
+                    string? ghosts = output.FirstOrDefault(l => l.StartsWith("GHOSTTURRETS "));
+                    if (ghosts != null && !ghosts.StartsWith("GHOSTTURRETS 0 "))
+                    {
+                        problems.Add($"client {k + 1} {ghosts} (a turret up here that the host no longer has)");
                     }
                     // the held-Select live scoreboard as the joiner draws it
                     string? board = output.FirstOrDefault(l => l.StartsWith("BOARD "));
@@ -808,6 +836,7 @@ namespace MphRead
             {
                 driver.Step(Brain(host, out _, o.Trooper));
                 watch.Watch(host.Player, (int)host.Frame);
+                OnlineMatchTool.SampleGhostTurrets(net.Settings!.Players.Count); // (11-27)
             }, o.Leave > 0 ? o.Leave : o.Time + 20);
             if (o.Trooper)
             {
@@ -825,6 +854,7 @@ namespace MphRead
             Console.WriteLine(OnlineMatchTool.Board());
             Console.WriteLine(OnlineMatchTool.Results(net.Settings!.Players.Count));
             Console.WriteLine(OnlineMatchTool.ObjectiveEvents());
+            Console.WriteLine(OnlineMatchTool.GhostTurretsLine()); // (11-27: a turret up here that the host lost)
             host.Dispose();
         }
 

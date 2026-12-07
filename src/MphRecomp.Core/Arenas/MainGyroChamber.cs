@@ -15,7 +15,8 @@ namespace MphRecomp.Arenas
     // Main Gyro Chamber (Echoes' Sanctuary Fortress room, Metroid5.pak MREA 73342a54) as a multiplayer arena (thread 6a6158,
     // owner 2026-11-16). The room is frozen as the campaign leaves it, before the rest of EchoesArena.Import reads it
     // (Freeze rewrites the script objects' transforms, Active and layers):
-    //   the two elevators down (their lower waypoints), each with a jump pad to its top stop (ElevatorPads)
+    //   the two elevators down (their lower waypoints); no pads on them (12-03: the owner places their own with the placer;
+    //   the import's ElevatorPads, a pad on each to its top stop, came out)
     //   the three glass panels gone, whole and broken (owner 2026-11-16: "remove them so that it leaves holes that can be
     //   jumped through"); the centre sphere broken (gone: its bottom pieces stay), the L2 pickup gone
     //   the gyro rings at the pose they stop at (the outer ring on its Lower gyro waypoint; the inner one as authored)
@@ -23,9 +24,10 @@ namespace MphRecomp.Arenas
     //   the cannon's own pieces gone: ArenaCannons.Find turns its SPFN and ball slot into a jump pad to its landing
     //   no spider ball (EchoesArena skips the spider track flags here; the BALWs and the hint go)
     // The five doors are sealed with Echoes' lock look as Mining Plaza's (door closed, Door Lock, shield, own box; the
-    // two Missile Locks too). The morph ball tunnels are blocked (owner 2026-11-16, in place of the alt form hop first
-    // asked for: "block off the morph ball tunnels ... plug them with crates"): each mouth, found from the collision
-    // (TunnelPlugs), gets Sanctuary's Cliff Crate, solid by its box.
+    // two Missile Locks too). The morph ball tunnels are open: the Cliff Crates that plugged their mouths (11-16) are gone
+    // (owner 2026-12-01: "remove all the crates i had you add to the morph ball tunnels"); the crate is a dev placer item
+    // instead. The two glass windows the owner shot out (12-01) are gone too (Panes); the one at MPH x 43-53 is back in
+    // Capture matches only (owner 12-04, ModeGlass).
     internal static class MainGyroChamber
     {
         public const string Key = "M08_MainGyroChamber";
@@ -51,7 +53,6 @@ namespace MphRecomp.Arenas
             (Elevator, "Elevator", -11.2f, 3.2f, new Vector2(62.46f, 216.43f)),
             (ElevatorI, "Elevator I", -34.8f, -11.2f, new Vector2(74.46f, 216.43f)),
         };
-        const float ElevatorHalf = 5;
         static readonly string[] LightFx = { "Glow", "holo" };   // Echoes metres: the platforms are 10 x 10
 
         const uint LockAncs = 0x9486a701, ShieldModel = 0x6b78fd92;
@@ -99,7 +100,7 @@ namespace MphRecomp.Arenas
         // ---- collision ----
 
         public static void Seals(Pak pak, List<Mrea.ScriptObject> scripts, Func<float, float, float, Vector3> map,
-            IReadOnlyList<float[]> plugs, Action<Vector3, Vector3, Vector3, Mrea.Surface> solid, List<string> notes)
+            Action<Vector3, Vector3, Vector3, Mrea.Surface> solid, List<string> notes)
         {
             int count = 0;
             void Tri(Vector3 a, Vector3 b, Vector3 c, Vector3 inside, Mrea.Surface s)
@@ -133,12 +134,7 @@ namespace MphRecomp.Arenas
             {
                 if (!OwnBox(d, Mrea.Surface.Metal)) notes.Add($"Main Gyro Chamber: {d:x8} has no collision box; left open");
             }
-            if (plugs.Count > 0)
-            {
-                (Vector3 lo, Vector3 hi) = Bounds(Cmdl.Load(pak.Get, CrateModel));
-                foreach (float[] xf in plugs) Box(xf, lo, hi, Mrea.Surface.Metal);
-            }
-            notes.Add($"Main Gyro Chamber: {count} sealing collision triangles (5 doors, 2 Missile Locks, {plugs.Count} tunnel crates)");
+            notes.Add($"Main Gyro Chamber: {count} sealing collision triangles (5 doors, 2 Missile Locks)");
             int before = count;
             var solidOnes = new List<string>();
             foreach (Mrea.ScriptObject o in RoomActors(scripts))
@@ -147,7 +143,15 @@ namespace MphRecomp.Arenas
                 if (o.Type == "ACTR" && o.Root.Find(SolidId) is not { Data: [not 0, ..] }) continue;
                 if (MeshTris(pak, o, dp.U32, map) is { } tris)
                 {
-                    foreach ((Vector3 a, Vector3 b, Vector3 c, Vector3 mid) in tris) Tri(a, b, c, mid, Mrea.Surface.Metal);
+                    // in the mesh's own facing (ReadDcln wound), not turned away from its middle: the Outer Ring is a
+                    // ring, its middle in the hole, so that turned its inner wall and bevels into the ring and you fell
+                    // through its inner edge into it (owner 12-01, replay 20261201-220901 at 0:14)
+                    foreach ((Vector3 a, Vector3 b, Vector3 c, _) in tris)
+                    {
+                        if (Vector3.Cross(b - a, c - a).LengthSquared < 1e-10f) continue;
+                        solid(a, b, c, Mrea.Surface.Metal);
+                        count++;
+                    }
                     solidOnes.Add($"{o.Name} {o.Id:x8}");
                 }
                 else notes.Add($"Main Gyro Chamber: {o.Name} {o.Id:x8} collision {dp.U32:x8} not read; not solid");
@@ -158,7 +162,7 @@ namespace MphRecomp.Arenas
         // a collision mesh (DCLN) at an object's transform as MPH triangles with the mesh's middle (as MiningPlaza.MeshTris)
         static List<(Vector3 A, Vector3 B, Vector3 C, Vector3 Mid)>? MeshTris(Pak pak, Mrea.ScriptObject o, uint mesh, Func<float, float, float, Vector3> map)
         {
-            if (!pak.Contains(mesh) || EchoesTurret.ReadDcln(pak.Get(mesh)) is not (float[] v, int[] t)) return null;
+            if (!pak.Contains(mesh) || EchoesTurret.ReadDcln(pak.Get(mesh), wound: true) is not (float[] v, int[] t)) return null;
             float[] xf = o.Transform;
             if ((MathF.Abs(xf[6] - 1) > 0.01f || MathF.Abs(xf[7] - 1) > 0.01f || MathF.Abs(xf[8] - 1) > 0.01f)
                 && o.Root.Find(ModelId) is { Data.Length: >= 4 } mp && pak.Contains(mp.U32))
@@ -187,7 +191,8 @@ namespace MphRecomp.Arenas
             for (int i = 0; i < v.Length / 3; i++) mid += P(i);
             mid /= Math.Max(1, v.Length / 3);
             var res = new List<(Vector3, Vector3, Vector3, Vector3)>();
-            for (int k = 0; k + 2 < t.Length; k += 3) res.Add((P(t[k]), P(t[k + 1]), P(t[k + 2]), mid));
+            bool mirrored = xf[6] * xf[7] * xf[8] < 0;   // a mirroring scale turns every face over; keep them facing out
+            for (int k = 0; k + 2 < t.Length; k += 3) res.Add(mirrored ? (P(t[k]), P(t[k + 2]), P(t[k + 1]), mid) : (P(t[k]), P(t[k + 1]), P(t[k + 2]), mid));
             return res;
         }
 
@@ -210,7 +215,7 @@ namespace MphRecomp.Arenas
 
         // ---- the look ----
 
-        public static void Looks(Pak pak, List<Mrea.ScriptObject> scripts, IReadOnlyList<float[]> plugs, Func<float, float, float, Vector3> map,
+        public static void Looks(Pak pak, List<Mrea.ScriptObject> scripts, Func<float, float, float, Vector3> map,
             ArenaRaycaster ray, IReadOnlyList<Mrea.Light> lights, EchoesArena.Info info, List<ArenaHdWriter.Placed> placed)
         {
             var drawn = new List<string>();
@@ -268,12 +273,6 @@ namespace MphRecomp.Arenas
             {
                 if (Obj(scripts, id) is { } o && o.Root.Find(ModelId) is { Data.Length: >= 4 } mp && mp.U32 != uint.MaxValue) Model(o, mp.U32, $"{o.Name} {o.Id:x8}");
             }
-            if (plugs.Count > 0)
-            {
-                (Vector3 lo, Vector3 hi) = Bounds(Cmdl.Load(pak.Get, CrateModel));
-                for (int i = 0; i < plugs.Count; i++)
-                    Add($"Tunnel Crate {i + 1}", new ArenaHdWriter.Placed(CrateModel, plugs[i], 0), ArenaHdWriter.Place(plugs[i], (lo + hi) / 2));
-            }
             info.Notes.Add($"Main Gyro Chamber: {drawn.Count} sealing models drawn: {string.Join(", ", drawn)}");
             drawn.Clear();
             foreach (Mrea.ScriptObject o in RoomActors(scripts))
@@ -288,6 +287,55 @@ namespace MphRecomp.Arenas
                 else if (o.Root.Find(ModelId) is { Data.Length: >= 4 } mp && mp.U32 != uint.MaxValue) Model(o, mp.U32, name);
             }
             info.Notes.Add($"Main Gyro Chamber: {drawn.Count} room actor models drawn: {string.Join(", ", drawn)}");
+        }
+
+        // ---- the dev placer's crate ----
+
+        // Sanctuary's Cliff Crate as a placer prop (owner 2026-12-01, PlacedProps): its model in a pass of its own at its
+        // own size, foot at the origin; its box; Echoes' lighting on an 8-unit grid over the room (the sample nearest a placed
+        // crate lights it)
+        public static void Props(Pak pak, Func<float, float, float, Vector3> map, ArenaRaycaster ray, IReadOnlyList<Mrea.Light> lights,
+            EchoesArena.Info info, List<ArenaHdWriter.Placed> placed)
+        {
+            if (!pak.Contains(CrateModel))
+            {
+                info.Notes.Add($"Main Gyro Chamber: the Cliff Crate {CrateModel:x8} is not in the pak: no placer crate");
+                return;
+            }
+            (Vector3 lo, Vector3 hi) = Bounds(Cmdl.Load(pak.Get, CrateModel));
+            var foot = new Vector3((lo.X + hi.X) / 2, (lo.Y + hi.Y) / 2, lo.Z);
+            int pass = placed.Count == 0 ? ArenaHdWriter.FirstPlacedPass : Math.Max(ArenaHdWriter.FirstPlacedPass, placed.Max(p => p.Pass) + 1);
+            placed.Add(new ArenaHdWriter.Placed(CrateModel, new[] { -foot.X, -foot.Y, -foot.Z, 0, 0, 0, 1f, 1, 1 }, pass));
+            var mlo = new Vector3(float.MaxValue);
+            var mhi = new Vector3(float.MinValue);
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 e = new Vector3((i & 1) != 0 ? hi.X : lo.X, (i & 2) != 0 ? hi.Y : lo.Y, (i & 4) != 0 ? hi.Z : lo.Z) - foot;
+                Vector3 m = map(e.X, e.Y, e.Z);
+                mlo = Vector3.ComponentMin(mlo, m);
+                mhi = Vector3.ComponentMax(mhi, m);
+            }
+            var prop = new PlacedProps.PropModel { Name = PlacedProps.CliffCrate, Pass = pass, Min = new[] { mlo.X, mlo.Y, mlo.Z }, Max = new[] { mhi.X, mhi.Y, mhi.Z } };
+            // the grid: MPH units over the room's box, each point back to Echoes metres for EchoesCrates.Lighting
+            const float Step = 8f;
+            Vector3 one = map(1, 1, 1);
+            float scale = MathF.Abs(one.X);
+            Vector3 rmin = new(info.Min[0], info.Min[1], info.Min[2]), rmax = new(info.Max[0], info.Max[1], info.Max[2]);
+            static float R(float v) => MathF.Round(v, 3);
+            for (float x = rmin.X + Step / 2; x < rmax.X; x += Step)
+                for (float y = rmin.Y + Step / 2; y < rmax.Y; y += Step)
+                    for (float z = rmin.Z + Step / 2; z < rmax.Z; z += Step)
+                    {
+                        var echoes = new Vector3(x, -z, y) / scale;
+                        (float[] amb, List<float[]> lit) = EchoesCrates.Lighting(lights, echoes, map, ray);
+                        var sample = new List<float> { R(x), R(y), R(z), R(amb[0]), R(amb[1]), R(amb[2]) };
+                        foreach (float[] l in lit) sample.AddRange(l.Select(R));
+                        prop.Light.Add(sample.ToArray());
+                    }
+            info.Props ??= new();
+            info.Props.Add(prop);
+            info.Notes.Add($"Main Gyro Chamber: placer prop {PlacedProps.CliffCrate} {CrateModel:x8} in pass {pass}, box "
+                + $"{mhi.X - mlo.X:0.00} x {mhi.Y - mlo.Y:0.00} x {mhi.Z - mlo.Z:0.00} units, {prop.Light.Count} lighting samples");
         }
 
         // ---- spawns ----
@@ -338,54 +386,6 @@ namespace MphRecomp.Arenas
             return res;
         }
 
-        // ---- the elevators' jump pads ----
-
-        // a pad on each frozen elevator to where its ride ends: the floor nearest its shaft at its top stop (Tune solves
-        // the launch once the arena loads)
-        public static List<ArenaCannons.Cannon> ElevatorPads(List<Mrea.ScriptObject> scripts, ArenaRaycaster ray,
-            Func<float, float, float, Vector3> map, List<string> notes)
-        {
-            var res = new List<ArenaCannons.Cannon>();
-            static float[] F(Vector3 v) => new[] { v.X, v.Y, v.Z };
-            foreach (var e in Elevators)
-            {
-                if (Obj(scripts, e.Id) == null) continue;
-                Vector3 above = map(e.Middle.X, e.Middle.Y, e.Down + 2);
-                if (ray.FloorBelow(above, 4) is not Vector3 pad)
-                {
-                    notes.Add($"Main Gyro Chamber: {e.Name}: no floor on the frozen platform; no pad");
-                    continue;
-                }
-                Vector3 c = map(e.Middle.X, e.Middle.Y, e.Top);
-                float half = (map(ElevatorHalf, 0, 0) - map(0, 0, 0)).Length;
-                Vector3? best = null;
-                for (float r = half + 1.5f; r <= half + 16 && best == null; r += 1)
-                {
-                    Vector3? fallback = null;
-                    for (int k = 0; k < 16; k++)
-                    {
-                        float a = k * MathF.PI / 8;
-                        Vector3 p = c + new Vector3(MathF.Cos(a), 0, MathF.Sin(a)) * r;
-                        if (ray.FloorBelow(p + Vector3.UnitY * 1.0f, 1.6f) is not Vector3 f || MathF.Abs(f.Y - c.Y) > 0.6f) continue;
-                        if (ray.Cast(f + Vector3.UnitY * 0.1f, f + Vector3.UnitY * 1.9f) != null) continue;
-                        // reached from the ride's top stop (Elevator I's shaft is walled up to its ceiling but one side)
-                        if (ray.Cast(c + Vector3.UnitY * 1.0f, f + Vector3.UnitY * 1.0f) != null) continue;
-                        if (ArenaCannons.Room(ray, f) >= 2) { best = f; break; }
-                        fallback ??= f;
-                    }
-                    best ??= fallback;
-                }
-                if (best is not Vector3 target)
-                {
-                    notes.Add($"Main Gyro Chamber: {e.Name}: no floor at its top stop; no pad");
-                    continue;
-                }
-                res.Add(new ArenaCannons.Cannon { Name = e.Name, Rule = "elevator top stop", Slot = F(pad), Pad = F(pad), Marker = F(target), Target = F(target) });
-                notes.Add($"Main Gyro Chamber: {e.Name} pad at ({pad.X:0.0}, {pad.Y:0.0}, {pad.Z:0.0}) to ({target.X:0.0}, {target.Y:0.0}, {target.Z:0.0})");
-            }
-            return res;
-        }
-
         // ---- the window ----
 
         // the Window behind first puzzle (002402bc, dropped) has a curved shell ~1 m thick in the area's own collision
@@ -409,157 +409,146 @@ namespace MphRecomp.Arenas
             return true;
         }
 
-        // ---- the morph ball tunnels ----
+        // ---- the two shot-out windows (owner 12-01, replay 20261201-220901 at 0:11/0:12) ----
 
-        // a Cliff Crate (Echoes transform) in each tunnel mouth. Tunnel cells (MPH units, a Step grid): a floor of the area's
-        // own collision with a ceiling 0.6-1.5 units over it (a biped can't stand there; the room's tunnels are 2 Echoes
-        // metres, ~1.19 units). A mouth cell is one whose neighbour, at its floor's height, isn't tunnel and is open (clear
-        // sideways for Clear: a side wall is nearer); the mouth cells of a big enough tunnel, grouped, get crates across them,
-        // the front face at the open edge, the row as wide as the group and as tall as the tunnel (each end dug into the
-        // walls), split so no crate is much wider than it is tall. Both ends of each tunnel (and the side the Window behind
-        // first puzzle closed) get crates, so no stub is left to hide in
-        public static List<float[]> TunnelPlugs(Pak pak, ArenaRaycaster ray, Func<float, float, float, Vector3> map, List<string> notes)
+        // "i want both of those glass windows gone so you can jump through": the two curved glass panes between the outer
+        // ring and the cannon room (the area's own geometry, not actors). Each is drawn as one additive glass material
+        // (texture 633f482b, ~5.8 x 3.3 units) and is solid as a pane ~0.5 m thick in the area's collision (two faces,
+        // 8 triangles each: c594-609 and c610-625). A pane triangle: in a window's box, each corner within PaneNear of
+        // the drawn glass and facing as it does; the opening's rim (sill floor, lintel, jambs) crosses the glass and stays
+        static readonly (Vector3 Lo, Vector3 Hi)[] PaneBoxes =
         {
-            var plugs = new List<float[]>();
-            if (!pak.Contains(CrateModel))
+            (new(46.7f, 247.2f, -11.4f), new(64.3f, 256.8f, -1.0f)),   // MPH x 28-38
+            (new(72.6f, 247.2f, -11.4f), new(90.2f, 256.8f, -1.0f)),   // MPH x 43-53
+        };
+        const uint PaneTexture = 0x633f482b;
+        const float PaneNear = 0.5f, PaneFacing = 0.9f;
+        // the pane that is back in Capture only (owner 2026-12-04: "on main gyro for capture only, can we restore the
+        // glass panel window on the left": PaneBoxes' second, MPH x 43-53): out of the arena's collision and look like
+        // the other, kept apart for ModeGlass
+        const int CapturePane = 1;
+        static readonly string[] CapturePaneModes = { nameof(GameMode.Capture) };
+
+        public sealed class Panes
+        {
+            internal readonly List<(Vector3 A, Vector3 B, Vector3 C, Vector3 N)> Glass = new();
+            int _collision, _render, _kept;
+            // the Capture pane's collision triangles (MPH units, 9 floats each) and their terrain
+            readonly List<float> _keptTris = new();
+            MphRead.Terrain _keptTerrain = MphRead.Terrain.Metal;
+
+            static int BoxOf(Vector3 p) => Array.FindIndex(PaneBoxes, b => p.X >= b.Lo.X && p.Y >= b.Lo.Y && p.Z >= b.Lo.Z && p.X <= b.Hi.X && p.Y <= b.Hi.Y && p.Z <= b.Hi.Z);
+            static bool InBox(Vector3 p) => BoxOf(p) >= 0;
+
+            static bool IsGlass(Cmdl g, int t, Func<int, Vector3> corner)
             {
-                notes.Add($"Main Gyro Chamber: crate model {CrateModel:x8} not in the pak; tunnels left open");
-                return plugs;
+                Cmdl.Material m = g.Materials[g.TriangleMaterial[t]];
+                return m.BlendSrc == 1 && m.BlendDst == 1 && m.TexIds.Contains(PaneTexture) && InBox((corner(0) + corner(1) + corner(2)) / 3);
             }
-            const float Step = 0.3f, Depth = 1.0f, Side = 0.5f, Clear = 0.9f, Wide = 1.6f;
-            const int MinTunnel = 60;
-            float scale = map(1, 0, 0).X;
-            var cells = new Dictionary<(int X, int Z), List<(float Floor, float Ceil)>>();
-            int x0 = (int)MathF.Floor(ray.Min.X / Step), x1 = (int)MathF.Ceiling(ray.Max.X / Step);
-            int z0 = (int)MathF.Floor(ray.Min.Z / Step), z1 = (int)MathF.Ceiling(ray.Max.Z / Step);
-            float top = ray.Max.Y + 1, bottom = ray.Min.Y - 1;
-            for (int ix = x0; ix <= x1; ix++)
+
+            internal static Panes Find(Cmdl geo)
             {
-                for (int iz = z0; iz <= z1; iz++)
+                var res = new Panes();
+                for (int t = 0; t < geo.TriangleCount; t++)
                 {
-                    float y = top;
-                    for (int guard = 0; guard < 64 && y > bottom; guard++)
+                    Vector3 P(int k) { int i = geo.Triangles[3 * t + k].P; return new Vector3(geo.Positions[3 * i], geo.Positions[3 * i + 1], geo.Positions[3 * i + 2]); }
+                    if (!IsGlass(geo, t, P)) continue;
+                    Vector3 n = Vector3.Cross(P(1) - P(0), P(2) - P(0));
+                    if (n.LengthSquared > 1e-10f) res.Glass.Add((P(0), P(1), P(2), n.Normalized()));
+                }
+                return res;
+            }
+
+            // the area's collision triangle t (Echoes coords) is one of the panes
+            public bool DropCollision(Mrea.Collision col, int t, List<string> notes)
+            {
+                if (Glass.Count == 0) return false;
+                Vector3 E(int k) { int i = col.Triangles[3 * t + k]; return new Vector3(col.Vertices[3 * i], col.Vertices[3 * i + 1], col.Vertices[3 * i + 2]); }
+                Vector3 a = E(0), b = E(1), c = E(2);
+                if (!InBox((a + b + c) / 3)) return false;
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared < 1e-10f) return false;
+                n.Normalize();
+                foreach (Vector3 p in new[] { a, b, c })
+                {
+                    float best = float.MaxValue;
+                    Vector3 bestN = Vector3.Zero;
+                    foreach (var q in Glass)
                     {
-                        var from = new Vector3(ix * Step, y, iz * Step);
-                        if (ray.Cast(from, new Vector3(from.X, bottom, from.Z)) is not { } h) break;
-                        float hy = y + (bottom - y) * h.T;
-                        y = hy - 0.05f;
-                        if (h.Normal.Y < 0.7f) continue;
-                        var f = new Vector3(from.X, hy, from.Z);
-                        if (ray.Cast(f + Vector3.UnitY * 0.05f, f + Vector3.UnitY * 1.5f) is not { } up || up.Normal.Y > -0.7f) continue;
-                        float gap = 0.05f + 1.45f * up.T;
-                        if (gap < 0.6f) continue;
-                        if (!cells.TryGetValue((ix, iz), out var list)) cells[(ix, iz)] = list = new();
-                        list.Add((hy, hy + gap));
+                        float d = (p - Closest(p, q.A, q.B, q.C)).Length;
+                        if (d < best) { best = d; bestN = q.N; }
                     }
+                    if (best > PaneNear || MathF.Abs(Vector3.Dot(n, bestN)) < PaneFacing) return false;
                 }
+                _collision++;
+                string key = "Main Gyro Chamber: shot-out windows, pane collision triangles dropped: ";
+                int j = notes.FindIndex(x => x.StartsWith(key));
+                if (j < 0) notes.Add(key + _collision);
+                else notes[j] = key + _collision;
+                return true;
             }
-            static bool Near(float a, float b) => MathF.Abs(a - b) < 0.4f;
-            var all = new List<(int X, int Z, float Floor, float Ceil)>();
-            var index = new Dictionary<(int, int, int), int>();
-            foreach (((int X, int Z) k, List<(float Floor, float Ceil)> l) in cells)
+
+            // ArenaHdWriter.Write's dropArea: the panes' glass left out of the look
+            public bool DropRender(Cmdl g, int t)
             {
-                for (int j = 0; j < l.Count; j++)
-                {
-                    index[(k.X, k.Z, j)] = all.Count;
-                    all.Add((k.X, k.Z, l[j].Floor, l[j].Ceil));
-                }
+                Vector3 P(int k) { int i = g.Triangles[3 * t + k].P; return new Vector3(g.Positions[3 * i], g.Positions[3 * i + 1], g.Positions[3 * i + 2]); }
+                if (!IsGlass(g, t, P)) return false;
+                _render++;
+                return true;
             }
-            int Find(int x, int z, float floor) =>
-                cells.TryGetValue((x, z), out var l) && l.FindIndex(c => Near(c.Floor, floor)) is int j and >= 0 ? index[(x, z, j)] : -1;
-            // the tunnels: cells joined side by side at about the same floor
-            int[] comp = Enumerable.Repeat(-1, all.Count).ToArray();
-            var sizes = new List<int>();
-            (int, int)[] four = { (1, 0), (-1, 0), (0, 1), (0, -1) };
-            for (int i = 0; i < all.Count; i++)
+
+            // a pane collision triangle DropCollision took (t, in the room as a, b, c): the Capture pane's are kept apart
+            public void Keep(Mrea.Collision col, int t, Vector3 a, Vector3 b, Vector3 c, MphRead.Terrain terrain)
             {
-                if (comp[i] >= 0) continue;
-                int c = sizes.Count, n = 0;
-                var todo = new Stack<int>();
-                todo.Push(i);
-                comp[i] = c;
-                while (todo.Count > 0)
+                Vector3 mid = Vector3.Zero;
+                for (int k = 0; k < 3; k++)
                 {
-                    int k = todo.Pop();
-                    n++;
-                    foreach ((int dx, int dz) in four)
-                    {
-                        int j = Find(all[k].X + dx, all[k].Z + dz, all[k].Floor);
-                        if (j >= 0 && comp[j] < 0) { comp[j] = c; todo.Push(j); }
-                    }
+                    int i = col.Triangles[3 * t + k];
+                    mid += new Vector3(col.Vertices[3 * i], col.Vertices[3 * i + 1], col.Vertices[3 * i + 2]) / 3;
                 }
-                sizes.Add(n);
+                if (BoxOf(mid) != CapturePane) return;
+                _keptTris.AddRange(new[] { a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z });
+                _keptTerrain = terrain;
             }
-            // the mouth cells: a side open at the cell's floor
-            var mouths = new List<(int Cell, Vector2 Dir)>();
-            for (int i = 0; i < all.Count; i++)
+
+            // ArenaHdWriter.Write's areaPass: the Capture pane's glass, drawn in a pass of its own
+            public bool KeepRender(Cmdl g, int t)
             {
-                if (sizes[comp[i]] < MinTunnel) continue;
-                var p = new Vector3(all[i].X * Step, all[i].Floor + 0.4f, all[i].Z * Step);
-                foreach ((int dx, int dz) in four)
-                {
-                    if (Find(all[i].X + dx, all[i].Z + dz, all[i].Floor) >= 0) continue;
-                    if (ray.Cast(p, p + new Vector3(dx, 0, dz) * Clear) != null) continue;
-                    mouths.Add((i, new Vector2(dx, dz)));
-                }
+                Vector3 P(int k) { int i = g.Triangles[3 * t + k].P; return new Vector3(g.Positions[3 * i], g.Positions[3 * i + 1], g.Positions[3 * i + 2]); }
+                if (!IsGlass(g, t, P) || BoxOf((P(0) + P(1) + P(2)) / 3) != CapturePane) return false;
+                _kept++;
+                return true;
             }
-            // grouped: mouth cells near each other (two cells or less) at about the same floor, facing about the same way
-            int[] group = Enumerable.Repeat(-1, mouths.Count).ToArray();
-            var groups = new List<List<int>>();
-            for (int i = 0; i < mouths.Count; i++)
+
+            // the Capture pane for ModeGlass, drawn in pass (null: its triangles weren't found)
+            public ModeGlass.Pane? CapturePaneIn(int pass) => _keptTris.Count == 0 ? null : new ModeGlass.Pane
             {
-                if (group[i] >= 0) continue;
-                var g = new List<int> { i };
-                group[i] = groups.Count;
-                for (int k = 0; k < g.Count; k++)
-                {
-                    var a = all[mouths[g[k]].Cell];
-                    for (int j = 0; j < mouths.Count; j++)
-                    {
-                        var b = all[mouths[j].Cell];
-                        if (group[j] >= 0 || Math.Abs(a.X - b.X) > 2 || Math.Abs(a.Z - b.Z) > 2 || !Near(a.Floor, b.Floor)
-                            || Vector2.Dot(mouths[g[k]].Dir, mouths[j].Dir) < 0) continue;
-                        group[j] = groups.Count;
-                        g.Add(j);
-                    }
-                }
-                groups.Add(g);
-            }
-            (Vector3 clo, Vector3 chi) = Bounds(Cmdl.Load(pak.Get, CrateModel));
-            Vector3 csize = chi - clo, cmid = (clo + chi) / 2;
-            var said = new List<string>();
-            foreach (List<int> g in groups)
+                Name = "window, MPH x 43-53", Modes = CapturePaneModes, Pass = pass, Tris = _keptTris.Select(v => MathF.Round(v, 4)).ToArray(),
+                Terrain = _keptTerrain.ToString(),
+            };
+
+            public string Note => $"Main Gyro Chamber: shot-out windows: {Glass.Count} glass triangles found, {_collision} pane collision triangles dropped, {_render} glass triangles left out of the look"
+                + $"; kept for Capture only (mode_glass.json): {_keptTris.Count / 9} collision triangles, {_kept} glass triangles in their own pass";
+
+            // the nearest point of a triangle to p (Ericson, Real-Time Collision Detection 5.1.5)
+            static Vector3 Closest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
             {
-                if (g.Count < 2) continue;   // (a lone open side: a notch, not a mouth)
-                Vector2 d = g.Aggregate(Vector2.Zero, (v, m) => v + mouths[m].Dir).Normalized();
-                var across = new Vector2(-d.Y, d.X);
-                var pts = g.Select(m => new Vector2(all[mouths[m].Cell].X, all[mouths[m].Cell].Z) * Step).ToList();
-                float aMin = pts.Min(v => Vector2.Dot(v, across)), aMax = pts.Max(v => Vector2.Dot(v, across));
-                float front = pts.Max(v => Vector2.Dot(v, d)) + Step / 2;
-                float width = aMax - aMin + Step + 2 * Side, start = aMin - Step / 2 - Side;
-                float floor = g.Min(m => all[mouths[m].Cell].Floor) - 0.05f, ceil = g.Max(m => all[mouths[m].Cell].Ceil) + 0.05f;
-                int n = Math.Max(1, (int)MathF.Ceiling(width / Wide));
-                float w = width / n;
-                // Echoes: x = X, y = -Z, z = Y (metres); the crate's own x across the mouth, y along it, z up
-                var dirE = new Vector2(across.X, -across.Y);
-                float rot = MathHelper.RadiansToDegrees(MathF.Atan2(dirE.Y, dirE.X));
-                var size = new Vector3(w, Depth, ceil - floor) / scale;
-                for (int k = 0; k < n; k++)
-                {
-                    Vector2 mid2 = across * (start + w * (k + 0.5f)) + d * (front - Depth / 2);
-                    var xf = new float[] { 0, 0, 0, 0, 0, rot, size.X / csize.X, size.Y / csize.Y, size.Z / csize.Z };
-                    var centre = new Vector3(mid2.X / scale, -mid2.Y / scale, (floor + ceil) / 2 / scale);
-                    Vector3 off = ArenaHdWriter.Place(xf, cmid);
-                    xf[0] = centre.X - off.X; xf[1] = centre.Y - off.Y; xf[2] = centre.Z - off.Z;
-                    plugs.Add(xf);
-                }
-                Vector2 c2 = across * (start + width / 2) + d * (front - Depth / 2);
-                said.Add($"({c2.X:0.0}, {floor:0.0}, {c2.Y:0.0}) {width:0.0} wide in {n}, {g.Count} cells, facing ({d.X:0.0}, {d.Y:0.0})");
+                Vector3 ab = b - a, ac = c - a, ap = p - a;
+                float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+                if (d1 <= 0 && d2 <= 0) return a;
+                Vector3 bp = p - b; float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+                if (d3 >= 0 && d4 <= d3) return b;
+                float vc = d1 * d4 - d3 * d2;
+                if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+                Vector3 cp = p - c; float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+                if (d6 >= 0 && d5 <= d6) return c;
+                float vb = d5 * d2 - d1 * d6;
+                if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+                float va = d3 * d6 - d5 * d4;
+                if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return b + (c - b) * ((d4 - d3) / (d4 - d3 + d5 - d6));
+                float den = 1 / (va + vb + vc);
+                return a + ab * (vb * den) + ac * (vc * den);
             }
-            notes.Add($"Main Gyro Chamber: {all.Count} tunnel cells in {sizes.Count} pieces ({sizes.Count(n => n >= MinTunnel)} tunnels, "
-                + $"{string.Join("/", sizes.Where(n => n >= MinTunnel).OrderByDescending(n => n))} cells); {mouths.Count} mouth cells; "
-                + $"{plugs.Count} crates: {string.Join("; ", said)}");
-            return plugs;
         }
     }
 }

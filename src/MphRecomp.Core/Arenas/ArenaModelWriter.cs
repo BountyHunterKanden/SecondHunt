@@ -31,12 +31,16 @@ namespace MphRecomp.Arenas
             public IReadOnlyList<PaletteData>? Palette { get; init; }
             public int ScrollS { get; init; }
             public int ScrollT { get; init; }
+            // map maker glass (E2): material alpha 0-31 and the render pass; the defaults are the old solid material
             public int Alpha { get; init; } = 31;
             public RenderMode RenderMode { get; init; } = RenderMode.Normal;
         }
 
         public const int ScrollFrames = 240;   // one scroll loop: 240 animation steps at 30 per second
 
+        // corners: 3 per triangle, in MPH units. Returns (model file, animation file).
+        // parts (map maker room portals): a room part per triangle, 0..partCount-1; each part gets its own room node
+        // ("rmMain", then RoomParts.PartName) over its own geometry node. Null: the one part, written as before.
         public static (byte[] Model, byte[] Anim) Write(string name, IReadOnlyList<Corner> corners, IReadOnlyList<TexMaterial>? texMaterials = null,
             IReadOnlyList<int>? parts = null, int partCount = 1)
         {

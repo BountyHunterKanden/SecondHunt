@@ -115,13 +115,26 @@ namespace MphRecomp.Frontend
         // ---- TRY CONTROLS' pop-up ----
 
         // TRY CONTROLS' press: the hunter icons + the bots' switch over CONTROLS (MultiplayerMenu.TryPicker.cs); a pick runs
-        private void OpenTryPicker(MenuEngine menu)
+        private void OpenTryPicker(MenuEngine menu, int? returnPage = null)
         {
+            _tryReturn = returnPage;
             Multiplayer?.OpenTryPicker(menu, () => _settings.TryActiveBots, active =>
             {
                 _settings.TryActiveBots = active;
                 _settings.Save(_settingsPath);
             }, StartTryControls);
+        }
+
+        // the page a run goes back to when it isn't CONTROLS (the HUD editor's TRY IT: the page CUSTOMIZE HUD is on)
+        private int? _tryReturn;
+
+        // the main-menu HUD editor's TRY IT (owner 2026-11-30: "a "try it" button that just launches the existing try
+        // controls thr exact same way that menu would"): the same pop-up over the page the editor was opened from, and
+        // back there after the run (FrontendRenderer.StepHudPreview, once the editor has closed)
+        public void OpenTryControls(MenuEngine menu)
+        {
+            if (_controlsFromHost || _inPause || InNetMatch) return; // (as TryRows: none over a game)
+            OpenTryPicker(menu, menu.Page?.Index);
         }
 
         // TRY CONTROLS: the picked hunter (and look) alone in Alinos Gateway with three practice bots
@@ -140,7 +153,8 @@ namespace MphRecomp.Frontend
             {
                 settings.Players.Add(new MatchPlayer { Hunter = t == hunter ? Hunter.Trace : t, Bot = true, Recolor = 1, BotLevel = 1 });
             }
-            if (_ctl != null) MultiplayerMenu.PendingReturn = _ctl.Page; // back to CONTROLS after the run
+            if (_tryReturn is int back) MultiplayerMenu.PendingReturn = back; // (the HUD editor's TRY IT: back to its page)
+            else if (_ctl != null) MultiplayerMenu.PendingReturn = _ctl.Page; // back to CONTROLS after the run
             MultiplayerMenu.DisarmMatch(); // (owner 10-24: a try run never counts for the license or the stats)
             StartOnlineMatch(MatchSetupText.Write(settings) + ";" + (_settings.TryActiveBots ? MatchSetupText.TryActivePart : MatchSetupText.TryPart));
         }

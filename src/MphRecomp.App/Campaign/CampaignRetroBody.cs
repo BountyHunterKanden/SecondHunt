@@ -41,6 +41,10 @@ internal sealed partial class CampaignRetroBody
         // depth); the Retro bodies draw their opaque parts unculled, blended parts culled as their material says, without depth
         public int Cull;            // GX cull mode: 0 none, 1 front, 2 back, 3 all
         public bool BlendDepth;
+        // a Retro body's blended layer laid over its own opaque skin (Echoes Dark Samus body3/body4 over body0/1: same
+        // surface, but the export's corners aren't bit-exact, so a <= depth test dropped whole triangles of the black spotted
+        // overlay some frames and the blue under it flashed through; owner 12-03): pulled forward as LayeredDraw's decals
+        public bool Decal;
         public bool DepthFirst => Pass == 0 && P.AlphaTest[3] != 1;
         public GxMaterial Gx = null!;
         public GxShader.Params P = null!;
@@ -102,6 +106,16 @@ internal sealed partial class CampaignRetroBody
     {
         string dir = DirOf(bodiesRoot, id);
         if (!Imported(bodiesRoot, id)) return null;
+        return Load(dir, id, null);
+    }
+
+    // a body the app ships (Core TrooperStandin: Limoki's no-import Trooper, written to a cache folder), not an import;
+    // repaint: each texture's pixels as loaded (its name, RGBA) -> what's drawn
+    public static CampaignRetroBody? TryLoadShipped(string dir, string id, Func<string, int[], int[]>? repaint) =>
+        NativeBody.Exists(dir) ? Load(dir, id, repaint) : null;
+
+    static CampaignRetroBody? Load(string dir, string id, Func<string, int[], int[]>? repaint)
+    {
         long t0 = Stopwatch.GetTimestamp();
         try
         {
@@ -112,7 +126,7 @@ internal sealed partial class CampaignRetroBody
                 Log.Warn(Tag, $"body {id}: no clip map for its clips -- the HD suit or MphRead's own model instead");
                 return null;
             }
-            var b = new CampaignRetroBody(id, dir, body, clips);
+            var b = new CampaignRetroBody(id, dir, body, clips, repaint);
             Log.Info(Tag, $"body {id}: {body.Data.BoneCount} bones, {body.Data.Materials.Length} materials, {body.Data.Anims.Count} clips, "
                 + $"height {body.Height:0.00} (scale {body.Scale:0.000}), {b._texNames.Count} textures; loaded in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
             return b;
@@ -140,9 +154,10 @@ internal sealed partial class CampaignRetroBody
         p.Reg[10] = rgb[2];
     }
 
-    CampaignRetroBody(string id, string dir, NativeBody body, BodyClips clips)
+    CampaignRetroBody(string id, string dir, NativeBody body, BodyClips clips, Func<string, int[], int[]>? repaint = null)
     {
         Id = id;
+        _repaint = repaint;
         _dir = dir;
         Body = body;
         Clips = clips;
@@ -163,6 +178,7 @@ internal sealed partial class CampaignRetroBody
                 // a Retro body's blended parts cull as the disc says (owner 10-18: Dark Samus's shoulder glow shimmered:
                 // unculled, unsorted, without depth, their far faces drew over the near ones in triangle order)
                 Cull = brawl || gx.Additive || gx.BlendEnable ? gx.CullMode & 3 : 0, BlendDepth = brawl && gx.DepthWrite,
+                Decal = !brawl && (gx.Additive || gx.BlendEnable) && !gx.DepthWrite,
             };
             GameRegister1(id, batch.P);
             at += mat.Vertices.Length;
@@ -224,12 +240,14 @@ internal sealed partial class CampaignRetroBody
         for (int i = 7; i < verts.Length; i += HdGun.FloatsPerVertex) verts[i] = 1 - verts[i];
     }
 
+    readonly Func<string, int[], int[]>? _repaint; // TryLoadShipped's
+
     (int[] Px, int W, int H) ReadPng(string name)
     {
         string file = Path.Combine(_dir, name + ".png");
         try
         {
-            if (name != "" && File.Exists(file) && AppPlatform.DecodeImage(file) is (int[] px, int w, int h)) return (px, w, h);
+            if (name != "" && File.Exists(file) && AppPlatform.DecodeImage(file) is (int[] px, int w, int h)) return (_repaint?.Invoke(name, px) ?? px, w, h);
         }
         catch (Exception ex)
         {
@@ -680,7 +698,17 @@ internal sealed partial class CampaignRetroBody
         else GLES30.GlDisable(0x0B44);
         int func = DepthFunc(P.DepthFunc);
         GLES30.GlDepthFunc(lequal && func == GLES30.GlLess ? GLES30.GlLequal : func);
+        if (b.Decal)
+        {
+            GLES30.GlEnable(GLES30.GlPolygonOffsetFill);
+            GLES30.GlPolygonOffset(-1f, -1f);
+        }
         GLES30.GlDrawArrays(GLES30.GlTriangles, b.Start, b.Count);
+        if (b.Decal)
+        {
+            GLES30.GlPolygonOffset(0f, 0f);
+            GLES30.GlDisable(GLES30.GlPolygonOffsetFill);
+        }
     }
 
     int U(int prog, string n) => _u.TryGetValue((prog, n), out int l) ? l : _u[(prog, n)] = GLES30.GlGetUniformLocation(prog, n);
@@ -729,8 +757,11 @@ internal sealed partial class CampaignRetroBody
         GLES30.GlUniform1i(U(prog, "uDD"), DdTex != 0 ? 1 : 0);
         GLES30.GlUniform1i(U(prog, "uCls7"), 15); // the double damage texture (GxShader reads it through uCls7)
         GlUniforms.UniformMatrix3fv(U(prog, "uDDMtx"), 1, false, DdMtx, 0);
-        for (int t = 0; t < 8; t++) GLES30.GlUniform1i(U(prog, "uTex" + t), t);
+        for (int t = 0; t < 8; t++) GLES30.GlUniform1i(U(prog, TexUniform[t]), t);
     }
+
+    // (made once, as CampaignSuit's: "uTex" + t made 8 strings at every program switch, every body, every frame)
+    static readonly string[] TexUniform = { "uTex0", "uTex1", "uTex2", "uTex3", "uTex4", "uTex5", "uTex6", "uTex7" };
 
     // this material's bones (its palette slots), in the pose Draw set
     void Palette(int prog, Batch b)

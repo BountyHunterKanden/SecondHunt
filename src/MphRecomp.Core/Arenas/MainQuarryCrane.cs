@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using MphRead;
 using MphRead.Entities;
+using MphRead.Formats;
 using MphRead.Formats.Collision;
 using MphRead.Formats.Culling;
+using MphRecomp.Arenas.Editor;
 using MphRecomp.Import.Retro;
 using OpenTK.Mathematics;
 
@@ -374,8 +376,10 @@ namespace MphRecomp.Arenas
         // the room's own effects and sounds for Prime1Fx.Import (role, PART id / game sfx id: Dust Effect's PART, the Sound
         // objects' ids; crane_clank is the rotate clips' own sound event, 6 s into each swing), and the Destroy Wall sound's
         // delay (s; after Prime's early timer, so none when the hit is the drawn crane's touch)
-        public static readonly (string, uint)[] Fx = { ("wall_dust", 0xdd12b8a3u) };
-        public static readonly (string, uint)[] Sfx = { ("crane_turn", 3548u), ("crane_stop", 4230u), ("wall_break", 3615u), ("crane_clank", 3539u) };
+        // (and the exploding crate's: Effect 000202d0 PART 36a5a078, Sound_Crate Dead 000202ee sfx 3617; MiningPlazaCrates.ExplodingCrate)
+        // (and the tall crates': Effect_Explosion 00020211 / 00020213 PART 63fea929 at scale 3; MiningPlazaCrates.TallCrates)
+        public static readonly (string, uint)[] Fx = { ("wall_dust", 0xdd12b8a3u), ("crate_blast", 0x36a5a078u), ("tall_blast", 0x63fea929u) };
+        public static readonly (string, uint)[] Sfx = { ("crane_turn", 3548u), ("wall_break", 3615u), ("crane_clank", 3539u), ("crate_dead", 3617u) };
         public const float WallSoundDelay = 0.5f, ClankAt = 6f;
         // the wall's camera shake (CameraShaker 00020210: 0.2 for 0.4 s), full within ShakeNear m
         internal const float Shake = 0.2f, ShakeNear = 12f;
@@ -429,6 +433,99 @@ namespace MphRecomp.Arenas
             return (lo, hi);
         }
 
+        // ---- the magnet (owner 2026-12-07: "give the object at the end of the rope or chain for the crane collision so a
+        // player can stand on it"; pad 3 "should land on the "wrecking ball"" whatever position the crane is in) ----
+        // The ROM's crane collision (Crane Right's DCLN 89f0f148, one mesh) already holds the magnet as a solid of its own
+        // (8.85 m square, Prime's CraneStop DCLN ac028689 has it at the swung spot), but CraneSeals turned every triangle away
+        // from the whole crane's middle, so the magnet's top faced down and players fell through it. In a match the magnet's
+        // solid is turned outward about its own middle and is its own entity (MainQuarryMagnetEntity), placed every frame as
+        // the drawn magnet (CraneMagnet's part: its swing on the wire too), and pad 3 is aimed at the same spot on it whenever
+        // the crane comes to rest. Magnet: MatchSettings.QuarryMagnet, set per match by MatchStart; replays before format 113
+        // play without it (the crane's one rigid collision, pad 3 as placed). Built at load from the stored triangles, so
+        // older imports get it too
+        public static bool Magnet { get; set; }
+
+        // the placer's pad the rule follows: PRIME_MAIN_QUARRY.json's third pad (the placer's "jump pad 3"), aimed in the file
+        // at the magnet swung out
+        internal const int MagnetPad = 2;
+
+        // TEST ONLY (owner 2026-12-07 "just for testing": the console can't be shot from the crane): the crane swings by
+        // itself after this many seconds at rest in each position. Off (0) unless the environment variable
+        // MPH_CRANE_AUTOSWING holds the seconds; never a setting, never on the wire or in replays (a replay recorded with
+        // it on won't play back the same). Dev builds only: a public build ignores the variable
+        public static float AutoSwingSeconds { get; set; } = !MphRecomp.Config.RecompSettings.PublicBuild &&
+            float.TryParse(Environment.GetEnvironmentVariable("MPH_CRANE_AUTOSWING"), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float s) && s > 0 ? s : 0;
+
+        // the crane's triangles grouped into its solids (triangles sharing corners): each solid's triangle starts
+        internal static List<List<int>> Solids(float[] t)
+        {
+            int n = t.Length / 9;
+            var parent = Enumerable.Range(0, n).ToArray();
+            int Find(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
+            var corner = new Dictionary<(float, float, float), int>();
+            for (int k = 0; k < n; k++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    var key = (t[9 * k + 3 * c], t[9 * k + 3 * c + 1], t[9 * k + 3 * c + 2]);
+                    if (corner.TryGetValue(key, out int o)) parent[Find(k)] = Find(o);
+                    else corner[key] = k;
+                }
+            }
+            return Enumerable.Range(0, n).GroupBy(Find).OrderBy(g => g.Key).Select(g => g.Select(k => 9 * k).ToList()).ToList();
+        }
+
+        static Vector3 At(float[] t, int i) => new(t[i], t[i + 1], t[i + 2]);
+
+        // a solid's triangles turned away from its own middle; null when it isn't convex (a corner in front of a face)
+        internal static float[]? Outward(float[] t, List<int> solid)
+        {
+            var corners = new List<Vector3>();
+            foreach (int k in solid) for (int c = 0; c < 3; c++) corners.Add(At(t, k + 3 * c));
+            Vector3 mid = corners.Aggregate(Vector3.Zero, (a, b) => a + b) / Math.Max(1, corners.Count);
+            var f = new List<float>(solid.Count * 9);
+            foreach (int k in solid)
+            {
+                Vector3 a = At(t, k), b = At(t, k + 3), c = At(t, k + 6);
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared < 1e-10f) continue;
+                if (Vector3.Dot(n, (a + b + c) / 3 - mid) < 0) { (b, c) = (c, b); n = -n; }
+                n.Normalize();
+                if (corners.Any(p => Vector3.Dot(n, p - a) > 0.01f)) return null;
+                f.AddRange(new[] { a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z });
+            }
+            return f.ToArray();
+        }
+
+        // the crane's collision without the magnet, and the magnet's solid turned outward: the solid under the drawn magnet
+        // at rest (CraneMagnet's part at the left clip's start, where the collision stands), else the lowest; null when the
+        // magnet's solid isn't found or isn't convex (the crane keeps its one collision)
+        internal static (float[] Arm, float[] Magnet)? Split(CraneSpot spot)
+        {
+            float[] t = spot.Tris;
+            if (t.Length < 9) return null;
+            List<List<int>> solids = Solids(t);
+            CranePart? mag = MagnetPart(spot);
+            Vector3 want = mag != null ? EchoesTurret.PieceMatrix(mag.Left, 0).Row3.Xyz : Vector3.Zero;
+            List<int>? best = null;
+            float bestD = float.MaxValue;
+            foreach (List<int> s in solids)
+            {
+                Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
+                foreach (int k in s) for (int c = 0; c < 3; c++) { lo = Vector3.ComponentMin(lo, At(t, k + 3 * c)); hi = Vector3.ComponentMax(hi, At(t, k + 3 * c)); }
+                float d = mag != null ? ((lo + hi) / 2 - want).Xz.Length : lo.Y;
+                if (d < bestD) { bestD = d; best = s; }
+            }
+            if (best == null || Outward(t, best) is not { } magnet) return null;
+            var keep = best.ToHashSet();
+            var arm = new List<float>(t.Length);
+            for (int k = 0; k + 8 < t.Length; k += 9) if (!keep.Contains(k)) arm.AddRange(t.AsSpan(k, 9).ToArray());
+            return (arm.ToArray(), magnet);
+        }
+
+        internal static CranePart? MagnetPart(CraneSpot spot) => spot.Parts?.FirstOrDefault(p => p.Bone.Contains("Magnet", StringComparison.OrdinalIgnoreCase));
+
         static readonly Dictionary<int, CraneSpot> _rooms = new();
 
         internal static void SetRoom(int roomId, EchoesArena.Info? info)
@@ -455,10 +552,12 @@ namespace MphRecomp.Arenas
             }
             var list = new List<EntityBase>(entities);
             int id = entities.Count == 0 ? 0 : entities.Max(e => e.Id) + 1;
+            (float[] Arm, float[] Magnet)? split = Magnet ? Split(spot) : null;
             var crane = new MainQuarryCraneEntity(id, spot, MiningPlazaGate.Light(spot.Ambient, spot.Lights),
-                MiningPlazaGate.Light(spot.WallAmbient, spot.WallLights), scene);
+                MiningPlazaGate.Light(spot.WallAmbient, spot.WallLights), scene, split?.Arm);
             list.Add(crane);
             if (spot.PanelTris.Length > 0) list.Add(new MainQuarryPanelEntity(id + 1, spot, crane, scene));
+            if (split is { } s) list.Add(new MainQuarryMagnetEntity(id + 2, s.Magnet, crane, scene));
             return list;
         }
     }
@@ -481,11 +580,17 @@ namespace MphRecomp.Arenas
         float ClipTime => Spot.Parts is { Count: > 0 } ? MathF.Max(Keys[^1][0], (_swings - 1 & 1) == 0 ? Spot.LeftTime : Spot.RightTime) : Keys[^1][0];
         public CrateLight? WallLight => _wallLight;
 
-        public MainQuarryCraneEntity(int id, MainQuarryCrane.CraneSpot spot, CrateLight? light, CrateLight? wallLight, Scene scene)
+        // the crane's own collision: without the magnet when MainQuarryMagnetEntity holds it (MainQuarryCrane.Magnet)
+        readonly float[] _tris;
+
+        public MainQuarryCraneEntity(int id, MainQuarryCrane.CraneSpot spot, CrateLight? light, CrateLight? wallLight, Scene scene,
+            float[]? armTris = null)
             : base(new EnemyInstanceEntityData(EnemyType.HitZone, null!), NodeRef.None, scene)
         {
             Id = id;
             Spot = spot;
+            _tris = armTris ?? spot.Tris;
+            _magnetPad = armTris != null;
             _light = light;
             _wallLight = wallLight ?? light;
             _pivot = spot.Pivot.Length >= 3 ? new Vector3(spot.Pivot[0], spot.Pivot[1], spot.Pivot[2]) : Vector3.Zero;
@@ -498,9 +603,9 @@ namespace MphRecomp.Arenas
             Flags = EnemyFlags.NoMaxDistance | EnemyFlags.Static | EnemyFlags.Invincible;
             _hurtVolumeInit = _hurtVolume = new CollisionVolume(Position.AddY(-10000), 0);
             Transform = Matrix4.Identity;
-            if (Spot.Tris.Length > 0)
+            if (_tris.Length > 0)
             {
-                SetCollision(MiningPlazaPillars.Shape(Spot.Tris, "quarry_crane", Terrain.Metal), 0);
+                SetCollision(MiningPlazaPillars.Shape(_tris, "quarry_crane", Terrain.Metal), 0);
                 UpdateCollisionTransform(0, Matrix4.Identity);
                 UpdateLinkedInverse(0);
             }
@@ -545,6 +650,19 @@ namespace MphRecomp.Arenas
                 if (left && WallUp && _t >= (Spot.Parts is { Count: > 0 } ? Spot.HitTime : MainQuarryCrane.Hit) * 60 && !EchoesBreakables.Mirror) BreakWall(live: true);
                 if (_t >= ClipTime * 60) _t = -1;
                 Step();
+            }
+            if (_magnetPad)
+            {
+                // pad 3 follows the magnet: every few steps through a swing (aimed where the magnet will be when the
+                // player comes down), once more at rest
+                if (_t >= 0) { if (--_aimIn <= 0) { _aimIn = AimEvery; AimMagnetPad(); } }
+                else if (_padAimed != (_swings & 1)) AimMagnetPad();
+            }
+            if (MainQuarryCrane.AutoSwingSeconds > 0 && !EchoesBreakables.Mirror)
+            {
+                // (test only, see AutoSwingSeconds)
+                if (_t >= 0) _restFor = 0;
+                else if (++_restFor >= MainQuarryCrane.AutoSwingSeconds * 60) { _restFor = 0; Trigger(); }
             }
             if (_shake > 0)
             {
@@ -596,14 +714,104 @@ namespace MphRecomp.Arenas
             _netSeen = true;
         }
 
+        // the drawn parts' clip now: the clip under way at its time; at rest the end of the last one (the start of the left
+        // one before any)
+        (bool Left, float F) ClipNow()
+        {
+            bool left = _swings == 0 || (_swings - 1 & 1) == 0;
+            float f = _t >= 0 ? _t / 60f / MathF.Max(left ? Spot.LeftTime : Spot.RightTime, 0.01f) : _swings == 0 ? 0 : 1;
+            return (left, f);
+        }
+
+        // the magnet's collision from where it stands (the left clip's start: the crane's collision at rest) to the drawn
+        // magnet now (MainQuarryMagnetEntity); the crane's turn when there are no drawn parts
+        public Matrix4 MagnetModel
+        {
+            get
+            {
+                if (MainQuarryCrane.MagnetPart(Spot) is not { } mag) return CraneModel;
+                (bool left, float f) = ClipNow();
+                return DetMatrix.Inverted(EchoesTurret.PieceMatrix(mag.Left, 0)) * EchoesTurret.PieceMatrix(left ? mag.Left : mag.Right, f);
+            }
+        }
+
+        // pad 3 (MainQuarryCrane.MagnetPad) aimed at the magnet where the crane rests: the file's landing (the magnet swung
+        // out) as is when it's out, the same spot on the magnet when it's parked. Aimed as the placed pads are
+        // (PlacedPickups.Aim: the arc raised over walls); a throw during a swing keeps the last aim
+        readonly bool _magnetPad;
+        int _padAimed = -1;
+        JumpPadEntity? _pad;
+        const float MagnetPadClear = 1.3f, MagnetPadClearSwing = 0.8f; // (in a swing nearer the middle: the landing time is a guess)
+        const int AimEvery = 6;
+        int _aimIn, _restFor;
+
+        // where the file's landing (set on the magnet swung out: the left clip's end) is with the magnet `ahead` steps
+        // from now: along the swing under way, else where the crane rests
+        Vector3 MagnetLanding(Vector3 fileTo, int ahead)
+        {
+            if (MainQuarryCrane.MagnetPart(Spot) is { } mag)
+            {
+                bool left;
+                float f;
+                if (_t >= 0)
+                {
+                    left = (_swings - 1 & 1) == 0;
+                    f = MathF.Min(1, (_t + ahead) / 60f / MathF.Max(left ? Spot.LeftTime : Spot.RightTime, 0.01f));
+                }
+                else (left, f) = ClipNow();
+                return Vector3.TransformPosition(fileTo,
+                    DetMatrix.Inverted(EchoesTurret.PieceMatrix(mag.Left, 1)) * EchoesTurret.PieceMatrix(left ? mag.Left : mag.Right, f));
+            }
+            float yaw = _t >= 0 ? MainQuarryCrane.Curve(Keys, MathF.Min((_t + ahead) / 60f, Keys[^1][0])) : Yaw;
+            return Vector3.TransformPosition(fileTo,
+                DetMatrix.Inverted(MainQuarryCrane.Model(_pivot, Spot.Sign * MainQuarryCrane.Out)) * MainQuarryCrane.Model(_pivot, Spot.Sign * yaw));
+        }
+
+        void AimMagnetPad()
+        {
+            _padAimed = _t >= 0 ? -1 : _swings & 1;
+            if (!PlacedPickups.Files.TryGetValue(_scene.RoomId, out PickupPlacement.FileData? file) || file.JumpPads.Count <= MainQuarryCrane.MagnetPad) return;
+            PickupPlacement.JumpPadSpotData jp = file.JumpPads[MainQuarryCrane.MagnetPad];
+            if (jp.Pos is not { Length: 3 } || jp.Target is not { Length: 3 }) return;
+            var from = new Vector3(jp.Pos[0], jp.Pos[1], jp.Pos[2]);
+            var to = new Vector3(jp.Target[0], jp.Target[1], jp.Target[2]);
+            if (_pad == null)
+            {
+                foreach (EntityBase e in _scene.Entities)
+                {
+                    if (e is JumpPadEntity j && (j.Position - from).LengthSquared < 0.25f) { _pad = j; break; }
+                }
+                if (_pad == null) return;
+            }
+            // the file's landing is the magnet's top middle, where the cable's post stands: land 1.3 short of it, toward
+            // the pad, so the player comes down on the magnet's top clear of the post instead of against it. In a swing
+            // the landing is where the magnet will be after the flight (solved three times: the flight's length moves it)
+            MapPads.Launch launch = default;
+            int ahead = 0;
+            for (int pass = 0; pass < (_t >= 0 ? 3 : 1); pass++)
+            {
+                Vector3 at = MagnetLanding(to, ahead);
+                Vector3 back = new(from.X - at.X, 0, from.Z - at.Z);
+                if (back.LengthSquared > 1e-6f) at += back.Normalized() * (_t >= 0 ? MagnetPadClearSwing : MagnetPadClear);
+                launch = MapPads.Solve(from, at, (a, b) =>
+                {
+                    var res = new CollisionResult();
+                    // (in a swing the room alone: the crane's own parts will have moved on by the time the player passes, and
+                    // an arc raised over the boom where it is now lands on the boom)
+                    return CollisionDetection.CheckBetweenPoints(a, b, _t >= 0 ? TestFlags.Players | TestFlags.Scan : TestFlags.Players, _scene, ref res);
+                });
+                ahead = 2 * (launch.Arc?.Count ?? 0); // (a MapPads tick is two steps: 56 ticks for the ~120-step flight to the swung magnet)
+            }
+            if (launch.TooFar || launch.Vector.LengthSquared < 1e-8f) return;
+            _pad.HostRelaunch((launch.Vector.Normalized() * 4).ToVector3Fx(), new Fixed(Fixed.ToInt(launch.Vector.Length)));
+        }
+
         // what to draw now: the crane turned, the wall standing or broken (added to the caller's list, fade 1)
         public void AddPieces(List<(Matrix4 Model, int Pass, CrateLight? Light, float Fade)> into)
         {
             if (Spot.Parts is { Count: > 0 } parts)
             {
-                // the clip under way at its time; at rest the end of the last one (the start of the left one before any)
-                bool left = _swings == 0 || (_swings - 1 & 1) == 0;
-                float f = _t >= 0 ? _t / 60f / MathF.Max(left ? Spot.LeftTime : Spot.RightTime, 0.01f) : _swings == 0 ? 0 : 1;
+                (bool left, float f) = ClipNow();
                 foreach (MainQuarryCrane.CranePart p in parts)
                 {
                     if (p.Pass >= 0) into.Add((EchoesTurret.PieceMatrix(left ? p.Left : p.Right, f), p.Pass, _light, 1));
@@ -653,6 +861,82 @@ namespace MphRecomp.Arenas
             {
                 _crane.Trigger();
             }
+        }
+    }
+
+    // the crane's magnet ("wrecking ball", owner 2026-12-07): its own solid from the crane's collision, turned outward so
+    // players stand on it, placed every frame where the magnet is drawn (MainQuarryCraneEntity.MagnetModel: parked, swung,
+    // and on its wire during a swing); a player standing on it rides it (the linked inverse, as the crane's)
+    public sealed class MainQuarryMagnetEntity : EnemyInstanceEntity
+    {
+        readonly float[] _tris;
+        readonly MainQuarryCraneEntity _crane;
+
+        public MainQuarryMagnetEntity(int id, float[] tris, MainQuarryCraneEntity crane, Scene scene)
+            : base(new EnemyInstanceEntityData(EnemyType.HitZone, null!), NodeRef.None, scene)
+        {
+            Id = id;
+            _tris = tris;
+            _crane = crane;
+            (Vector3 lo, Vector3 hi) = MainQuarryCrane.TriBox(tris);
+            Position = (lo + hi) / 2;
+        }
+
+        protected override void EnemyInitialize()
+        {
+            NodeRef = _scene.GetNodeRefByName(ArenaModelWriter.RoomNode);
+            Flags = EnemyFlags.NoMaxDistance | EnemyFlags.Static | EnemyFlags.Invincible;
+            _hurtVolumeInit = _hurtVolume = new CollisionVolume(Position.AddY(-10000), 0);
+            Transform = Matrix4.Identity;
+            SetCollision(MiningPlazaPillars.Shape(_tris, "quarry_magnet", Terrain.Metal), 0);
+            _last = _crane.MagnetModel;
+            UpdateCollisionTransform(0, _last);
+            UpdateLinkedInverse(0);
+        }
+
+        public override bool GetTargetable() => false;
+
+        protected override bool EnemyGetDrawInfo() => true;
+
+        Matrix4 _last;
+        bool _baked;
+
+        public override bool Process()
+        {
+            if (EntityCollision[0] != null)
+            {
+                Matrix4 m = _crane.MagnetModel;
+                if (m == _last && !_baked)
+                {
+                    // at rest: the pose baked into the triangles with no transform (as parked, where it's the identity),
+                    // so a player resting on it isn't carried by a turned matrix times its own inverse every frame,
+                    // which made Standing flip each frame after a pad landing on the swung magnet
+                    var baked = new float[_tris.Length];
+                    for (int k = 0; k + 2 < _tris.Length; k += 3)
+                    {
+                        Vector3 p = Vector3.TransformPosition(new Vector3(_tris[k], _tris[k + 1], _tris[k + 2]), m);
+                        baked[k] = p.X; baked[k + 1] = p.Y; baked[k + 2] = p.Z;
+                    }
+                    SetCollision(MiningPlazaPillars.Shape(baked, "quarry_magnet", Terrain.Metal), 0);
+                    _baked = true;
+                }
+                else if (m != _last && _baked)
+                {
+                    // moving again: back to the stored triangles and the moving transform (riding from the last pose)
+                    SetCollision(MiningPlazaPillars.Shape(_tris, "quarry_magnet", Terrain.Metal), 0);
+                    UpdateCollisionTransform(0, _last);
+                    UpdateLinkedInverse(0);
+                    UpdateCollisionTransform(0, m);
+                    _baked = false;
+                }
+                else if (!_baked)
+                {
+                    UpdateLinkedInverse(0);
+                    UpdateCollisionTransform(0, m);
+                }
+                _last = m;
+            }
+            return base.Process();
         }
     }
 }

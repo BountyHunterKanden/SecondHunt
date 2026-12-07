@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using MphRead;
 using MphRead.Entities;
 using MphRecomp.Campaign;
@@ -43,6 +44,15 @@ internal sealed partial class CampaignRenderer
     volatile bool _replayWanted, _replayArrived;
     string? _replayPath;
     bool _replayDone;
+    // replay clipping (SecondHunt issue 18, ReplayClip.cs): where this replay starts showing (a clip's first step, else
+    // 0; the bar, seeks and PLAY AGAIN keep inside from here to its end), and the IN point the CLIP button marked (-1: none)
+    int _clipFrom;
+    int _clipIn = -1;
+    // the note over the bar about a clip (marking, saving, saved) until _clipNoteUntil; the save's worker hands its result
+    // to the GL thread through _clipSaved
+    string? _clipNote;
+    long _clipNoteUntil;
+    volatile string? _clipSaved;
     // --es replaydump a-b: log the raw state of steps a..b (ReplayState.Dump) under MPHReplayDump, to diff against the
     // PC's dump of the same replay (Tools -replayplay <file> dump=a-b) when a replay plays on one device but not another
     int _replayDumpFrom = -1, _replayDumpTo = -1;
@@ -81,7 +91,12 @@ internal sealed partial class CampaignRenderer
             ReplayFile file = ReplayFile.Load(path);
             _replayPlayer = new ReplayPlayer(file);
             _replayPath = path;
+            _clipFrom = ReplayClip.From(file);
+            _clipIn = -1;
+            _clipNote = null;
+            DirectorConfigure(file); // (a clip saved with a camera path opens in the DIRECTOR view: MatchReplay.Director.cs)
             ConfigureBench(args);
+            ConfigureExport(args); // dev --videoexport (MatchReplay.Export.cs)
             if (args.Get("replaydump") is string dump && dump.Length > 0)
             {
                 string[] range = dump.Split('-');
@@ -142,6 +157,7 @@ internal sealed partial class CampaignRenderer
             if (!modded) StartKeyframes(played);
             return played;
         }
+        if (_netSession == null) BotMovePlayApply(settings); // the pause's stored-moves switch, before the recorder (BotStuckToggle.cs)
         bool keep = ReplayDataDir != null && RecompSettings.Load(SettingsPath).RecordReplays
             && !MphRecomp.Multiplayer.MatchSettings.IsFirstHuntArena(settings.Arena); // (First Hunt's deathmatches aren't MPH replays)
         // a network match is recorded by its host only (a guest gets the host's file: StartReplayLink)
@@ -209,7 +225,7 @@ internal sealed partial class CampaignRenderer
         if (!_replayPlayer.TryNext(out CampaignInput recorded))
         {
             // the steps ran out before the match ended: a recording cut short (the match was left early)
-            ReplayHoldEnd("END OF THE RECORDING: THE MATCH WAS LEFT HERE");
+            ReplayHoldEnd(ReplayClip.IsClip(_replayPlayer.File) ? "END OF THE CLIP" : "END OF THE RECORDING: THE MATCH WAS LEFT HERE");
             Log.Info("MPHReplay", $"played to the end of an incomplete recording: {_replayPlayer.Position} steps, every one exact");
             return;
         }
@@ -299,7 +315,7 @@ internal sealed partial class CampaignRenderer
     {
         PlayerEntity.HostNoRespawnPrompt = false;
         ResetReplayViewHooks();
-        if (_host != null) _host.Scene.HostBeforeCamera = null;
+        if (_host != null) { _host.Scene.HostBeforeCamera = null; _host.Scene.HostPortalEye = null; }
         if (_netSession != null && _replayPlayer == null)
         {
             Log.Info("MPHReplay", $"match ending (complete {complete}): {(_netSession.IsHost ? "host" : "guest")}, frame {_host?.Frame ?? 0}, "
@@ -723,17 +739,17 @@ internal sealed partial class CampaignRenderer
     double _replayLastFrame;
 
     // the bar's buttons, in D-pad order
-    enum HudButton { Camera, Back, Play, Forward, Slower, Faster, PrevSeat, NextSeat, Hide, Count }
+    enum HudButton { Camera, Back, Play, Forward, Slower, Faster, PrevSeat, NextSeat, Clip, Director, Export, Hide, Count }
     int _hudFocus = (int)HudButton.Play;
     readonly (float X0, float Y0, float X1, float Y1)[] _hudRects = new (float, float, float, float)[(int)HudButton.Count];
     (float X0, float Y0, float X1, float Y1) _scrubRect;
     bool _scrubbing;
     float _scrubFrac;
-    readonly bool[] _replayPrev = new bool[13];
+    readonly bool[] _replayPrev = new bool[14];
     // HIDE (B / H): no bar and no game HUD, only the picture (the fades stay); A or a tap brings them back
     bool _replayUiHidden;
     // the free cam is flying (it's placed every picture: CampaignRenderer's frame loop, CampaignSmoothFrames.cs)
-    bool ReplayFreeCam => _replayPlayer != null && _replayCam == ReplayCamKind.Free && _freeCamInit;
+    bool ReplayFreeCam => _replayPlayer != null && (_replayCam == ReplayCamKind.Free && _freeCamInit || DirectorFreeShot);
 
     // paused by the viewer (OnDrawFrame pauses the audio with it)
     public bool ReplayHeld => _replayPlayer != null && _replayHeld && !_replayDone && _seekTarget < 0;
@@ -780,11 +796,27 @@ internal sealed partial class CampaignRenderer
         bool l2 = Edge(8, pad[PadButton.L2] || pad.L2 >= 0.5f), r2 = Edge(9, pad[PadButton.R2] || pad.R2 >= 0.5f);
         bool cam = Edge(10, pad[PadButton.ThumbR]) | Edge(11, pad[PadButton.Y]);
         bool b = Edge(12, pad[PadButton.B]);
-        if (!MatchOver)
+        bool clip = Edge(13, pad[PadButton.Select]); // (the keyboard's M: DesktopInput.ReplayKey)
+        if (ExportInput(left, right, a, b))
         {
-            if (left && !_replayUiHidden) _hudFocus = Math.Max(0, _hudFocus - 1);
-            if (right && !_replayUiHidden) _hudFocus = Math.Min((int)HudButton.Count - 1, _hudFocus + 1);
+            // the video export's row or progress box has the input (MatchReplay.Export.cs)
+        }
+        else if (!MatchOver)
+        {
+            if (_dirRow)
+            {
+                // the director's row (MatchReplay.Director.cs) in place of the playback buttons; the other keys keep theirs
+                if (left && !_replayUiHidden) _dirFocus = Math.Max(0, _dirFocus - 1);
+                if (right && !_replayUiHidden) _dirFocus = Math.Min((int)DirButton.Count - 1, _dirFocus + 1);
+            }
+            else
+            {
+                if (left && !_replayUiHidden) _hudFocus = Math.Max(0, _hudFocus - 1);
+                if (right && !_replayUiHidden) _hudFocus = Math.Min((int)HudButton.Count - 1, _hudFocus + 1);
+                if (_hudFocus == (int)HudButton.Export && !ExportAvailable) _hudFocus += right ? 1 : -1; // (no encoder here: no EXPORT)
+            }
             if (a && _replayUiHidden) _replayUiHidden = false;
+            else if (a && _dirRow) DirPress((DirButton)_dirFocus);
             else if (a) HudPress((HudButton)_hudFocus);
             if (b) HudPress(HudButton.Hide);
             if (x) HudPress(HudButton.Play);
@@ -795,22 +827,33 @@ internal sealed partial class CampaignRenderer
             if (up) HudPress(HudButton.PrevSeat);
             if (down) HudPress(HudButton.NextSeat);
             if (cam) HudPress(HudButton.Camera);
+            if (clip) HudPress(HudButton.Clip);
+            DirectorHotkeys();
             while (_replayTouches.TryDequeue(out var t)) HudTouch(t.X, t.Y, t.Phase, t.Id);
             if (_scrubbing && _scrubMoved) ScrubPreview();
         }
         else
         {
             while (_replayTouches.TryDequeue(out _)) { }
+            while (_replayHotkeys.TryDequeue(out _)) { }
             ResetFreeCamTouch();
             _replayUiHidden = false; // the end's scoreboard
         }
-        if (_replayCam == ReplayCamKind.Free && _host != null)
+        if (_replayCam == ReplayCamKind.Free && _host != null && !ExportShowing) // (a video export's camera holds still)
         {
             FlyFreeCam(_host.Player, pad, dt); // flies paused too
         }
         if (_host != null) PlaceReplayView(_host.Scene); // a seat or the free cam, paused or not
         BenchTick(); // (--es replaybench: MatchReplayBench.cs)
         SelfTestTick(); // (--es replayselftest: MatchReplaySelfTest.cs)
+        ExportDevTick(); // (--videoexport: MatchReplay.Export.cs)
+        // a clip opens at its first step (and a restarted match runs back there): nothing before it is shown
+        if (_clipFrom > 0 && _seekTarget < 0 && _replayPlayer.Position < _clipFrom && !_replayDone && _error == null) ReplaySeek(_clipFrom);
+        if (_clipSaved is string saved)
+        {
+            _clipSaved = null;
+            ClipNote(saved, 6000);
+        }
         bool seeking = _seekTarget >= 0 && _seekTarget > _replayPlayer.Position && !_replayDone;
         if (_seekTarget >= 0 && !seeking)
         {
@@ -826,7 +869,7 @@ internal sealed partial class CampaignRenderer
             {
                 _replaySfxVolume = _sfx.SfxMasterVolume;
             }
-            _sfx.SfxMasterVolume = _replaySpeed == ReplayNormalSpeed && !seeking ? _replaySfxVolume : 0;
+            _sfx.SfxMasterVolume = _replaySpeed == ReplayNormalSpeed && DirectorSpeed == 1 && !seeking ? _replaySfxVolume : 0;
         }
         if (seeking)
         {
@@ -835,14 +878,14 @@ internal sealed partial class CampaignRenderer
             _seekBurstEnding = _seekBurstDone = false;
             return 1e7; // OnDrawFrame's dt times this: always more steps than the burst runs (ReplayStepCap ends it)
         }
-        return _replayHeld || _scrubbing ? 0 : ReplaySpeeds[_replaySpeed]; // (still while the scrub bar's held)
+        return _replayHeld || _scrubbing ? 0 : ReplaySpeeds[_replaySpeed] * DirectorSpeed; // (still while the scrub bar's held; the director's speed times the bar's)
     }
 
     // the most steps one frame may run: 4, or 4 per 1x of a faster replay; seeking, up to the target until the burst is
     // done (SeekStepUnseen), or a hard stop well past its time (a restart's load, a slow step)
     int ReplayStepCap => _replayPlayer == null ? 4
         : _seekTarget >= 0 ? (_seekBurstDone || SeekBurstMs > 4 * SeekFrameMs ? 0 : Math.Max(0, _seekTarget - _replayPlayer.Position))
-        : Math.Max(4, (int)(4 * ReplaySpeeds[_replaySpeed]));
+        : Math.Max(4, (int)(4 * ReplaySpeeds[_replaySpeed] * DirectorSpeed));
 
     double SeekBurstMs => Stopwatch.GetElapsedTime(_seekBurstStart).TotalMilliseconds;
 
@@ -871,7 +914,7 @@ internal sealed partial class CampaignRenderer
     {
         _scrubMoved = false;
         if (_replayPlayer == null) return;
-        int step = (int)(_scrubFrac * _replayPlayer.File.Steps.Count);
+        int step = _clipFrom + (int)(_scrubFrac * ClipSpan);
         int at = _seekTarget >= 0 ? _seekTarget : _replayPlayer.Position;
         if (Math.Abs(step - at) < 30) return;
         ReplaySeek(step, preview: true);
@@ -888,7 +931,7 @@ internal sealed partial class CampaignRenderer
         case HudButton.Play:
             if (_replayEndText != null)
             {
-                ReplaySeek(0); // at the end: play it again
+                ReplaySeek(_clipFrom); // at the end: play it again (a clip from its start)
                 _replayHeld = false;
             }
             else
@@ -910,14 +953,20 @@ internal sealed partial class CampaignRenderer
             break;
         case HudButton.PrevSeat:
         case HudButton.NextSeat:
-            if (_replayCam == ReplayCamKind.Free) _replayCam = ReplayCamKind.ThirdPerson; // picking a player follows them
+            if (_replayCam is ReplayCamKind.Free or ReplayCamKind.Director) _replayCam = ReplayCamKind.ThirdPerson; // picking a player follows them
             CycleReplaySeat(button == HudButton.NextSeat);
             break;
         case HudButton.Camera:
-            _replayCam = (ReplayCamKind)(((int)_replayCam + 1) % 3); // first person -> third person -> free cam
-            _freeCamInit = false;
-            ResetFreeCamTouch();
-            if (_replayCam == ReplayCamKind.Free && _host != null) EnterFreeCamSound(_host.Scene);
+            DirectorCycleCamera(); // first person -> third person -> free cam (-> DIRECTOR, with a camera path)
+            break;
+        case HudButton.Director:
+            DirectorRowToggle();
+            break;
+        case HudButton.Clip:
+            ClipPress();
+            break;
+        case HudButton.Export:
+            ExportOpenMenu(); // R7: the video export's row (MatchReplay.Export.cs)
             break;
         case HudButton.Hide:
             _replayUiHidden = !_replayUiHidden;
@@ -946,6 +995,11 @@ internal sealed partial class CampaignRenderer
                 (_scrubbing, _scrubFrac, _scrubMoved, _scrubId) = (true, frac, true, id);
                 return;
             }
+            if (_dirRow)
+            {
+                if (!DirectorTouch(x, y)) HudPress(HudButton.Play);
+                return;
+            }
             for (int i = 0; i < _hudRects.Length; i++)
             {
                 var r = _hudRects[i];
@@ -970,8 +1024,37 @@ internal sealed partial class CampaignRenderer
         {
             _scrubbing = _scrubMoved = false;
             _scrubId = -1;
-            ReplaySeek((int)(frac * _replayPlayer.File.Steps.Count));
+            ReplaySeek(_clipFrom + (int)(frac * ClipSpan));
         }
+    }
+
+    // the steps the bar covers: a clip's, else the whole match's
+    int ClipSpan => Math.Max(1, (_replayPlayer?.File.Steps.Count ?? 0) - _clipFrom);
+
+    // CLIP (pad Select, keyboard M, a tap; SecondHunt issue 18): the first press marks the clip's IN here, the next saves
+    // IN..here as a replay of its own among the FAVORITES (ReplayLibrary.SaveClip, on a worker: the replay plays on). A
+    // press before IN, or under a second after it, marks IN again there.
+    void ClipPress()
+    {
+        if (!MphRecomp.Config.ReleaseSwitches.ReplayClips) return; // (public 0.6.0-beta: no clips yet)
+        if (_replayPlayer == null || _replayPath == null || ReplayDataDir is not string dir) return;
+        int here = _seekTarget >= 0 ? _seekTarget : _replayPlayer.Position;
+        if (_clipIn < 0 || here < _clipIn + ReplayClip.MinSteps)
+        {
+            _clipIn = Math.Max(here, _clipFrom);
+            ClipNote($"CLIP STARTS AT {ReplayClock(_clipIn - _clipFrom)}: GO TO ITS END AND PRESS CLIP AGAIN", long.MaxValue / 2);
+            Log.Info("MPHReplay", $"clip IN at step {_clipIn}");
+            return;
+        }
+        int from = _clipIn, to = here;
+        _clipIn = -1;
+        SaveClipRange(from, to, "CLIP SAVED"); // (with the director's camera path inside it: MatchReplay.Director.cs)
+    }
+
+    void ClipNote(string text, long ms)
+    {
+        _clipNote = text;
+        _clipNoteUntil = Environment.TickCount64 + ms;
     }
 
     // a touch while the free cam flies: true when it's the free cam's (a move or look finger), false for the bar's
@@ -1029,7 +1112,7 @@ internal sealed partial class CampaignRenderer
     void ReplaySeek(int step, bool preview = false)
     {
         if (_replayPlayer == null || _host == null) return;
-        step = Math.Clamp(step, 0, _replayPlayer.File.Steps.Count);
+        step = Math.Clamp(step, Math.Min(_clipFrom, _replayPlayer.File.Steps.Count), _replayPlayer.File.Steps.Count);
         int from = _replayPlayer.Position;
         if (step >= from && (_replayPlayer.FailedAt >= 0 || _replayPlayer.Finished || _host.Ended)) return; // (stopped / the end)
         if (LoadKeyframe(step, from, preview))
@@ -1114,6 +1197,9 @@ internal sealed partial class CampaignRenderer
         _replayPlayer!.Rewind(step);
         _replayMarkTracker.Reset();
         _sfx?.StopAll(); // the later sounds stop (the restored match plays its own again)
+        // the restored match's song: a keyframe (made in another process) or a checkpoint past where the song started puts
+        // back MPH's music fields, not the player's song (a clip opened on a keyframe had no music; R7 export 12-03)
+        if (_music != null && Music.CurrentSeq != MphRead.SeqId.None && _music.LoadedSeq != Music.CurrentSeq) Music.ReloadSeq();
         ResetDroneFx();
         foreach (PlayerEntity p in PlayerEntity.Players) p.HostAfterRestore(); // the reticles' pixel data with their restored size
         _host?.Scene.HostClearHud(); // not the restored step's HUD (a seat view's, also shown in free cam)
@@ -1136,14 +1222,26 @@ internal sealed partial class CampaignRenderer
         {
             if (_replayFeed!.Step() && ReplayDataDir is string dir && _replayFeed.Sidecar is string sidecar)
             {
-                ReplayPrep.Prune(dir);
                 string replay = _replayFeed.ReplayPath!;
-                // (an earlier match with the same start still preparing: this one starts when it's done, owner 11-22)
-                ReplayPrep.StartLive(sidecar, () =>
+                // on a worker, as the feed's files were (ReplayFeed.Begin): the prune's file scan and the prepare's start
+                // were part of a 24 ms step on the Odin (public 0.5.3, 8-bot Mining Plaza, 2026-12-06)
+                System.Threading.Tasks.Task.Run(() =>
                 {
-                    ReplayPrepHost.Start?.Invoke(replay, sidecar);
-                    Log.Info("MPHReplay", "preparing keyframes as the match is played: " + Path.GetFileName(sidecar));
-                }, line => Log.Info("MPHReplay", line));
+                    try
+                    {
+                        ReplayPrep.Prune(dir);
+                        // (an earlier match with the same start still preparing: this one starts when it's done, owner 11-22)
+                        ReplayPrep.StartLive(sidecar, () =>
+                        {
+                            ReplayPrepHost.Start?.Invoke(replay, sidecar);
+                            Log.Info("MPHReplay", "preparing keyframes as the match is played: " + Path.GetFileName(sidecar));
+                        }, line => Log.Info("MPHReplay", line));
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn("MPHReplay", "no live keyframes for this match: " + ex.Message);
+                    }
+                });
                 SelfTestFed(null);
             }
         }
@@ -1306,7 +1404,7 @@ internal sealed partial class CampaignRenderer
         {
             string state = _replayDone ? "" : _seekTarget >= 0 ? "  SEEKING" : _replayHeld ? "  PAUSED" : "  " + ReplaySpeedText;
             string cam = ReplayCamText.Length > 0 ? "  " + ReplayCamText : "";
-            return $"\nREPLAY {ReplayClock(_replayPlayer.Position)} / {ReplayClock(_replayPlayer.File.Steps.Count)}{state}{cam}, every step exact";
+            return $"\nREPLAY {ReplayClock(Math.Max(0, _replayPlayer.Position - _clipFrom))} / {ReplayClock(ClipSpan)}{state}{cam}, every step exact";
         }
         return _replayRecorder != null ? "\nrecording" : "";
     }
@@ -1325,7 +1423,7 @@ internal sealed partial class CampaignRenderer
     //   on another seat, the view from their eyes (their body hidden, no reticle). Third person: a chase camera behind
     //   them. Free cam: the left stick flies along the view (forward / back, strafe), the right stick looks around.
     //   Sound is heard from the camera: the recording's own player sounds like anyone else unless it's their own view.
-    enum ReplayCamKind { FirstPerson, ThirdPerson, Free }
+    enum ReplayCamKind { FirstPerson, ThirdPerson, Free, Director } // (Director: the theater's camera path, MatchReplay.Director.cs)
     ReplayCamKind _replayCam;
     int _replaySeat = -1; // -1: the recording's own seat
     Vector3 _freeCamPos;
@@ -1342,7 +1440,7 @@ internal sealed partial class CampaignRenderer
     // the seat shown while the watched one isn't in the arena yet (PlaceReplayView), else -1
     int _replayStandIn = -1;
 
-    string ReplayCamText => _replayCam == ReplayCamKind.Free ? "FREE CAM"
+    string ReplayCamText => _replayCam == ReplayCamKind.Director ? "DIRECTOR" : _replayCam == ReplayCamKind.Free ? "FREE CAM"
         : _replayStandIn >= 0 ? $"{ReplaySeatName(WatchedSeat)} not in yet: watching {ReplaySeatName(_replayStandIn)}"
         : WatchingOwnView ? "" : $"watching {ReplaySeatName(WatchedSeat)}";
 
@@ -1366,7 +1464,8 @@ internal sealed partial class CampaignRenderer
     // this step's, so the gun swung about the picture by a step's turn whenever the seat turned
     Action? _replayBeforeCamera;
 
-    bool PlaceReplayView(Scene scene)
+    // the bar's camera (the director's shot, when it plays one: PlaceReplayView, MatchReplay.Director.cs)
+    bool PlaceReplayViewAs(Scene scene)
     {
         scene.HostBeforeCamera = _replayBeforeCamera ??= () =>
         {
@@ -1374,6 +1473,7 @@ internal sealed partial class CampaignRenderer
         };
         bool own = WatchingOwnView;
         int seat = WatchedSeat;
+        scene.HostPortalEye = null; // (third person sets it: below)
         // (10-31) a seat not in the arena yet (a served match's slow joiner) waits at the origin, outside the walls: its view
         // is black. Until it spawns, the view (and HUD) is the first seat that is in; the bar still names the watched seat
         int standIn = _replayStandIn;
@@ -1417,12 +1517,13 @@ internal sealed partial class CampaignRenderer
         PlayerEntity.HostNoHelmet = hudSlot >= 0 && hudSlot < _seatSkin.Length
             && _seatSkin[hudSlot]?.Contains("ZeroSuit", System.StringComparison.OrdinalIgnoreCase) == true;
         if (!seatEyes) PlayerEntity.HostFirstPersonTurn = Quaternion.Identity;
-        if (_replayCam == ReplayCamKind.Free && _freeCamInit)
+        if (_replayCam == ReplayCamKind.Free && (_dirActiveView != null || _freeCamInit))
         {
             var facing = FreeCamFacing;
             scene.HostCameraOffset = Vector3.Zero;
-            // its own field of view, never the main player's (FovY 0 would take Main's CameraInfo.Fov: an Imperialist zoom)
-            scene.HostView = new HostView(_freeCamPos, _freeCamPos + facing, Vector3.UnitY, FovY: ReplayViewFov);
+            // its own field of view, never the main player's (FovY 0 would take Main's CameraInfo.Fov: an Imperialist zoom);
+            // the free cam's LENS, or the director's free key
+            scene.HostView = _dirActiveView ?? new HostView(_freeCamPos, _freeCamPos + facing, Vector3.UnitY, FovY: _freeCamFov);
             return true;
         }
         if (own)
@@ -1470,12 +1571,40 @@ internal sealed partial class CampaignRenderer
             scene.HostView = new HostView(eye.Position, eye.Position + view, Vector3.Transform(up, turn), fov);
             return true;
         }
+        // third person (12-01, owner's Head Shot replay: the morph tunnels "hidden and covered up"): a morphed seat's view is
+        // its own ball camera, as live third person leaves the ball to MphRead's (CampaignRenderer.UpdateThirdPerson); the
+        // fixed spot 1.5 up sat above a morph tunnel's roof. Standing, the spot behind is pulled in short of the room's
+        // collision (PlayerEntity.HostTpMargin, as live third person), and the force-field doorways fade by the seat's eye
+        scene.HostPortalEye = eye.Position;
+        if (!seatHead)
+        {
+            scene.HostView = new HostView(eye.Position, eye.Target,
+                eye.TrueUp.LengthSquared > 0.0001f ? eye.TrueUp : Vector3.UnitY, FovY: ReplayViewFov);
+            return true;
+        }
         PlayerNetState s = p.NetCapture();
         var back = new Vector3(s.Facing.X, 0, s.Facing.Z);
         back = back.LengthSquared > 0.0001f ? back.Normalized() : Vector3.UnitZ;
-        scene.HostView = new HostView(s.Position - back * 3 + Vector3.UnitY * 1.5f,
-            s.Position + Vector3.UnitY * 0.5f, Vector3.UnitY, FovY: ReplayViewFov); // (outside the head: no zoom)
+        Vector3 target = s.Position + Vector3.UnitY * 0.5f;
+        scene.HostView = new HostView(ThirdPersonSpot(scene, eye.Position, s.Position - back * 3 + Vector3.UnitY * 1.5f),
+            target, Vector3.UnitY, FovY: ReplayViewFov); // (outside the head: no zoom)
         return true;
+    }
+
+    // the replay's third-person spot, pulled in from the seat's eye toward want short of the room's collision
+    static Vector3 ThirdPersonSpot(Scene scene, Vector3 from, Vector3 want)
+    {
+        Vector3 d = want - from;
+        float len = d.Length;
+        if (!(len > 0.01f)) return want;
+        d /= len;
+        float m = PlayerEntity.HostTpMargin;
+        MphRead.Formats.CollisionResult res = default;
+        if (MphRead.Formats.CollisionDetection.CheckBetweenPoints(from, from + d * (len + m), MphRead.Formats.TestFlags.Players, scene, ref res))
+        {
+            len = Math.Clamp(res.Distance * (len + m) - m, 0, len);
+        }
+        return from + d * len;
     }
 
     const float ReplayViewFov = 78; // MPH's normal view (every hunter's NormalFov 39 x 2)
@@ -1604,6 +1733,7 @@ internal sealed partial class CampaignRenderer
         Vector3 facing = FreeCamFacing;
         var right = Vector3.Cross(facing, Vector3.UnitY).Normalized();
         _freeCamPos += (facing * -ly + right * lx) * FreeCamSpeed * dt;
+        FreeCamLookAt(); // (LOOK AT a player: MatchReplay.Director.cs)
     }
 
     // ---- the playback bar (owner 2026-10-08: "a more real interface than the text in the upper left"; 2026-10-09: laid
@@ -1648,26 +1778,49 @@ internal sealed partial class CampaignRenderer
         float scrubH = 11 * u, scrubTop = pillTop - 6 * u - scrubH;
         float mid = pillTop + pillH / 2;
 
-        string cam = _replayCam switch { ReplayCamKind.Free => "FREE CAM", ReplayCamKind.ThirdPerson => "THIRD PERSON", _ => "FIRST PERSON" };
-        string who = _replayCam == ReplayCamKind.Free ? "FREE CAM"
+        string cam = _replayCam switch
+        {
+            ReplayCamKind.Free => "FREE CAM", ReplayCamKind.ThirdPerson => "THIRD PERSON", ReplayCamKind.Director => "DIRECTOR", _ => "FIRST PERSON",
+        };
+        string who = _replayCam == ReplayCamKind.Free ? "FREE CAM" : _replayCam == ReplayCamKind.Director ? "CAMERA PATH"
             : ReplaySeatName(WatchedSeat).ToUpperInvariant();
         string speed = ReplaySpeedText.ToUpperInvariant();
-        float camW = Math.Max(font.MeasureCanvas("THIRD PERSON", text), font.MeasureCanvas(cam, text)) + 12 * u;
-        float transportW = btn * 3;
-        float speedTextW = font.MeasureCanvas("1/4X", text) + 6 * u;
-        float speedW = btn * 2 + speedTextW;
-        float whoTextW = Math.Max(font.MeasureCanvas("PLAYER 4", text), font.MeasureCanvas(who, text)) + 6 * u;
-        float whoW = btn * 2 + whoTextW;
-        float hideW = font.MeasureCanvas("HIDE", text) + 12 * u;
-        float rowW = camW + transportW + speedW + whoW + hideW + 4 * gap;
+        string clipText = _clipIn < 0 ? "CLIP" : "SAVE CLIP";
+        float camW = 0, transportW = 0, speedTextW = 0, speedW = 0, whoTextW = 0, whoW = 0, hideW = 0, clipW = 0, dirW = 0, expW = 0, rowW = 0;
+        bool exportShown = ExportAvailable;
+        bool clipsShown = MphRecomp.Config.ReleaseSwitches.ReplayClips; // (CLIP + DIRECTOR: off in a public 0.6.0-beta)
+        void RowWidths()
+        {
+            camW = Math.Max(font.MeasureCanvas("THIRD PERSON", text), font.MeasureCanvas(cam, text)) + 12 * u * text / (6.5f * u / MenuFont.Cell);
+            transportW = btn * 3;
+            speedTextW = font.MeasureCanvas("1/4X", text) + 6 * u;
+            speedW = btn * 2 + speedTextW;
+            whoTextW = Math.Max(font.MeasureCanvas("PLAYER 4", text), font.MeasureCanvas(who, text)) + 6 * u;
+            whoW = btn * 2 + whoTextW;
+            hideW = font.MeasureCanvas("HIDE", text) + 10 * u;
+            clipW = clipsShown ? font.MeasureCanvas("SAVE CLIP", text) + 10 * u : 0;
+            dirW = clipsShown ? font.MeasureCanvas("DIRECTOR", text) + 10 * u : 0;
+            expW = exportShown ? font.MeasureCanvas("EXPORT", text) + 10 * u : 0;
+            rowW = camW + transportW + speedW + whoW + clipW + dirW + expW + hideW + ((exportShown ? 7 : 6) - (clipsShown ? 0 : 2)) * gap;
+        }
+        RowWidths();
+        float rowText = text, rowBtn = btn, rowGap = gap;
+        if (rowW > width - 8 * u)
+        {
+            // a narrow screen (4:3): the row's text and buttons shrink to fit
+            float k = (width - 8 * u) / rowW;
+            (text, btn, gap) = (text * k, btn * k, gap * k);
+            RowWidths();
+        }
         float clusterW = Math.Max(rowW, width * 0.55f);
         float left = (width - clusterW) / 2;
 
         // scrub row: elapsed pill, the bar (a drag previews where it lets go), length pill
-        int total = Math.Max(1, _replayPlayer.File.Steps.Count);
+        // (a clip's bar covers only the clip: steps counted from its first, _clipFrom)
+        int total = ClipSpan;
         float shownFrac = _scrubbing ? _scrubFrac
-            : Math.Clamp((_seekTarget >= 0 ? _seekTarget : _replayPlayer.Position) / (float)total, 0, 1);
-        int shownStep = _scrubbing || _seekTarget >= 0 ? (int)(shownFrac * total) : _replayPlayer.Position;
+            : Math.Clamp(((_seekTarget >= 0 ? _seekTarget : _replayPlayer.Position) - _clipFrom) / (float)total, 0, 1);
+        int shownStep = _scrubbing || _seekTarget >= 0 ? (int)(shownFrac * total) : Math.Max(0, _replayPlayer.Position - _clipFrom);
         float timeW = font.MeasureCanvas("00:00", text) + 10 * u;
         Pill(list, left, scrubTop, left + timeW, scrubTop + scrubH, u, false);
         Label(font, list, ReplayClock(shownStep), left + timeW / 2, scrubTop, scrubH, text, HudWhite, 1);
@@ -1678,10 +1831,25 @@ internal sealed partial class CampaignRenderer
         _scrubRect = (bx0, scrubTop - 4 * u, bx1, scrubTop + scrubH + 2 * u); // a finger-sized strip
         Rect(list, bx0 - 0.7f * u, bt - 0.7f * u, bx1 + 0.7f * u, bb + 0.7f * u, HudFrame, 0.9f);
         Rect(list, bx0, bt, bx1, bb, (0, 0, 0), 0.65f);
-        float played = bx0 + (bx1 - bx0) * Math.Clamp(_replayPlayer.Position / (float)total, 0, 1);
+        float played = bx0 + (bx1 - bx0) * Math.Clamp((_replayPlayer.Position - _clipFrom) / (float)total, 0, 1);
         Rect(list, bx0, bt, played, bb, HudOrange, 0.95f);
+        if (_clipIn >= 0)
+        {
+            // the clip being marked: IN to here, pale over the bar, with a bracket at IN
+            float cin = bx0 + (bx1 - bx0) * Math.Clamp((_clipIn - _clipFrom) / (float)total, 0, 1);
+            float cat = bx0 + (bx1 - bx0) * shownFrac;
+            if (cat > cin) Rect(list, cin, bt - 1.5f * u, cat, bb + 1.5f * u, HudWhite, 0.35f);
+            Rect(list, cin - 0.8f * u, bt - 4 * u, cin + 0.8f * u, bb + 4 * u, HudOrange, 1);
+            Rect(list, cin, bt - 4 * u, cin + 2.5f * u, bt - 2.8f * u, HudOrange, 1);
+            Rect(list, cin, bb + 2.8f * u, cin + 2.5f * u, bb + 4 * u, HudOrange, 1);
+        }
         float at = bx0 + (bx1 - bx0) * shownFrac;
         Rect(list, at - 1.3f * u, bt - 3 * u, at + 1.3f * u, bb + 3 * u, HudWhite, 1);
+        bool noteAbove = _seekTarget >= 0 || _replayEndText != null;
+        if (_clipNote != null && Environment.TickCount64 < _clipNoteUntil)
+        {
+            Label(font, list, _clipNote, (bx0 + bx1) / 2, scrubTop - (noteAbove ? 26 : 16) * u, 8 * u, small, HudOrange, 1);
+        }
         if (_seekTarget >= 0)
         {
             Label(font, list, "SEEKING", (bx0 + bx1) / 2, scrubTop - 16 * u, 8 * u, small, HudPale, 1);
@@ -1703,8 +1871,8 @@ internal sealed partial class CampaignRenderer
         float my = bt - 6 * u, mr = 2.6f * u;
         foreach (ReplayMark mark in marks)
         {
-            if (mark.Seat != markSeat) continue;
-            float mx = bx0 + (bx1 - bx0) * Math.Clamp(mark.Step / (float)total, 0, 1);
+            if (mark.Seat != markSeat || mark.Step < _clipFrom) continue;
+            float mx = bx0 + (bx1 - bx0) * Math.Clamp((mark.Step - _clipFrom) / (float)total, 0, 1);
             if (mark.Death)
             {
                 Line(list, mx - mr, my - mr, mx + mr, my + mr, 0.9f * u, HudWhite, 0.95f);
@@ -1717,6 +1885,21 @@ internal sealed partial class CampaignRenderer
                 Tri(list, mx, my + mr * 1.2f, mx - mr, my, mx + mr, my, (0, 0, 0), 0.6f);
                 Tri(list, mx, my + mr, mx - mr * 0.8f, my, mx + mr * 0.8f, my, HudOrange, 1);
             }
+        }
+        DirectorKeyMarks(list, bx0, bx1, bb, u, total); // the theater's camera keys under the bar
+
+        if (ExportMenuOpen)
+        {
+            // the video export's options in place of the buttons (MatchReplay.Export.cs)
+            ExportRowDraw(font, list, width, u, pillTop, pillH, hintTop, hintH, rowText, small, rowGap, scrubTop - 26 * u);
+            _replayHudDrawer.Draw(list, width, height, smooth: false);
+            return;
+        }
+        if (_dirRow)
+        {
+            DirectorRowDraw(font, list, width, u, pillTop, pillH, hintTop, hintH, rowText, small, rowBtn, rowGap);
+            _replayHudDrawer.Draw(list, width, height, smooth: false);
+            return;
         }
 
         float x = (width - rowW) / 2;
@@ -1784,6 +1967,32 @@ internal sealed partial class CampaignRenderer
         Tri(list, c - ah * 0.6f, mid - ah, c - ah * 0.6f, mid + ah, c + ah * 0.8f, mid, HudWhite, 1);
         Hint(font, list, K("DOWN", "DOWN"), c, hintTop, hintH, small, u);
         x += whoW + gap;
+
+        // CLIP: mark IN, then SAVE CLIP (lit while marking)
+        if (clipsShown)
+        {
+        Pill(list, x, pillTop, x + clipW, pillTop + pillH, u, _clipIn >= 0);
+        Button(list, HudButton.Clip, x, pillTop, x + clipW, pillTop + pillH, u);
+        Label(font, list, clipText, x + clipW / 2, pillTop, pillH, text, _clipIn >= 0 ? HudWhite : HudOrange, 1);
+        Hint(font, list, K("SELECT", "M"), x + clipW / 2, hintTop, hintH, small, u);
+        x += clipW + gap;
+
+        // DIRECTOR: the theater's row (camera keys, look at, lens, speed: MatchReplay.Director.cs)
+        Pill(list, x, pillTop, x + dirW, pillTop + pillH, u, _replayCam == ReplayCamKind.Director);
+        Button(list, HudButton.Director, x, pillTop, x + dirW, pillTop + pillH, u);
+        Label(font, list, "DIRECTOR", x + dirW / 2, pillTop, pillH, text, _replayCam == ReplayCamKind.Director ? HudWhite : HudOrange, 1);
+        if (KeyboardHints) Hint(font, list, "T", x + dirW / 2, hintTop, hintH, small, u);
+        x += dirW + gap;
+        }
+
+        // EXPORT: the clip (or IN..here) as a video (R7, MatchReplay.Export.cs; not where there's no encoder: Linux)
+        if (exportShown)
+        {
+            Pill(list, x, pillTop, x + expW, pillTop + pillH, u, false);
+            Button(list, HudButton.Export, x, pillTop, x + expW, pillTop + pillH, u);
+            Label(font, list, "EXPORT", x + expW / 2, pillTop, pillH, text, HudOrange, 1);
+            x += expW + gap;
+        }
 
         // hide the bar and the HUD
         Pill(list, x, pillTop, x + hideW, pillTop + pillH, u, false);

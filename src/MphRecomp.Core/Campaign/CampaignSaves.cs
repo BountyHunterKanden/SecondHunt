@@ -20,6 +20,9 @@ namespace MphRecomp.Campaign
         // the skin it wears; null (saves without the fields) = the hunter itself
         public string? Character { get; set; }
         public string? Skin { get; set; }
+        // the colour the file plays in (the lobby's colours 0-7, picked on the file select's colour box: 0 = default,
+        // 1-3 = MPH's palettes 2-4, 4-7 = Second Hunt's 5th-8th); saves without the field = 0
+        public int Colour { get; set; }
         // the landing site the ship was boarded from (the star map's starting cursor)
         public Planet Planet { get; set; } = Planet.CelestialArchives;
         public DateTime SavedAtUtc { get; set; }
@@ -199,7 +202,7 @@ namespace MphRecomp.Campaign
         }
 
         // the file select's "create a new game in this slot?" YES: a fresh file at 0% (not started)
-        public CampaignSaveFile CreateNew(int slot, Hunter hunter = Hunter.Samus, string? character = null, string? skin = null)
+        public CampaignSaveFile CreateNew(int slot, Hunter hunter = Hunter.Samus, string? character = null, string? skin = null, int colour = 0)
         {
             var story = new StorySave();
             RepairLogbook(story);
@@ -208,6 +211,7 @@ namespace MphRecomp.Campaign
                 Hunter = hunter,
                 Character = character,
                 Skin = skin,
+                Colour = colour,
                 Planet = Planet.CelestialArchives,
                 SavedAtUtc = DateTime.UtcNow,
                 PlaySeconds = 0,
@@ -312,6 +316,7 @@ namespace MphRecomp.Campaign
                 w.WriteString("Hunter", file.Hunter.ToString());
                 if (file.Character != null) w.WriteString("Character", file.Character);
                 if (file.Skin != null) w.WriteString("Skin", file.Skin);
+                if (file.Colour > 0) w.WriteNumber("Colour", file.Colour);
                 w.WriteString("Planet", file.Planet.ToString());
                 w.WriteString("SavedAtUtc", file.SavedAtUtc);
                 w.WriteNumber("PlaySeconds", file.PlaySeconds);
@@ -372,6 +377,7 @@ namespace MphRecomp.Campaign
                 Hunter = Enum.Parse<Hunter>(root.GetProperty("Hunter").GetString()!),
                 Character = root.TryGetProperty("Character", out JsonElement character) ? character.GetString() : null,
                 Skin = root.TryGetProperty("Skin", out JsonElement skin) ? skin.GetString() : null,
+                Colour = root.TryGetProperty("Colour", out JsonElement colour) && colour.TryGetInt32(out int c) ? Math.Clamp(c, 0, 7) : 0,
                 Planet = Enum.Parse<Planet>(root.GetProperty("Planet").GetString()!),
                 SavedAtUtc = root.GetProperty("SavedAtUtc").GetDateTime(),
                 PlaySeconds = root.GetProperty("PlaySeconds").GetInt64(),

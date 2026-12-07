@@ -41,6 +41,9 @@ public sealed class Track
     /// <summary>Owned voice numbers, in order (front = index 0).</summary>
     internal readonly List<int> Owned = new(16);
 
+    // ncsf-change: the slot (0..15) this lane was opened in, for per-track mixing (Player.MixFrameLanes); -1 = none
+    internal int Slot = -1;
+
     /// <summary>Spec 4.4 laneInit.</summary>
     internal void Init()
     {

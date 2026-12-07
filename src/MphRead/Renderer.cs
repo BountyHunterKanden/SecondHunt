@@ -584,7 +584,7 @@ namespace MphRead
                     player.LoadFlags |= LoadFlags.Initial;
                     if (team != -1)
                     {
-                        Debug.Assert(team == 0 || team == 1);
+                        Debug.Assert(team >= 0 && team < GameState.MaxTeams); // recomp: 4 teams (was 0 or 1)
                         player.TeamIndex = team;
                     }
                     player.IsBot = PlayerEntity.PlayerCount >= 1;
@@ -1483,11 +1483,19 @@ namespace MphRead
             }
         }
 
+        // dev: the old way, for an A/B look (CampaignActivity --es decalfix off)
+        public static bool SeeThroughDecalFixOff { get; set; }
+
         private void UpdateMaterial(Material material, bool onlyOpaque)
         {
             if (material.CurrentAlpha < 1.0f)
             {
-                material.RenderMode = RenderMode.Translucent;
+                // recomp: a see-through decal stays a decal: drawn once in the decal pass, pulled onto its wall and
+                // blended, as the DS draws a translucent depth-equal polygon. Made Translucent here, it drew in the
+                // translucent layers with no pull and fought its coplanar wall: Oubliette landing's "landingarea" band
+                // swapping between two textures (Discord 2026-12-01, Beta 6 walk 22; confirmed on the Odin 12-06 by
+                // skipping the translucent layers)
+                material.RenderMode = material.InitRenderMode == RenderMode.Decal && !SeeThroughDecalFixOff ? RenderMode.Decal : RenderMode.Translucent;
             }
             else if (material.RenderMode != RenderMode.Normal && onlyOpaque)
             {
@@ -3196,7 +3204,12 @@ namespace MphRead
             {
                 _nonDecalItems.Add(item);
             }
-            if (item.RenderMode == RenderMode.Translucent || item.Alpha < 1)
+            // recomp: a see-through decal (alpha below 1, e.g. Oubliette landing's "landingarea" over its root walls, the
+            // lava decals) is drawn once, in the decal pass: pulled forward and blended, as the DS draws a polygon once.
+            // MphRead also drew it again in the translucent layers, with no pull, so on its coplanar wall that second
+            // copy passed the depth test at some pixels and not others and the wall flickered as the view moved
+            // (Discord 2026-12-01 "flickering scenery" in the final area; issue log processor-core-lava-flicker)
+            if (item.RenderMode == RenderMode.Translucent || (item.Alpha < 1 && item.RenderMode != RenderMode.Decal))
             {
                 _translucentItems.Add(item);
             }
@@ -3241,6 +3254,10 @@ namespace MphRead
             }
         }
 
+        // recomp: dev step timing (-replaysteptime, ReplayTest.StepTime.cs, owner 2026-12-06 "trace them however you need
+        // to"): each entity's Process, the bots' visibility pass and each bot's AI, with its time in ms; null = off
+        public static Action<string, double>? HostStepTimer { get; set; }
+
         private void UpdateScene()
         {
             if (_playingLandingMovie)
@@ -3255,9 +3272,15 @@ namespace MphRead
                     PlayerEntity.Main.UpdateTimedSounds();
                     PlayerEntity.Main.ProcessHudMessageQueue();
                 }
+                Action<string, double>? stepTimer = HostStepTimer; // (recomp: dev step timing, null = off)
+                stepTimer?.Invoke("#step", FrameCount); // (a step starts: the timer's step boundary)
                 foreach (EntityBase entity in Entities)
                 {
-                    if (entity.Initialized && !entity.Process())
+                    long t0 = stepTimer != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    bool done = entity.Initialized && !entity.Process();
+                    stepTimer?.Invoke(entity is PlayerEntity pe ? $"player {pe.SlotIndex}{(pe.IsBot ? " bot" : "")}" : entity.Type.ToString(),
+                        System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                    if (done)
                     {
                         SendMessage(Message.Destroyed, entity, null, 0, 0, delay: 1);
                         // todo: need to handle destroying vs. unloading etc.
@@ -3271,7 +3294,9 @@ namespace MphRead
                 bool roomLoading = GameState.TransitionState == TransitionState.Process;
                 if (!roomLoading)
                 {
+                    long tv = stepTimer != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     PlayerEntity.PlayerAiData.UpdateVisibilityAndGlobals(this);
+                    stepTimer?.Invoke("bot visibility + globals", System.Diagnostics.Stopwatch.GetElapsedTime(tv).TotalMilliseconds);
                 }
                 for (int i = 0; i < PlayerEntity.Players.Count; i++)
                 {
@@ -3282,7 +3307,9 @@ namespace MphRead
                     PlayerEntity player = PlayerEntity.Players[i];
                     if (player.IsBot && player.Health != 0)
                     {
+                        long ta = stepTimer != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                         player.AiData.Process();
+                        stepTimer?.Invoke($"bot AI {player.SlotIndex}", System.Diagnostics.Stopwatch.GetElapsedTime(ta).TotalMilliseconds);
                     }
                 }
                 // (recomp: a served host has no HUD, PlayerServedHost.cs; a replay's watched seat gets the mode HUD, HudOwner)

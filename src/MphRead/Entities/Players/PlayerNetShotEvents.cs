@@ -168,6 +168,8 @@ namespace MphRead.Entities
         private static readonly int[] _netShotNewest = new int[16];
         public static readonly int[] NetShotEventsTaken = new int[16];
         public static int NetShotNewest(int seat) => seat >= 0 && seat < _netShotNewest.Length ? _netShotNewest[seat] : -1;
+        // host: how many shots it logged as events for a seat this match (its shot numbers so far; the PC tests' check)
+        public static int NetHostShotsLogged(int seat) => seat >= 0 && seat < _netHostShotSeq.Length ? _netHostShotSeq[seat] : 0;
 
         public static void ResetNetShotEvents()
         {

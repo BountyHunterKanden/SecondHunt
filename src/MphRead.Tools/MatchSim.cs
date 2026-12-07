@@ -32,6 +32,7 @@ namespace MphRead
             public Hunter Hunter = Hunter.Samus;
             public bool Move;
             public bool Remote; // seat 1 is a remote human driven through NetInput by a scripted client
+            public int[]? Teams; // teams=0,1,1,1: each seat's team in a team mode (issue 18: any split, 4 teams)
         }
 
         private static Options Parse(string[] args, Options o)
@@ -51,6 +52,7 @@ namespace MphRead
                 case "hunter": o.Hunter = Enum.Parse<Hunter>(value, ignoreCase: true); break;
                 case "move": o.Move = true; break;
                 case "remote": o.Remote = true; break;
+                case "teams": o.Teams = value.Split(',').Select(Int32.Parse).ToArray(); break;
                 default: throw new ArgumentException($"unknown option {arg}");
                 }
             }
@@ -93,12 +95,25 @@ namespace MphRead
                 ?? throw new ArgumentException($"no arena {o.Arena}");
             MatchSettings settings = MatchSettings.Quick(mode, arena.Name, o.Hunter, o.Bots, o.Level);
             settings.TimeLimitSeconds = o.Time;
+            for (int i = 0; o.Teams != null && i < o.Teams.Length && i < settings.Players.Count; i++)
+            {
+                settings.Players[i].Team = o.Teams[i];
+            }
+            if (o.Teams != null)
+            {
+                Console.WriteLine($"teams {String.Join(",", settings.TeamAssignment())} ({settings.TeamsUsed()} used)");
+                settings.Validate();
+            }
             MakeRemote(settings, o);
             Console.WriteLine($"{mode} in {arena.InGameName} ({arena.Name}), {settings.Players.Count} players, "
                 + $"bot level {o.Level}, time {o.Time} s");
             MatchResult r = Play(settings, verbose: true, o.Move);
             Console.WriteLine(r.Summary());
             Console.WriteLine(MatchStatus.Scoreboard());
+            foreach ((string message, int count) in _asserts)
+            {
+                Console.WriteLine($"  assert x{count}: {message}");
+            }
         }
 
         public static void Sweep(string[] args)

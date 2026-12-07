@@ -18,6 +18,12 @@ namespace MphRecomp.Multiplayer
     {
         public const int Copies = 4; // the 5th-8th
 
+        // The 3rd and 4th teams (SecondHunt issue 18, owner 2026-12-03 "4 teams of 2"): blue and purple, each MPH's own
+        // orange team palette (pal_team01) turned whole to the team's hue, as MPH's team palettes colour the whole hunter.
+        // Appended after the 5th-8th (and Samus's ball sets): TeamRecolorFor. Hue targets: blue 220, purple 285
+        public const int TeamSets = 2;
+        static readonly string[] TeamHues = { "220", "320" }; // 4th: purple 285 -> pink (owner 2026-12-05: blue and purple too close)
+
         static readonly Dictionary<string, Hunter> ModelHunter = new(StringComparer.Ordinal);
         // MPH's own recolor count of each model that got the sets (their first index), recorded as it loads
         static readonly Dictionary<string, int> _start = new(StringComparer.Ordinal);
@@ -71,6 +77,21 @@ namespace MphRecomp.Multiplayer
         // the recolor index of the nth new colour (0-3 = the 5th-8th) on a hunter's model (or arcWelder1, the Lockjaw
         // trail); -1: not one of them. A model not loaded yet gets them after MPH's own (its metadata's count; the users
         // check the index against the loaded model)
+        // the recolor index of the 3rd (t 0, blue) or 4th (t 1, purple) team's set on a hunter's model / the trail; -1: none
+        public static int TeamRecolorFor(string model, int t)
+        {
+            if (t < 0 || t >= TeamSets) return -1;
+            int c = RecolorFor(model, 0);
+            if (c < 0) return -1;
+            // (every Samus model has the 2nd-4th ball sets before them, Build)
+            bool balls = model != TrailModel && ModelHunter.TryGetValue(model, out Hunter h) && h == Hunter.Samus;
+            return c + Copies + (balls ? 3 : 0) + t;
+        }
+
+        // the 3rd/4th team's colour on Sylux's Lockjaw glow / Lockjaw trail (LookAlikes' team colour)
+        public static (float R, float G, float B) TeamBombColor(int t) =>
+            LookAlikes.TeamColor(t == 0 ? LookAlikes.Variant.BlueTeam : LookAlikes.Variant.PurpleTeam);
+
         public static int RecolorFor(string model, int copy)
         {
             if (copy < 0 || copy >= Copies || !ModelHunter.ContainsKey(model) && model != TrailModel) return -1;
@@ -109,6 +130,7 @@ namespace MphRecomp.Multiplayer
                 // coloured like the 5th-8th's bomb glow
                 if (recolors.Count < 3) return list;
                 for (int k = 0; k < Copies; k++) list.Add(Colourize(recolors[2], SyluxBombColor(k), $"hc_trail_{k}"));
+                for (int t = 0; t < TeamSets; t++) list.Add(Colourize(recolors[2], TeamBombColor(t), $"hc_trail_team{t}"));
             }
             else if (ModelHunter.TryGetValue(name, out Hunter h) && Specs.TryGetValue(h, out string[]? specs))
             {
@@ -149,6 +171,9 @@ namespace MphRecomp.Multiplayer
                             : new Recolor($"hc_ball_{r}", recolors[r].Textures, recolors[r].Palettes, recolors[r].TextureData, recolors[r].PaletteData));
                     }
                 }
+                // the 3rd/4th teams: MPH's orange team palette (recolor 4; a model with fewer, its last) turned whole
+                Recolor team = recolors[Math.Min(4, recolors.Count - 1)];
+                for (int t = 0; t < TeamSets; t++) list.Add(Whole(team, 0, TeamHues[t], 0, TeamHues[t], $"hc_team{t}"));
             }
             else
             {

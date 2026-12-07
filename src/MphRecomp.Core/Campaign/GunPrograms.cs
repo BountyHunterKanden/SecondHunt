@@ -43,9 +43,13 @@ namespace MphRecomp.Campaign
         }
 
         // a suit material's own program (no tint), or null (the interpreter, SuitInterpFrag)
-        public static string? SuitFrag(GxShader.Params p)
+        public static string? SuitFrag(GxShader.Params p) => WithFade(ArenaGxSpec.Frag(p, normalMaps: true), p);
+
+        // ... and in seat colours (SuitColours: uTint.w > 10.5, no double damage), or null (the interpreter)
+        public static string? SuitTintFrag(GxShader.Params p) => WithFade(ArenaGxSpec.Frag(p, normalMaps: true, suitTint: true), p);
+
+        static string? WithFade(string? f, GxShader.Params p)
         {
-            string? f = ArenaGxSpec.Frag(p, normalMaps: true);
             string a = p.Blend ? "outa" : "1.0", end = $" * uExposure, {a});\n}}\n";
             if (f == null || !f.EndsWith(end) || !f.Contains("out vec4 o;\n")) return null;
             f = f[..^end.Length] + $" * uExposure, {a} * uFade);\n}}\n";

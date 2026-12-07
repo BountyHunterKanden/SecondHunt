@@ -24,14 +24,16 @@ namespace MphRecomp.Frontend
 
         // each section page's headers and the rows under them (SettingRows' labels); a row no page names (the music rows)
         // goes with the row above it
-        // (owner 2026-10-28: GAME in two sub-tabs like CONTROLS, CAMPAIGN = SAMUS through MAP, MULTIPLAYER = MULTIPLAYER
+        // (owner 2026-10-28: GAME in two sub-tabs like CONTROLS, CAMPAIGN = PLAYER (was SAMUS) through MAP, MULTIPLAYER = MULTIPLAYER
         // through STREAMING)
         private static readonly (string Header, string[] Labels)[] CampaignSections =
         {
-            ("SAMUS", new[] { "samus\nsuit", "import\ngames", "camera", "camera\nside" }),
+            // (PLAYER was SAMUS until owner 2026-12-07: "Maybe we should change the section named Samus to \"player\"")
+            ("PLAYER", new[] { "samus\nsuit", "import\ngames", "hunter\ncolour", "camera", "camera\nside" }), // hunter colour: owner 12-03 (named 12-07), campaign pause only
             ("TROOPER", new[] { "campaign trooper\ntype" }), // owner 10-28: the campaign Trooper's type, once he has a file
             ("SYLUX", new[] { "campaign sylux\ntype" }), // owner 11-08: the same for a Sylux campaign file
             ("ALT FORMS", new[] { "alt form\nhop" }), // owner 11-09: the hop, or helper jump pads
+            ("GUARDIANS", new[] { "guardian\nskins" }), // owner 12-03: the unused recolours by weapon
             ("MAP", new[] { "map\nlook", "map\nmode" }),
             ("LOGBOOK", new[] { "logbook\nscans" }), // owner 2026-10-31
             ("SAVES", new[] { "import/export\nds save" }), // the one DS SAVE box row (RecompMenus.DsSave.cs)
@@ -41,6 +43,14 @@ namespace MphRecomp.Frontend
         {
             ("MULTIPLAYER", new[] { "match\ncamera", "unlocks", "record\nreplays" }),
             ("STREAMING", new[] { "show ip\naddress", "show\nname", "show friend\ncode" }), // owner 10-28
+            ("MAP MAKER", new[] { "map\nmaker" }), // the PC's map maker (owner 2026-11-23, Wave 1b; RecompMenus.MapMakerOffered)
+        };
+        // GAME > EXTRAS (owner 2026-12-07, beta 6 layout, settings editor artifact db state/main v14): LOOK's old HUNTERS
+        // section as PHYSICS, and HOLIDAY MODE under its own header
+        private static readonly (string Header, string[] Labels)[] ExtrasSections =
+        {
+            ("PHYSICS", new[] { "death", "vanilla\norbs" }), // (owner 2026-11-09: no ICE row, the hunters wear vanilla's ice)
+            ("HOLIDAY", new[] { "holiday\nmode" }),
         };
         // (owner 2026-10-21: a FIRST HUNT tab when it's imported, for that game's own settings; vanilla by default, each
         // piece swappable for Second Hunt's)
@@ -50,13 +60,31 @@ namespace MphRecomp.Frontend
             ("PIECES", new[] { "first hunt\npieces", "fh menu\nmusic", "fh training\nmusic", "fh match\nmusic", "fh\nobjects" }),
             ("MENUS", new[] { "fh menu\nscreens" }),
         };
-        private static readonly (string Header, string[] Labels)[] LookSections =
+        // VISUALS (was LOOK; owner 2026-12-07, beta 6 layout: "look needs some sub tabs", then the owner's own edits in the
+        // settings editor artifact, db state/main v14): sub-tabs HUD / VIEW / MENUS / GRAPHICS. A "" header is a header-less
+        // top section (CUSTOMIZE HUD first on HUD, centred like TRY CONTROLS: CentredButtons)
+        private static readonly (string Header, string[] Labels)[] LookHudSections =
+        {
+            ("", new[] { "customize\nhud" }),
+            ("HUD", new[] { "campaign\nradar", "radar\npickups", "hud", "hud\nsway", "shot\nindicator", "helmet\nopacity", "visor\nopacity", "readout\nopacity", "lock readouts\nto visor", "line\nart" }),
+        };
+        private static readonly (string Header, string[] Labels)[] LookViewSections =
+        {
+            ("VIEW", new[] { "field of\nview", "aim\nview", "screen\nshake" }),
+        };
+        private static readonly (string Header, string[] Labels)[] LookMenusSections =
         {
             ("MENUS", new[] { "menu\nart", "arena\nbackground", "second hunt\nlogo" }),
-            ("HUD", new[] { "campaign\nradar", "radar\npickups", "hud", "customize\nhud", "hud\nsway", "shot\nindicator", "helmet\nopacity", "visor\nopacity", "readout\nopacity", "lock readouts\nto visor", "line\nart" }),
-            ("VIEW", new[] { "field of\nview", "aim\nview" }),
-            ("HUNTERS", new[] { "death", "vanilla\norbs" }), // (owner 2026-11-09: no ICE row, the hunters wear vanilla's ice)
-            ("DISPLAY", new[] { "frame\nrate", "smooth\nframes", "render\nscale" }),
+        };
+        // GRAPHICS: TEXTURE FILTER (public since 0.6.0-beta, owner passed Beta 6 walk #15 on 2026-12-06); the frame rate,
+        // smooth frames and render scale rows under it are dev builds' only (HiddenInPublic, RenderScaleOffered)
+        private static readonly (string Header, string[] Labels)[] LookGraphicsSections =
+        {
+            ("", new[] { "texture\nfilter", "frame\nrate", "smooth\nframes", "render\nscale" }),
+        };
+        private static readonly (string Name, (string Header, string[] Labels)[] Sections)[] LookTabs =
+        {
+            ("HUD", LookHudSections), ("VIEW", LookViewSections), ("MENUS", LookMenusSections), ("GRAPHICS", LookGraphicsSections),
         };
         // (owner 2026-10-17: "look and sound should be split. look should be menus/hud and sound should be its own tab")
         private static readonly (string Header, string[] Labels)[] SoundSections =
@@ -79,7 +107,7 @@ namespace MphRecomp.Frontend
         };
         // the rows placed elsewhere: ONLINE's FRIEND REPLAYS (owner 2026-10-30), CONTROLS' gyro and touch sections, the page's own CONTROLS and IMPORT GAMES buttons
         private static readonly HashSet<string> PlacedRows = new(
-            new[] { CampaignSections, MultiplayerSections, LookSections, SoundSections, FirstHuntSections, AppSections, DevSections }.SelectMany(s => s).SelectMany(s => s.Labels)
+            new[] { CampaignSections, MultiplayerSections, ExtrasSections, LookHudSections, LookViewSections, LookMenusSections, LookGraphicsSections, SoundSections, FirstHuntSections, AppSections, DevSections }.SelectMany(s => s).SelectMany(s => s.Labels)
                 .Concat(new[] { "controls", "friend\nreplays", "reset\ngyro speed", "gyro\naim", "gyro\nspeed", "gyro\naxis", "gyro y\nspeed", "invert gyro\npitch", "invert gyro\nyaw", "gyro\ndeadband", "gyro\nsmoothing", "gyro\nacceleration", "imperialist\ngyro speed", "auto imp\ngyro", "touch\ncontrols", "touch\naim", "touch aim\nspeed", "touch aim\ny speed", "imperialist\ntouch speed", "auto imp\ntouch", "touch invert\ny", "touch invert\nx", "aim while\nfiring" }),
             StringComparer.Ordinal);
 
@@ -89,6 +117,7 @@ namespace MphRecomp.Frontend
             "dev\ntools" => "dev tools",
             "extras" => "first hunt",
             "credits" => "credits",
+            "map\nmaker" => "open map maker",
             DiscordLabel => "", // the button draws Discord's logo instead (RecompMenus.Discord.cs)
             "crash\nlog" => RecompSettings.DesktopHost ? "open crash log" : "share crash log",
             "share\nlog" => RecompSettings.DesktopHost ? "save log" : "share log",
@@ -99,15 +128,20 @@ namespace MphRecomp.Frontend
             "export ds\nsave" => "export ds save",
             "export\nprofile" => "export profile",
             "import\nprofile" => "import profile",
+            "customize\nhud" => "customize hud", // (owner 2026-12-07: a centred button first on VISUALS > HUD)
             _ => null
         };
+
+        // buttons that stay centred on a settings page, as CONTROLS' TRY CONTROLS (owner 2026-12-07: "i want the edit hud and
+        // edit touch to be center as well"; AlignColumns would move a lone button into the value boxes' column)
+        private static readonly HashSet<string> CentredButtons = new(StringComparer.Ordinal) { "customize\nhud", "edit touch\nlayout" };
 
         private void InstallSettingsPages(Func<string, SectionPage> add)
         {
             _gamePage = add("GAME");
             _gamePage.Source = GameEntries;
-            _lookPage = add("LOOK");
-            _lookPage.Source = () => SettingsEntries(LookSections);
+            _lookPage = add("VISUALS"); // (LOOK until 0.6.0-beta; owner 2026-12-07)
+            _lookPage.Source = () => SubTabEntries(_lookPage, LookTabs);
             _soundPage = add("SOUND");
             _soundPage.Source = () => SettingsEntries(SoundSections);
             _fhPage = add("FIRST HUNT");
@@ -209,12 +243,20 @@ namespace MphRecomp.Frontend
             if (_ctl != null && !ClassicControls) tabs.Add(_ctl);
             if (_lookPage != null) tabs.Add(_lookPage);
             if (_soundPage != null) tabs.Add(_soundPage);
-            if (_fhPage != null && SettingsEntries(FirstHuntSections).Count > 0) tabs.Add(_fhPage); // (First Hunt imported)
+            _optionalTabs ??= OptionalTabs();
+            if (_optionalTabs.Value.Fh) tabs.Add(_fhPage!); // (First Hunt imported)
             if (_onlinePage != null) tabs.Add(_onlinePage);
             if (_appPage != null) tabs.Add(_appPage);
-            if (_devPage != null && SettingsEntries(DevSections).Count > 0) tabs.Add(_devPage);
+            if (_optionalTabs.Value.Dev) tabs.Add(_devPage!);
             return tabs;
         }
+
+        // FIRST HUNT and DEVELOPER are tabs while they have rows: read when a section page's rows are made (Rebuild: its
+        // page coming in, a setting stepped), not each frame (owner 2026-12-07: the tab strip, drawn every frame, made every
+        // settings row twice a frame for this, ~5 ms on a PC and most of the settings tabs' ~36 ms frames on the Odin)
+        private (bool Fh, bool Dev)? _optionalTabs;
+        private (bool Fh, bool Dev) OptionalTabs() =>
+            (_fhPage != null && SettingsEntries(FirstHuntSections).Count > 0, _devPage != null && SettingsEntries(DevSections).Count > 0);
 
         private void NextSection(MenuEngine menu, SectionPage sp, int dir)
         {
@@ -330,7 +372,7 @@ namespace MphRecomp.Frontend
                     for (int j = i + 1; j < rows.Count && !PlacedRows.Contains(rows[j].Label); j++) picked.Add(rows[j]);
                 }
                 if (picked.Count == 0) continue;
-                e.Add(new Entry { Kind = EntryKind.Header, Label = header });
+                if (header != "") e.Add(new Entry { Kind = EntryKind.Header, Label = header }); // ("": a header-less top section)
                 foreach (RowModel row in picked)
                 {
                     e.Add(ButtonText(row) is string text
@@ -341,12 +383,12 @@ namespace MphRecomp.Frontend
             return e;
         }
 
-        // GAME's entries: the CAMPAIGN / MULTIPLAYER strip (as CONTROLS' sub-tabs), then the chosen sub-tab's sections (a
-        // sub-tab with no rows on this build and device goes; one left, no strip)
+        // GAME's entries: the CAMPAIGN / MULTIPLAYER / EXTRAS strip (as CONTROLS' sub-tabs; EXTRAS owner 2026-12-07), then the
+        // chosen sub-tab's sections (a sub-tab with no rows on this build and device goes; one left, no strip)
         private List<Entry> GameEntries() =>
-            SubTabEntries(_gamePage!, new[] { ("CAMPAIGN", CampaignSections), ("MULTIPLAYER", MultiplayerSections) });
+            SubTabEntries(_gamePage!, new[] { ("CAMPAIGN", CampaignSections), ("MULTIPLAYER", MultiplayerSections), ("EXTRAS", ExtrasSections) });
 
-        // a section page in sub-tabs (GAME's, APP's): the strip, then the chosen sub-tab's sections
+        // a section page in sub-tabs (GAME's, VISUALS', APP's): the strip, then the chosen sub-tab's sections
         private List<Entry> SubTabEntries(SectionPage sp, IEnumerable<(string Name, (string Header, string[] Labels)[] Sections)> tabs)
         {
             var subs = new List<(string Name, List<Entry> Rows)>();
@@ -367,6 +409,19 @@ namespace MphRecomp.Frontend
         // SettingRows as the section pages show them: GYRO SPEED with its own RESET (C6; the old RESET GYRO SPEED row
         // goes), each row's hint the option it's on (C17: ControlHints' "<label>.<value>", else "<label>", else the row's own)
         private List<RowModel> SectionRows()
+        {
+            if (_rowsOnce && _rowsMade != null) return _rowsMade;
+            List<RowModel> rows = MakeSectionRows();
+            if (_rowsOnce) _rowsMade = rows;
+            return rows;
+        }
+
+        // one rows build (Rebuild) makes the settings rows once for the page's own rows and the tabs' check (OptionalTabs),
+        // not once each (owner 2026-12-07: the settings tabs ran ~36 ms a frame and switched in ~150 ms on the Odin)
+        private bool _rowsOnce;
+        private List<RowModel>? _rowsMade;
+
+        private List<RowModel> MakeSectionRows()
         {
             List<RowModel> rows = SettingRows();
             rows.Add(DiscordRow()); // HELP's Discord invite (RecompMenus.Discord.cs)

@@ -62,6 +62,15 @@ namespace MphRead.Entities
         // the drone's burst and laser waits only ran in ScoutDroneFire, which only runs in alt form, so they froze while he
         // was on foot. With the rule they also count down on foot (ScoutDroneFootWaits).
         public bool HostDroneWaitsOnFoot { get; set; }
+        // recomp host hook (MatchSettings.DroneWaitsResetOnSpawn, set per match by MatchStart; older replays: off),
+        // 2026-11-27 (owner: "it seemed like there were maybe issues with the drones cool downs like it not resetting
+        // between deaths"): the waits froze while he was dead (ScoutDroneFootWaits / ScoutDroneFire skip at 0 health) and
+        // carried into the next life. With the rule every spawn clears both, as the match start does (ScoutDroneInit).
+        public bool HostDroneWaitsResetOnSpawn { get; set; }
+        // a match client's own seat just spawned (PlayerNet NetApply: the host's snapshot respawned it): the same
+        // snapshot's drone block (SeatAbilities.Apply runs after the poses) sets its waits, so its dials show what the host
+        // allows whether or not the host's build clears them on a spawn
+        private bool _droneNetSpawnWaits = false;
 
         private const float _droneRiseSpeed = 0.1f; // Speed.Y while Jump is held (3 units/s)
         private const float _droneSinkSpeed = -0.06f; // Speed.Y when let go in the air
@@ -148,6 +157,22 @@ namespace MphRead.Entities
             _droneBeams ??= SceneSetup.CreateBeamList(_droneBeamPool, _scene);
             _droneEquip.Beams = _droneBeams;
             ScoutDroneLaserInit();
+        }
+
+        // Spawn (every one, a respawn too): with HostDroneWaitsResetOnSpawn, a new life starts with both waits clear. Off
+        // (replays from before format 99): the waits as he died, as MphRead's code had it.
+        private void ScoutDroneSpawnWaits()
+        {
+            if (!HostScoutDrone)
+            {
+                return;
+            }
+            if (HostDroneWaitsResetOnSpawn)
+            {
+                ScoutDroneBurstReset(cooldown: 0);
+                _droneLaserWait = 0;
+            }
+            _droneNetSpawnWaits = NetClient;
         }
 
         private void ScoutDroneBurstReset(int cooldown)
@@ -561,6 +586,8 @@ namespace MphRead.Entities
                 return;
             }
             bool laser = d.LaserFrame != 255;
+            bool spawnWaits = _droneNetSpawnWaits;
+            _droneNetSpawnWaits = false;
             if (laser && (pose || _droneLaserFrame >= 0))
             {
                 _droneLaserPattern = d.LaserPattern & 3;
@@ -568,6 +595,13 @@ namespace MphRead.Entities
             }
             if (!pose)
             {
+                // the local seat runs its own waits, except right after the host respawned it (ScoutDroneSpawnWaits): it
+                // starts its new life with the host's, nothing of either attack running yet
+                if (spawnWaits && _health > 0 && !laser && d.FireState == 0 && _droneFireState == 0 && _droneLaserFrame < 0)
+                {
+                    _droneCooldown = d.Cooldown;
+                    _droneLaserWait = d.LaserWait;
+                }
                 return;
             }
             if (laser)

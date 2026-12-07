@@ -33,6 +33,7 @@ namespace MphRecomp.Import.Echoes
         public string GunFxPak = "", GunFxPakSha1 = "";
         public string SpiderFxPak = "", SpiderFxPakSha1 = "";
         public string MiscPak = "", MiscPakSha1 = "";   // Prime 1: MiscData.pak, the snow (Prime1Fx)
+        public string LockPak = "", LockPakSha1 = "";   // Prime 1: a pak with the door lock model when the room's lacks it (Prime1DoorLock)
         public string Jingle = "", JingleSha1 = "";
         public float Scale = EchoesArena.DefaultScale;
         public readonly List<ArenaCannons.Cannon> Pads = new();
@@ -71,6 +72,11 @@ namespace MphRecomp.Import.Echoes
             {
                 a.MiscPak = mp.GetString() ?? "";
                 a.MiscPakSha1 = r.Str("miscPakSha1");
+            }
+            if (r.Root.TryGetProperty("lockPak", out JsonElement lp))
+            {
+                a.LockPak = lp.GetString() ?? "";
+                a.LockPakSha1 = r.Str("lockPakSha1");
             }
             if (r.Root.TryGetProperty("jingle", out JsonElement jp))
             {
@@ -131,6 +137,7 @@ namespace MphRecomp.Import.Echoes
             if (a.GunFxPak != "") yield return (a.GunFxPak, a.GunFxPakSha1);
             if (a.SpiderFxPak != "") yield return (a.SpiderFxPak, a.SpiderFxPakSha1);
             if (a.MiscPak != "") yield return (a.MiscPak, a.MiscPakSha1);
+            if (a.LockPak != "") yield return (a.LockPak, a.LockPakSha1);
             if (a.Jingle != "") yield return (a.Jingle, a.JingleSha1);
         }
 
@@ -142,7 +149,25 @@ namespace MphRecomp.Import.Echoes
             EchoesArena.Import(ctx.Pak(a.Pak), a.Def, EchoesArena.Layout.Folder(outDir), a.Scale, a.Pads, progress: progress, ct: ct, crates: a.Crates,
                 audio: a.AudioPak != "" ? ctx.Pak(a.AudioPak) : null, hud: a.HudPak != "" ? ctx.Pak(a.HudPak) : null,
                 gunFx: a.GunFxPak != "" ? ctx.Pak(a.GunFxPak) : null, spiderFx: a.SpiderFxPak != "" ? ctx.Pak(a.SpiderFxPak) : null, jingle: a.Jingle != "" ? ctx.File(a.Jingle) : null,
-                misc: a.MiscPak != "" ? ctx.Pak(a.MiscPak) : null);
+                misc: a.MiscPak != "" ? ctx.Pak(a.MiscPak) : null, lockPak: a.LockPak != "" ? ctx.Pak(a.LockPak) : null);
+        }
+
+        // the bot move solve at import (12-04, docs/BOT_MOVE_SOLVER.md any-map plan A/C): every route link tried
+        // with the real player physics over the device's worker processes, the table kept beside arena.json, and the links
+        // no move crosses dropped from the routes (listed in the placer's Bot paths view). Skipped when this graph's table
+        // is already done, and where the platform has no worker processes (the tools: their solve is BotProbe movetable=,
+        // and a match played in the importing process could tread on a scene it runs)
+        public void After(ImportRecipe recipe, Action<float, string> progress, CancellationToken ct)
+        {
+            if (!BotMoveSolver.AtImportOn || BotMoveSolver.StartWorker == null) return;
+            ArenaRecipe a = ArenaRecipe.From(recipe);
+            EchoesArena.EnsureRegistered();
+            if (!BotMoveTable.NeedsSolve(a.Def.Id)) return;
+            progress(0, $"{a.Def.InGameName}: teaching the bots the room");
+            string? why = BotMoveSolver.AtImport(a.Def.Id, l => Console.WriteLine(l), () => ct.IsCancellationRequested,
+                n => progress(0, $"{a.Def.InGameName}: teaching the bots the room ({n} paths tried)"));
+            ct.ThrowIfCancellationRequested();
+            Console.WriteLine($"import {a.Def.InGameName}: bot move solve {why ?? "done"}");
         }
     }
 

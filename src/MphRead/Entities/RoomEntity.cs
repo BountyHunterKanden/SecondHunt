@@ -27,6 +27,11 @@ namespace MphRead.Entities
         private NodeData? _nodeData;
         public NodeData? NodeData => _nodeData;
         private readonly List<ModelInstance> _connectorModels = new List<ModelInstance>();
+        // recomp (map maker sky): another room's sky nodes drawn behind a host room (RoomMetadata.HostSkyRoom)
+        private ModelInstance? _skyInst;
+        private readonly List<Node> _skyNodes = new List<Node>();
+        // recomp (map maker elements): pieces of other rooms drawn in a host room (RoomMetadata.HostElements)
+        private readonly List<(ModelInstance Inst, List<Node> Roots, IReadOnlyList<string> Skip, Matrix4 Transform)> _elements = new();
         private readonly float[] _emptyMatrixStack = Array.Empty<float>();
 
         protected override bool UseNodeTransform => false; // default -- will use transform if setting is enabled
@@ -46,6 +51,9 @@ namespace MphRead.Entities
             for (int i = 0; i < _roomPartMax; i++)
             {
                 _partVisInfo[i] = new RoomPartVisInfo();
+            }
+            for (int i = 0; i < _roomFrustumItems.Length; i++) // recomp: _hostFrustumMax
+            {
                 _roomFrustumItems[i] = new RoomFrustumItem();
             }
         }
@@ -98,6 +106,8 @@ namespace MphRead.Entities
                 _morphCameraExcludeNodes.Add(Nodes[16]);
             }
             _meta = meta;
+            SetUpHostSky(meta);
+            SetUpHostElements(meta);
             Model model = inst.Model;
             // portals are already filtered by layer mask
             _portals.AddRange(collision.Info.Portals);
@@ -537,9 +547,20 @@ namespace MphRead.Entities
         // of a 100-190 ms room-arrival hitch). null / true = MphRead's own behavior.
         public static Action<string>? HostTransitionTrace { get; set; }
         public static bool HostTransitionGc { get; set; } = true;
+        // recomp: a door's room load on its worker: the host's own work for the incoming room started beside it, and waited
+        // for (on the worker, cancellable) before the room swaps in, so the swap's frame finds it done and the time goes to
+        // the shut door's load as vanilla's own does (HOLIDAY MODE's snow: Core Holiday/HolidaySnow.cs PrepareCrossing and
+        // WaitCrossing). null = nothing.
+        public static Action<RoomMetadata>? HostTransitionLoadStart { get; set; }
+        public static Action<CancellationToken>? HostTransitionLoadWait { get; set; }
         // recomp: a host's own model in room space drawn with the room, after it (HOLIDAY MODE's snow on the ground,
         // MphRecomp.Core Holiday/HolidayGround.cs); draw only, never in the room's collision. null = nothing extra.
         public static Func<RoomEntity, ModelInstance?>? HostOverlay { get; set; }
+        // recomp: the same for something that moves (the snow on Monitor Station's sinking platform): its model and the
+        // move from where it was built to where it is now (world units, after the model's scale)
+        public static Func<RoomEntity, (ModelInstance Overlay, Matrix4 Move)?>? HostMovingOverlay { get; set; }
+        // recomp: several of those (the snow on Celestial Gateway's two lifts beside Samus's ship). null = none
+        public static Func<RoomEntity, IReadOnlyList<(ModelInstance Overlay, Matrix4 Move)>?>? HostMovingOverlays { get; set; }
 
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
 
@@ -553,6 +574,10 @@ namespace MphRead.Entities
             Debug.Assert(GameState.TransitionRoomId != -1);
             RoomMetadata? roomMeta = Metadata.GetRoomById(GameState.TransitionRoomId);
             Debug.Assert(roomMeta != null);
+            if (LoaderDoor != null)
+            {
+                HostTransitionLoadStart?.Invoke(roomMeta); // recomp: the host's own work for the room, begun beside its load
+            }
             int entityLayer = -1;
             if (LoaderDoor != null)
             {
@@ -637,6 +662,14 @@ namespace MphRead.Entities
                 }
                 Debug.Assert(door.LoaderDoor != null);
                 door.LoaderDoor.NodeRef = AddDoorPortal(door);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+            if (LoaderDoor != null && HostTransitionLoadWait != null)
+            {
+                HostTransitionLoadWait(token); // recomp: that work done before the room swaps in (the door stays shut meanwhile)
                 if (token.IsCancellationRequested)
                 {
                     return;
@@ -873,12 +906,29 @@ namespace MphRead.Entities
         }
 
         private int _roomFrustumIndex = 0;
-        private readonly RoomFrustumItem[] _roomFrustumItems = new RoomFrustumItem[_roomPartMax];
+        private readonly RoomFrustumItem[] _roomFrustumItems = new RoomFrustumItem[_hostFrustumMax];
         private readonly RoomFrustumItem?[] _roomFrustumLinks = new RoomFrustumItem[_roomPartMax];
+
+        // recomp: the draw-only walks (_hostDrawWalk) get a bigger frustum pool and never take one doorway twice in a chain
+        // (a line of sight crosses a doorway's plane once, so such a chain sees nothing). A map maker map's auto doorways
+        // all open off its big outside part and the walk re-enters the camera's part from every part it reaches: the widened
+        // draw walk filled the vanilla pool of 32 on the doorways listed first and skipped the rest, so a room in plain view
+        // went undrawn as the aim turned (owner 2026-11-28, a Quake map's house). The step's walk, which the game's logic
+        // reads, keeps the vanilla pool and rules (replays and online unchanged)
+        private const int _hostFrustumMax = 256;
+        private bool _hostDrawWalk;
+        private bool[] _hostPortalOnChain = Array.Empty<bool>();
+
+        private void BeginHostDrawWalk()
+        {
+            if (_hostPortalOnChain.Length != _portals.Count) _hostPortalOnChain = new bool[_portals.Count];
+            else Array.Clear(_hostPortalOnChain);
+            _hostDrawWalk = true;
+        }
 
         private RoomFrustumItem GetRoomFrustumItem()
         {
-            Debug.Assert(_roomFrustumIndex != _roomPartMax);
+            Debug.Assert(_roomFrustumIndex != (_hostDrawWalk ? _hostFrustumMax : _roomPartMax));
             return _roomFrustumItems[_roomFrustumIndex];
         }
 
@@ -1026,11 +1076,16 @@ namespace MphRead.Entities
                     continue;
                 }
                 // todo?: link this portal into the draw list
-                if (portal.IsForceField && !_hostOpenForceFields && GetPortalAlpha(portal.Position, _scene.CameraPosition) == 1)
+                if (portal.IsForceField && !_hostOpenForceFields
+                    && GetPortalAlpha(portal.Position, _hostDrawWalk ? HostPortalEye : _scene.CameraPosition) == 1) // recomp: HostPortalEye (draw walks)
                 {
                     continue;
                 }
-                if (_roomFrustumIndex >= _roomPartMax) // recomp: the frustum pool is full (more doorways open: _hostOpenForceFields)
+                if (_roomFrustumIndex >= (_hostDrawWalk ? _hostFrustumMax : _roomPartMax)) // recomp: the frustum pool is full (more doorways open: _hostOpenForceFields)
+                {
+                    continue;
+                }
+                if (_hostDrawWalk && _hostPortalOnChain[i]) // recomp: this doorway is already on the chain (_hostDrawWalk)
                 {
                     continue;
                 }
@@ -1145,7 +1200,9 @@ namespace MphRead.Entities
                             RoomFrustumItem? link = _roomFrustumLinks[nextNodeRef.PartIndex];
                             nextFrustumItem.Next = link;
                             _roomFrustumLinks[nextNodeRef.PartIndex] = nextFrustumItem;
+                            if (_hostDrawWalk) _hostPortalOnChain[i] = true;
                             FindVisibleRoomParts(nextFrustumItem, mainNodeRef);
+                            if (_hostDrawWalk) _hostPortalOnChain[i] = false;
                             _visNodeRefRecursionDepth--;
                         }
                     }
@@ -1169,12 +1226,16 @@ namespace MphRead.Entities
             return 1 / v4;
         }
 
+        private readonly Vector3[] _clipTemp1 = new Vector3[14];
+        private readonly Vector3[] _clipTemp2 = new Vector3[14];
+
         // todo: name/purpose
         private int Func21180A8(FrustumInfo frustumInfo, Vector3[] pointList, int pointCount, Vector3[] destList)
         {
             Debug.Assert(frustumInfo.Count > 0);
-            var temp1 = new Vector3[14];
-            var temp2 = new Vector3[14];
+            // recomp: kept between calls (two new arrays per portal per step were ~400 KB/s of a match's garbage, 2026-12-04 GC hitch)
+            Vector3[] temp1 = _clipTemp1;
+            Vector3[] temp2 = _clipTemp2;
             for (int i = 0; i < frustumInfo.Count; i++)
             {
                 // first iteration: pointList is the list of points from the portal
@@ -1611,7 +1672,9 @@ namespace MphRead.Entities
                             ClearRoomPartState();
                             _hostOpenForceFields = true;
                             _hostDrawStart = camNodeRef;
+                            BeginHostDrawWalk();
                             UpdateRoomParts();
+                            _hostDrawWalk = false;
                             _hostDrawStart = NodeRef.None;
                             _hostOpenForceFields = false;
                             Array.Copy(_activeRoomParts, _hostPlayerParts, _roomPartMax);
@@ -1633,7 +1696,9 @@ namespace MphRead.Entities
                             ClearRoomPartState();
                             _hostCullFrustum = hostFrustum;
                             _hostDrawStart = camNodeRef;
+                            BeginHostDrawWalk();
                             UpdateRoomParts();
+                            _hostDrawWalk = false;
                             _hostDrawStart = NodeRef.None;
                             _hostCullFrustum = null;
                             Array.Copy(_activeRoomParts, _hostDrawParts, _roomPartMax);
@@ -1648,6 +1713,8 @@ namespace MphRead.Entities
                             Array.Copy(_hostStepAudible, _audibleRoomParts, _roomPartMax);
                         }
                     }
+                    DrawHostSky();
+                    DrawHostElements();
                     // recomp: a replay's free cam (HostNoViewer) is nobody's eyes: every room part drawn, not just the ones the
                     // doorway walk from a seat's room part reaches (rooms blinked as it went past doorways, owner 2026-11-11)
                     if (_partVisInfoHead == null || _scene.ShowAllNodes || PlayerEntity.HostNoViewer)
@@ -1663,6 +1730,19 @@ namespace MphRead.Entities
                         UpdateTransforms(overlay, Matrix4.CreateScale(overlay.Model.Scale), recolor: 0);
                         GetItems(overlay, overlay.Model.Nodes[0]);
                     }
+                    if (HostMovingOverlay?.Invoke(this) is (ModelInstance moving, Matrix4 move))
+                    {
+                        UpdateTransforms(moving, Matrix4.CreateScale(moving.Model.Scale) * move, recolor: 0);
+                        GetItems(moving, moving.Model.Nodes[0]);
+                    }
+                    if (HostMovingOverlays?.Invoke(this) is { } movings) // recomp: (above)
+                    {
+                        foreach ((ModelInstance each, Matrix4 eachMove) in movings)
+                        {
+                            UpdateTransforms(each, Matrix4.CreateScale(each.Model.Scale) * eachMove, recolor: 0);
+                            GetItems(each, each.Model.Nodes[0]);
+                        }
+                    }
                 }
             }
             else if (_scene.ProcessFrame) // skdebug
@@ -1675,6 +1755,19 @@ namespace MphRead.Entities
             {
                 UpdateTransforms(hiddenOverlay, Matrix4.CreateScale(hiddenOverlay.Model.Scale), recolor: 0);
                 GetItems(hiddenOverlay, hiddenOverlay.Model.Nodes[0]);
+            }
+            if (Hidden && !GameState.InRoomTransition && HostMovingOverlay?.Invoke(this) is (ModelInstance hiddenMoving, Matrix4 hiddenMove))
+            {
+                UpdateTransforms(hiddenMoving, Matrix4.CreateScale(hiddenMoving.Model.Scale) * hiddenMove, recolor: 0);
+                GetItems(hiddenMoving, hiddenMoving.Model.Nodes[0]);
+            }
+            if (Hidden && !GameState.InRoomTransition && HostMovingOverlays?.Invoke(this) is { } hiddenMovings)
+            {
+                foreach ((ModelInstance each, Matrix4 eachMove) in hiddenMovings)
+                {
+                    UpdateTransforms(each, Matrix4.CreateScale(each.Model.Scale) * eachMove, recolor: 0);
+                    GetItems(each, each.Model.Nodes[0]);
+                }
             }
             if (_scene.ShowCollision && (_scene.ColEntDisplay == EntityType.All || _scene.ColEntDisplay == Type))
             {
@@ -1906,6 +1999,150 @@ namespace MphRead.Entities
             }
         }
 
+        // recomp (map maker sky): the sky nodes of the room the map maker picked (MphRecomp MapSkies), read from the player's
+        // own files like any room; a missing or unreadable room just leaves the plain clear colour
+        private void SetUpHostSky(RoomMetadata meta)
+        {
+            _skyInst = null;
+            _skyNodes.Clear();
+            if (meta.HostSkyRoom == null || meta.HostSkyNodes == null || meta.HostSkyNodes.Count == 0)
+            {
+                return;
+            }
+            try
+            {
+                ModelInstance sky = Read.GetRoomModelInstance(meta.HostSkyRoom);
+                IReadOnlyList<Node> nodes = sky.Model.Nodes;
+                for (int i = 0; i < nodes.Count; i++)
+                {
+                    if (meta.HostSkyNodes.Contains(nodes[i].Name))
+                    {
+                        nodes[i].Enabled = true;
+                        _skyNodes.Add(nodes[i]);
+                    }
+                }
+                if (_skyNodes.Count == 0)
+                {
+                    return;
+                }
+                _scene.LoadModel(sky.Model, isRoom: true);
+                sky.SetAnimation(0);
+                _skyInst = sky;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Host sky {meta.HostSkyRoom}: {ex.Message}");
+            }
+        }
+
+        private void DrawHostSky()
+        {
+            if (_skyInst == null)
+            {
+                return;
+            }
+            UpdateTransforms(_skyInst, Matrix4.CreateScale(_skyInst.Model.Scale) * Matrix4.CreateTranslation(_meta.HostSkyOffset), recolor: 0);
+            for (int i = 0; i < _skyNodes.Count; i++)
+            {
+                DrawSkyNode(_skyNodes[i]);
+            }
+        }
+
+        // recomp (map maker elements): each piece's room read from the player's own files like the sky (one instance a room,
+        // shared by its pieces); its nodes switched on but for the skipped ones (its sky); an unreadable room is left out
+        private void SetUpHostElements(RoomMetadata meta)
+        {
+            _elements.Clear();
+            if (meta.HostElements == null || meta.HostElements.Count == 0)
+            {
+                return;
+            }
+            var rooms = new Dictionary<string, ModelInstance?>();
+            foreach ((string room, string? node, IReadOnlyList<string> skip, Matrix4 transform) in meta.HostElements)
+            {
+                if (!rooms.TryGetValue(room, out ModelInstance? inst))
+                {
+                    try
+                    {
+                        inst = Read.GetRoomModelInstance(room);
+                        foreach (Node n in inst.Model.Nodes)
+                        {
+                            if (!skip.Contains(n.Name))
+                            {
+                                n.Enabled = true;
+                            }
+                        }
+                        _scene.LoadModel(inst.Model, isRoom: true);
+                        inst.SetAnimation(0);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Host element {room}: {ex.Message}");
+                        inst = null;
+                    }
+                    rooms[room] = inst;
+                }
+                if (inst == null)
+                {
+                    continue;
+                }
+                IReadOnlyList<Node> nodes = inst.Model.Nodes;
+                var roots = new List<Node>();
+                for (int i = 0; i < nodes.Count; i++)
+                {
+                    if (node == null ? nodes[i].ParentIndex == -1 : nodes[i].Name == node)
+                    {
+                        roots.Add(nodes[i]);
+                        if (node != null)
+                        {
+                            break;
+                        }
+                    }
+                }
+                if (roots.Count > 0)
+                {
+                    _elements.Add((inst, roots, skip, transform));
+                }
+            }
+        }
+
+        private void DrawHostElements()
+        {
+            for (int e = 0; e < _elements.Count; e++)
+            {
+                (ModelInstance inst, List<Node> roots, IReadOnlyList<string> skip, Matrix4 transform) = _elements[e];
+                // the matrices are the room model's own (shared by its pieces): each piece's are set just before it's drawn
+                UpdateTransforms(inst, Matrix4.CreateScale(inst.Model.Scale) * transform, recolor: 0);
+                for (int i = 0; i < roots.Count; i++)
+                {
+                    DrawElementNode(inst, roots[i], skip);
+                }
+            }
+        }
+
+        private void DrawElementNode(ModelInstance inst, Node node, IReadOnlyList<string> skip)
+        {
+            if (skip.Contains(node.Name))
+            {
+                return;
+            }
+            GetItems(inst, node);
+            IReadOnlyList<Node> nodes = inst.Model.Nodes;
+            for (int i = node.ChildIndex; i != -1; i = nodes[i].NextIndex)
+            {
+                DrawElementNode(inst, nodes[i], skip);
+            }
+        }
+
+        private void DrawSkyNode(Node node)
+        {
+            GetItems(_skyInst!, node);
+            IReadOnlyList<Node> nodes = _skyInst!.Model.Nodes;
+            for (int i = node.ChildIndex; i != -1; i = nodes[i].NextIndex)
+            {
+                DrawSkyNode(nodes[i]);
+            }
+        }
 
         private void GetItems(ModelInstance inst, Node node, Portal? portal = null)
         {
@@ -1928,7 +2165,7 @@ namespace MphRead.Entities
                 if (portal != null)
                 {
                     polygonId = _scene.GetNextPolygonId();
-                    alpha = GetPortalAlpha(portal.Position, _scene.CameraPosition);
+                    alpha = GetPortalAlpha(portal.Position, HostPortalEye); // recomp: HostPortalEye
                 }
                 else if (material.RenderMode == RenderMode.Translucent)
                 {
@@ -1941,6 +2178,13 @@ namespace MphRead.Entities
                     overrideColor: null, paletteOverride: null, selectionType, node.BillboardMode);
             }
         }
+
+        // recomp: the eye a force-field doorway's fade is measured from (Scene.HostPortalEye): a third-person camera
+        // (HostCameraOffset) or a replay's view from behind a seat (HostView) fades it as the hunter's own eyes would
+        private Vector3 HostPortalEye => _scene.CameraMode != CameraMode.Player ? _scene.CameraPosition
+            : _scene.HostView != null
+            ? _scene.HostPortalEye ?? _scene.CameraPosition
+            : _scene.CameraPosition - _scene.HostCameraOffset;
 
         private float GetPortalAlpha(Vector3 portalPosition, Vector3 cameraPosition)
         {

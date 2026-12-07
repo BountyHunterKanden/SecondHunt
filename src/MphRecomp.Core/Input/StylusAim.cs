@@ -100,6 +100,16 @@ namespace MphRecomp.Input
             return new Vector2(x, invertY ? -y : y);
         }
 
+        // the turn Step would give a drag not taken yet, changing nothing (smooth frames' aim preview, App
+        // CampaignLookAhead.cs): the plain rule only; the vanilla rule's 4-tick sum and hold wait have no preview (zero)
+        public Vector2 Preview(Vector2 moved, float sensitivity, bool invertY)
+        {
+            if (Vanilla || moved == Vector2.Zero) return Vector2.Zero;
+            float dx = moved.X * 4 * YawFactor * sensitivity * 4;
+            float dy = moved.Y * 4 * PitchFactor * PitchScale * sensitivity * 4;
+            return new Vector2(dx, invertY ? -dy : dy);
+        }
+
         public void Reset()
         {
             Array.Clear(_ring);

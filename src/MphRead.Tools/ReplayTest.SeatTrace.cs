@@ -48,7 +48,9 @@ namespace MphRead
                             + $" leaver {(_leaverField.GetValue(tu) is PlayerEntity lv ? lv.SlotIndex : -1)} shell {(tu.EntityCollision[0]?.Collision.Active ?? false)}";
                     }
                 }
-                Console.WriteLine(PlayerEntity.HostBotTraceLine(p, (int)host.Frame) + $" ms {p.Flags1}" + turret);
+                // (11-27 [7b2da681]: the Trooper's Scout Drone waits, for "cooldowns not resetting between deaths")
+                string drone = p.HostScoutDrone ? $" | drone burst {p.DroneCooldown} laser {p.DroneLaserCooldown} hp {p.Health} alt {p.IsAltForm}" : "";
+                Console.WriteLine(PlayerEntity.HostBotTraceLine(p, (int)host.Frame) + $" ms {p.Flags1}" + turret + drone);
             };
             try
             {

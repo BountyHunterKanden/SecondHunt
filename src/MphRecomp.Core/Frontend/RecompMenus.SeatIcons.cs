@@ -21,6 +21,12 @@ namespace MphRecomp.Frontend
                 Quad(skin, x, top, x + d, top - d, 0, 0, 1, 1, 1, 1, 1, 1, tag);
                 return true;
             }
+            // GUARDIAN (issue 16): its own picture's icon (StandinPictures: the ROM has no Guardian icon), else Samus's
+            if (p.Hunter == Hunter.Guardian && Multiplayer?.SkinIcon(_drawMenu!, StandinPictures.GuardianPicture) is int guardian and >= 0)
+            {
+                Quad(guardian, x, top, x + d, top - d, 0, 0, 1, 1, 1, 1, 1, 1, tag);
+                return true;
+            }
             string model = @"characterselect\" + (p.Hunter == Hunter.Guardian ? "samus" : p.Hunter.ToString().ToLowerInvariant());
             LookAlikes.Look look = extra ? LookAlikes.For(p) : LookAlikes.Look.None;
             // a DARK SAMUS skin this device doesn't have: it draws her as Limoki's low-poly stand-in, so that one's picture

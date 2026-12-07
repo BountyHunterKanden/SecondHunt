@@ -49,7 +49,7 @@ namespace MphRecomp.Multiplayer
                 sb.Append($"\n#{s.Standing + 1} {(onScreen ? GameState.ShownNickname(s.Seat) : s.Nickname),-8} {s.Hunter,-7}");
                 if (s.Team >= 0 && MatchSettings.IsTeamMode(Mode))
                 {
-                    sb.Append(s.Team == 0 ? " orange" : " green ");
+                    sb.Append(s.Team switch { 0 => " orange", 2 => " blue  ", 3 => " pink  ", _ => " green " }); // (4 teams, 2026-12-03)
                 }
                 sb.Append($" pts {s.Points} k {s.Kills} d {s.Deaths}");
                 if (s.Time != 0)

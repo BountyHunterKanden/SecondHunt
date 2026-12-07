@@ -28,16 +28,19 @@ namespace MphRecomp.Config
         // 0-1, on top of the element's own look (and the touch controls' ALL BUTTONS opacity)
         public float Opacity { get; set; } = 1;
         public bool Hidden { get; set; }
+        // shown although the part ships hidden (the HUD editor's TIMER, owner 2026-11-29: the game shows no clock in play,
+        // so it ships hidden; MphRecomp.App HudLayout.ShipsHidden). Not used by the touch layout
+        public bool Shown { get; set; }
 
         [JsonIgnore]
         public bool Moved => X != null && Y != null;
 
         [JsonIgnore]
-        public bool IsDefault => X == null && Y == null && Anchor == null && Scale == 1 && Opacity == 1 && !Hidden;
+        public bool IsDefault => X == null && Y == null && Anchor == null && Scale == 1 && Opacity == 1 && !Hidden && !Shown;
 
         public LayoutEdit Copy()
         {
-            return new LayoutEdit { X = X, Y = Y, Anchor = Anchor, Scale = Scale, Opacity = Opacity, Hidden = Hidden };
+            return new LayoutEdit { X = X, Y = Y, Anchor = Anchor, Scale = Scale, Opacity = Opacity, Hidden = Hidden, Shown = Shown };
         }
 
         // the anchor point as fractions of the screen's width and height; an unknown name is the top left

@@ -69,7 +69,8 @@ namespace MphRecomp.Frontend
             Characters.ApplyExtraRules(settings);
         }
 
-        private static bool SeatIsExtra(Seat s) => s.Character != null || Characters.Of(s.Hunter, s.Skin) is { HasOriginal: false };
+        private static bool SeatIsExtra(Seat s) => s.Character != null || s.Hunter == MphRead.Hunter.Guardian
+            || Characters.Of(s.Hunter, s.Skin) is { HasOriginal: false };
 
         // characters off: every seat playing one (and this player's last pick) back to its base hunter's own look
         private static void ScrubExtraSeats()
@@ -78,11 +79,14 @@ namespace MphRecomp.Frontend
             {
                 s.Character = null;
                 s.Skin = null;
+                if (s.Hunter == MphRead.Hunter.Guardian) s.Hunter = MphRead.Hunter.Samus; // (issue 16: an extra)
             }
-            if (_setup.MyCharacter != null || Characters.Of(_setup.MyHunter, _setup.MySkin) is { HasOriginal: false })
+            if (_setup.MyCharacter != null || _setup.MyHunter == MphRead.Hunter.Guardian
+                || Characters.Of(_setup.MyHunter, _setup.MySkin) is { HasOriginal: false })
             {
                 _setup.MyCharacter = null;
                 _setup.MySkin = null;
+                if (_setup.MyHunter == MphRead.Hunter.Guardian) _setup.MyHunter = MphRead.Hunter.Samus;
             }
         }
 

@@ -60,6 +60,7 @@ public sealed partial class Player
         best.Active = false;
 
         best.Owner = lane;
+        best.Bus = lane.Slot;
         best.Length = 0;
         best.SweepLength = 0;
         best.SweepCount = 0;

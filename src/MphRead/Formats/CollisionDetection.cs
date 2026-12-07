@@ -83,7 +83,7 @@ namespace MphRead.Formats
         private static bool CheckBetweenPoints(IReadOnlyList<CollisionCandidate>? candidates, Vector3 point1, Vector3 point2,
             TestFlags flags, Scene scene, ref CollisionResult result, bool hasCandidates)
         {
-            _seenData.Clear();
+            SeenClear();
             bool collided = false;
             ushort mask = 0;
             bool includeEntities = !flags.TestFlag(TestFlags.Scan);
@@ -111,30 +111,40 @@ namespace MphRead.Formats
                 // sktodo: handle FH collision
                 var info = (MphCollisionInfo)inst.Info;
                 Debug.Assert(candidate.Entry.DataCount > 0);
-                transPoint1 = point1 - inst.Translation;
-                transPoint2 = point2 - inst.Translation;
+                Vector3 instTrans = inst.Translation; // (12-07 [padride-exact]: point - inst.Translation written out)
+                transPoint1 = new Vector3(point1.X - instTrans.X, point1.Y - instTrans.Y, point1.Z - instTrans.Z);
+                transPoint2 = new Vector3(point2.X - instTrans.X, point2.Y - instTrans.Y, point2.Z - instTrans.Z);
                 if (candidate.EntityCollision != lastEntCol && candidate.EntityCollision != null)
                 {
                     transPoint1 = Matrix.Vec3MultMtx4(point1, candidate.EntityCollision.Inverse1);
                     transPoint2 = Matrix.Vec3MultMtx4(point2, candidate.EntityCollision.Inverse1);
                 }
-                for (int j = 0; j < candidate.Entry.DataCount; j++)
+                int[] seenIds = SeenIds(info); // (recomp 12-07: once a cell; first, as it can grow the stamps and fills the arrays)
+                // (recomp 12-07 [padride-exact]: the collision lists read as plain arrays, see MphCollisionInfo.HostData)
+                ushort[] dataIndices = info.HostDataIndices!;
+                CollisionData[] dataArray = info.HostData!;
+                Vector4[] planes = info.HostPlanes!;
+                CollisionEntry entry = candidate.Entry;
+                for (int j = 0; j < entry.DataCount; j++)
                 {
                     // todo: counter
-                    CollisionData data = info.Data[info.DataIndices[candidate.Entry.DataStartIndex + j]];
-                    if (((ushort)data.Flags & mask) != 0 || _seenData.Contains(data))
+                    int dataIndex = dataIndices[entry.DataStartIndex + j];
+                    CollisionData data = dataArray[dataIndex];
+                    if (((ushort)data.Flags & mask) != 0 || _seenStamp[seenIds[dataIndex]] == _seenGen)
                     {
                         continue;
                     }
                     if (candidate.EntityCollision == null)
                     {
-                        _seenData.Add(data);
+                        _seenStamp[seenIds[dataIndex]] = _seenGen;
                     }
-                    Vector4 plane = info.Planes[data.PlaneIndex];
-                    float dot1 = Vector3.Dot(transPoint1, plane.Xyz) - plane.W;
+                    Vector4 plane = planes[data.PlaneIndex];
+                    // (recomp 12-07: Vector3.Dot's sums written out in its order, so the same bits; the Odin's AOT code
+                    // made a call of each, on every face a ray passes)
+                    float dot1 = transPoint1.X * plane.X + transPoint1.Y * plane.Y + transPoint1.Z * plane.Z - plane.W;
                     if (dot1 > 0)
                     {
-                        float dot2 = Vector3.Dot(transPoint2, plane.Xyz) - plane.W;
+                        float dot2 = transPoint2.X * plane.X + transPoint2.Y * plane.Y + transPoint2.Z * plane.Z - plane.W;
                         if (dot2 <= 0)
                         {
                             float dist = dot1 / (dot1 - dot2);
@@ -349,12 +359,12 @@ namespace MphRead.Formats
 
         private static void ClearCandidates()
         {
-            while (_activeItems.Count > 0)
+            // (recomp 12-06: in order, then the list cleared at once; removing the first item each time moved the rest)
+            for (int i = 0; i < _activeItems.Count; i++)
             {
-                CollisionCandidate item = _activeItems[0];
-                _activeItems.Remove(item);
-                _inactiveItems.Enqueue(item);
+                _inactiveItems.Enqueue(_activeItems[i]);
             }
+            _activeItems.Clear();
         }
 
         public static int CheckSphereBetweenPoints(IReadOnlyList<CollisionCandidate> candidates, Vector3 point1, Vector3 point2, float radius,
@@ -369,13 +379,126 @@ namespace MphRead.Formats
             return CheckSphereBetweenPoints(null, point1, point2, radius, limit, includeOffset, flags, scene, results, hasCandidates: false);
         }
 
-        // todo: revisit this approach
-        private static readonly HashSet<CollisionData> _seenData = new HashSet<CollisionData>(64);
+        // the faces a query has tested, to test a face once across the cells it spans. recomp (12-06): a stamp a face
+        // instead of a HashSet<CollisionData> cleared every query (its Clear zeroed the whole bucket array, as big as the most
+        // faces one query ever saw: ~18% of a bot match's PC time on Monitor Station). A face's stamp slot is its value's
+        // (CollisionData's own equality, as the set's), so faces equal in value still count as one, as before
+        private static readonly Dictionary<CollisionData, int> _seenIds = new Dictionary<CollisionData, int>();
+        private static int[] _seenStamp = new int[1024];
+        private static int _seenGen = 1;
+
+        private static void SeenClear()
+        {
+            if (++_seenGen == Int32.MaxValue)
+            {
+                Array.Clear(_seenStamp);
+                _seenGen = 1;
+            }
+        }
+
+        private static int[] SeenIds(MphCollisionInfo info)
+        {
+            int[]? ids = info.HostSeenIds;
+            CollisionData[]? dataArray = info.HostData;
+            if (ids != null && dataArray != null && ids.Length == dataArray.Length)
+            {
+                return ids;
+            }
+            // (recomp 12-07 [padride-exact]) the face loops' plain arrays, with the ids (see MphCollisionInfo.HostData)
+            info.HostData = HostArray(info.Data);
+            info.HostDataIndices = HostArray(info.DataIndices);
+            info.HostPlanes = HostArray(info.Planes);
+            info.HostPoints = HostArray(info.Points);
+            info.HostPointIndices = HostArray(info.PointIndices);
+            info.HostEntries = HostArray(info.Entries);
+            var edgeStart = new int[info.HostData.Length];
+            int edgeCount = 0;
+            for (int i = 0; i < edgeStart.Length; i++)
+            {
+                edgeStart[i] = edgeCount;
+                edgeCount += info.HostData[i].PointIndexCount;
+            }
+            info.HostEdgeStart = edgeStart;
+            info.HostEdges = new float[edgeCount * 4];
+            info.HostEdgeReady = new bool[edgeStart.Length];
+            ids = new int[info.Data.Count];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                CollisionData data = info.Data[i];
+                if (!_seenIds.TryGetValue(data, out int id))
+                {
+                    id = _seenIds.Count;
+                    _seenIds.Add(data, id);
+                }
+                ids[i] = id;
+            }
+            if (_seenIds.Count > _seenStamp.Length)
+            {
+                Array.Resize(ref _seenStamp, Math.Max(_seenIds.Count, _seenStamp.Length * 2));
+            }
+            info.HostSeenIds = ids;
+            return ids;
+        }
+
+        private static T[] HostArray<T>(IReadOnlyList<T> list)
+        {
+            var array = new T[list.Count];
+            for (int i = 0; i < array.Length; i++)
+            {
+                array[i] = list[i];
+            }
+            return array;
+        }
+
+        // (recomp 12-07 [padride-exact]) a face's edge terms for the sphere sweep (see MphCollisionInfo.HostEdges), as the sweep
+        // worked them out every time: dataPoint2 = the next index (the last edge's: the copy of the first index), edgeDir =
+        // (dataPoint1 - dataPoint2).Normalized(), cross = Vector3.Cross(edgeDir, plane.Xyz), then Vector3.Dot(cross,
+        // dataPoint2); OpenTK's sums written out in its order, so the same bits
+        private static void FaceEdges(MphCollisionInfo info, int dataIndex)
+        {
+            CollisionData data = info.HostData![dataIndex];
+            Vector4 plane = info.HostPlanes![data.PlaneIndex];
+            Vector3[] points = info.HostPoints!;
+            ushort[] pointIndices = info.HostPointIndices!;
+            float[] edges = info.HostEdges!;
+            float nX = plane.X, nY = plane.Y, nZ = plane.Z;
+            int at = info.HostEdgeStart![dataIndex] * 4;
+            int pointStart = data.PointStartIndex;
+            for (int p1 = 0; p1 < data.PointIndexCount; p1++)
+            {
+                Vector3 dataPoint1 = points[pointIndices[pointStart + p1]];
+                Vector3 dataPoint2 = points[pointIndices[pointStart + p1 + 1]];
+                float eX = dataPoint1.X - dataPoint2.X, eY = dataPoint1.Y - dataPoint2.Y, eZ = dataPoint1.Z - dataPoint2.Z;
+                float scale = 1.0f / MathF.Sqrt(eX * eX + eY * eY + eZ * eZ);
+                eX *= scale;
+                eY *= scale;
+                eZ *= scale;
+                float cX = eY * nZ - eZ * nY, cY = eZ * nX - eX * nZ, cZ = eX * nY - eY * nX;
+                edges[at] = cX;
+                edges[at + 1] = cY;
+                edges[at + 2] = cZ;
+                edges[at + 3] = cX * dataPoint2.X + cY * dataPoint2.Y + cZ * dataPoint2.Z;
+                at += 4;
+            }
+            info.HostEdgeReady![dataIndex] = true;
+        }
+
+        private static bool SeenHas(MphCollisionInfo info, int index)
+        {
+            int id = SeenIds(info)[index]; // (first: it can grow the stamps)
+            return _seenStamp[id] == _seenGen;
+        }
+
+        private static void SeenAdd(MphCollisionInfo info, int index)
+        {
+            int id = SeenIds(info)[index];
+            _seenStamp[id] = _seenGen;
+        }
 
         private static int CheckSphereBetweenPoints(IReadOnlyList<CollisionCandidate>? candidates, Vector3 point1, Vector3 point2, float radius,
             int limit, bool includeOffset, TestFlags flags, Scene scene, CollisionResult[] results, bool hasCandidates)
         {
-            _seenData.Clear();
+            SeenClear();
             int count = 0;
             ushort mask = 0;
             bool includeEntities = !flags.TestFlag(TestFlags.Scan);
@@ -402,36 +525,60 @@ namespace MphRead.Formats
                 // sktodo: handle FH collision
                 var info = (MphCollisionInfo)inst.Info;
                 Debug.Assert(candidate.Entry.DataCount > 0);
-                transPoint1 = point1 - inst.Translation;
-                transPoint2 = point2 - inst.Translation;
+                // (recomp 12-07 [padride-exact]: OpenTK's Vector3 sums written out in its order (the same bits) and the
+                // collision lists read as plain arrays; the Odin's AOT code made a call of each, on every face a sweep passes)
+                // (transPoint = point - inst.Translation)
+                Vector3 instTrans = inst.Translation;
+                float t1X = point1.X - instTrans.X, t1Y = point1.Y - instTrans.Y, t1Z = point1.Z - instTrans.Z;
+                float t2X = point2.X - instTrans.X, t2Y = point2.Y - instTrans.Y, t2Z = point2.Z - instTrans.Z;
                 if (candidate.EntityCollision != lastEntCol && candidate.EntityCollision != null)
                 {
                     transPoint1 = Matrix.Vec3MultMtx4(point1, candidate.EntityCollision.Inverse1);
                     transPoint2 = Matrix.Vec3MultMtx4(point2, candidate.EntityCollision.Inverse1);
+                    t1X = transPoint1.X;
+                    t1Y = transPoint1.Y;
+                    t1Z = transPoint1.Z;
+                    t2X = transPoint2.X;
+                    t2Y = transPoint2.Y;
+                    t2Z = transPoint2.Z;
                 }
-                for (int j = 0; j < candidate.Entry.DataCount; j++)
+                int[] seenIds = SeenIds(info); // (recomp 12-07: once a cell; first, as it can grow the stamps and fills the arrays)
+                ushort[] dataIndices = info.HostDataIndices!;
+                CollisionData[] dataArray = info.HostData!;
+                Vector4[] planes = info.HostPlanes!;
+                Vector3[] points = info.HostPoints!;
+                ushort[] pointIndices = info.HostPointIndices!;
+                int[] edgeStart = info.HostEdgeStart!;
+                float[] edges = info.HostEdges!;
+                bool[] edgeReady = info.HostEdgeReady!;
+                CollisionEntry entry = candidate.Entry;
+                bool notEntity = candidate.EntityCollision == null;
+                for (int j = 0; j < entry.DataCount; j++)
                 {
                     if (count == limit)
                     {
                         break;
                     }
-                    CollisionData data = info.Data[info.DataIndices[candidate.Entry.DataStartIndex + j]];
-                    if (((ushort)data.Flags & mask) != 0 || _seenData.Contains(data))
+                    int dataIndex = dataIndices[entry.DataStartIndex + j];
+                    CollisionData data = dataArray[dataIndex];
+                    if (((ushort)data.Flags & mask) != 0 || _seenStamp[seenIds[dataIndex]] == _seenGen)
                     {
                         continue;
                     }
-                    if (candidate.EntityCollision == null)
+                    if (notEntity)
                     {
-                        _seenData.Add(data);
+                        _seenStamp[seenIds[dataIndex]] = _seenGen;
                     }
-                    Vector4 plane = info.Planes[data.PlaneIndex];
-                    float dot1 = Vector3.Dot(transPoint1, plane.Xyz) - plane.W;
+                    Vector4 plane = planes[data.PlaneIndex];
+                    // (recomp 12-07: Vector3.Dot's sums written out in its order, so the same bits; the Odin's AOT code
+                    // made a call of each, on every face a sweep passes: most of a bot's pad ride room checks)
+                    float dot1 = t1X * plane.X + t1Y * plane.Y + t1Z * plane.Z - plane.W;
                     if (dot1 <= 0)
                     {
                         // plane is behind the starting point
                         continue;
                     }
-                    float dot2 = Vector3.Dot(transPoint2, plane.Xyz) - plane.W;
+                    float dot2 = t2X * plane.X + t2Y * plane.Y + t2Z * plane.Z - plane.W;
                     if (dot2 > radius)
                     {
                         // plane is more than radius units ahead of the ending point
@@ -442,26 +589,22 @@ namespace MphRead.Formats
                     {
                         pct = Math.Clamp(dot1 / (dot1 - dot2), 0, 1);
                     }
-                    Vector3 vec = transPoint1 + (transPoint2 - transPoint1) * pct;
-
-                    float GetEdgeDotDifference(int pIndex)
-                    {
-                        int index = data.PointStartIndex + pIndex;
-                        Vector3 dataPoint1 = info.Points[info.PointIndices[index]];
-                        // index + 1 may exceed the count, in which case we get the copy of the first index
-                        Vector3 dataPoint2 = info.Points[info.PointIndices[index + 1]];
-                        Vector3 edgeDir = (dataPoint1 - dataPoint2).Normalized();
-                        var cross = Vector3.Cross(edgeDir, plane.Xyz);
-                        float crossDot1 = Vector3.Dot(cross, dataPoint2);
-                        float crossDot2 = Vector3.Dot(vec, cross);
-                        return crossDot2 - crossDot1;
-                    }
+                    // (transPoint1 + (transPoint2 - transPoint1) * pct)
+                    float vX = t1X + (t2X - t1X) * pct, vY = t1Y + (t2Y - t1Y) * pct, vZ = t1Z + (t2Z - t1Z) * pct;
 
                     Debug.Assert(data.PointIndexCount > 0);
                     bool fullCollision = true;
+                    if (!edgeReady[dataIndex])
+                    {
+                        FaceEdges(info, dataIndex);
+                    }
+                    int edgeAt = edgeStart[dataIndex] * 4;
                     for (int p1 = 0; p1 < data.PointIndexCount; p1++)
                     {
-                        float dotDiff = GetEdgeDotDifference(p1);
+                        // (the edge's dot difference: Vector3.Dot(vec, cross) - Vector3.Dot(cross, dataPoint2), see FaceEdges)
+                        float crossDot2 = vX * edges[edgeAt] + vY * edges[edgeAt + 1] + vZ * edges[edgeAt + 2];
+                        float dotDiff = crossDot2 - edges[edgeAt + 3];
+                        edgeAt += 4;
                         if (dotDiff < -0.03125f)
                         {
                             fullCollision = false;
@@ -472,9 +615,10 @@ namespace MphRead.Formats
                             if (includeOffset && dotDiff >= -radius)
                             {
                                 // unimpl-collision: see note below
+                                var vec = new Vector3(vX, vY, vZ);
                                 int epIndex = data.PointStartIndex + p1;
-                                Vector3 edgePoint1 = info.Points[info.PointIndices[epIndex]];
-                                Vector3 edgePoint2 = info.Points[info.PointIndices[epIndex + 1]];
+                                Vector3 edgePoint1 = points[pointIndices[epIndex]];
+                                Vector3 edgePoint2 = points[pointIndices[epIndex + 1]];
                                 CollisionResult result = results[count];
                                 result.Field0 = 1;
                                 result.EntityCollision = candidate.EntityCollision;
@@ -517,6 +661,7 @@ namespace MphRead.Formats
                     if (fullCollision)
                     {
                         // unimpl-collision: if a flag is set, only successuively closer results are added (inserted at the front of the list)
+                        var vec = new Vector3(vX, vY, vZ);
                         CollisionResult result = results[count];
                         result.Field0 = 0;
                         result.EntityCollision = candidate.EntityCollision;
@@ -590,7 +735,7 @@ namespace MphRead.Formats
         public static int CheckInRadius(Vector3 point, float radius, int limit, bool getSimpleNormal,
             TestFlags flags, Scene scene, CollisionResult[] results)
         {
-            _seenData.Clear();
+            SeenClear();
 
             static Vector4 MovePlane(Vector4 plane, Vector3 translation)
             {
@@ -631,13 +776,13 @@ namespace MphRead.Formats
                     }
                     // todo: counter
                     CollisionData data = info.Data[info.DataIndices[candidate.Entry.DataStartIndex + j]];
-                    if (((ushort)data.Flags & mask) != 0 || _seenData.Contains(data))
+                    if (((ushort)data.Flags & mask) != 0 || SeenHas(info, info.DataIndices[candidate.Entry.DataStartIndex + j]))
                     {
                         continue;
                     }
                     if (candidate.EntityCollision == null)
                     {
-                        _seenData.Add(data);
+                        SeenAdd(info, info.DataIndices[candidate.Entry.DataStartIndex + j]);
                     }
                     Vector4 plane = info.Planes[data.PlaneIndex];
                     float dot = Vector3.Dot(transPoint, plane.Xyz) - plane.W;
@@ -801,13 +946,17 @@ namespace MphRead.Formats
                 int partsX = info.Header.PartsX;
                 int partsY = info.Header.PartsY;
                 int partsZ = info.Header.PartsZ;
-                Vector3 minPos = info.MinPosition + inst.Translation;
-                int minXPart = (int)((limitMin.X - minPos.X) / size);
-                int maxXPart = (int)((limitMax.X - minPos.X) / size);
-                int minYPart = (int)((limitMin.Y - minPos.Y) / size);
-                int maxYPart = (int)((limitMax.Y - minPos.Y) / size);
-                int minZPart = (int)((limitMin.Z - minPos.Z) / size);
-                int maxZPart = (int)((limitMax.Z - minPos.Z) / size);
+                // (recomp 12-07 [padride-exact]: the sum written out, and the cells read from the plain array once the face
+                // loops have filled it, see MphCollisionInfo.HostData)
+                Vector3 infoMin = info.MinPosition, instTrans = inst.Translation;
+                float minPosX = infoMin.X + instTrans.X, minPosY = infoMin.Y + instTrans.Y, minPosZ = infoMin.Z + instTrans.Z;
+                CollisionEntry[]? entries = info.HostEntries;
+                int minXPart = (int)((limitMin.X - minPosX) / size);
+                int maxXPart = (int)((limitMax.X - minPosX) / size);
+                int minYPart = (int)((limitMin.Y - minPosY) / size);
+                int maxYPart = (int)((limitMax.Y - minPosY) / size);
+                int minZPart = (int)((limitMin.Z - minPosZ) / size);
+                int maxZPart = (int)((limitMax.Z - minPosZ) / size);
                 if (maxXPart >= 0 && minXPart <= partsX && maxYPart >= 0 && minYPart <= partsY && maxZPart >= 0 && minZPart <= partsZ)
                 {
                     minXPart = Math.Max(minXPart, 0);
@@ -826,7 +975,7 @@ namespace MphRead.Formats
                             while (xIndex <= maxXPart)
                             {
                                 int entryIndex = yIndex * partsX * partsZ + zIndex * partsX + xIndex;
-                                CollisionEntry entry = info.Entries[entryIndex++];
+                                CollisionEntry entry = entries != null ? entries[entryIndex++] : info.Entries[entryIndex++];
                                 if (entry.DataCount > 0)
                                 {
                                     CollisionCandidate item = _inactiveItems.Dequeue();

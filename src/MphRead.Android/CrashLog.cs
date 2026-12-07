@@ -30,6 +30,9 @@ public class MphApp : Application
         // dev builds: `adb push` a one-line test_server.txt (a test hub's ws:// URL) into the external files dir and the
         // online menus use that hub instead of the public one (the netcode phase tests, 11-13); the public app never reads it
         if (!BuildFlags.Public) MphRecomp.Frontend.RecompMenus.OnlineServerOverride = TestServer();
+        // dev builds: an `adb push`ed player_host.txt (any content) makes this device host its online games itself, as when the
+        // server can't serve them (the fallback netcode's phone tests, 11-27; OnlineMatch.DevPlayerHost)
+        if (!BuildFlags.Public) MphRecomp.Multiplayer.Net.OnlineMatch.DevPlayerHost = DevFileExists("player_host.txt");
         CrashLog.LogRun(this); // the log's MPHRun lines: run id, build, device, ROM, settings (log parity 11-16)
     }
 
@@ -45,6 +48,17 @@ public class MphApp : Application
             return url;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    bool DevFileExists(string name)
+    {
+        try
+        {
+            bool on = File.Exists(Path.Combine(GetExternalFilesDir(null)?.AbsolutePath ?? FilesDir!.AbsolutePath, name));
+            if (on) Android.Util.Log.Info("MPHOnline", name + ": this device hosts its online games itself");
+            return on;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     // RECOMP SETTINGS > UPDATES (Core Update/): this build's version and its installer (AndroidUpdater)

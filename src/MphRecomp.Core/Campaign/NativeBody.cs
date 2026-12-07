@@ -48,7 +48,8 @@ namespace MphRecomp.Campaign
             Height = height;
             Feet = feet;
             Game = game;
-            _pirate = data.Anims.ContainsKey("B_ready_pirate");
+            // (and Limoki's no-import Trooper on our own rig, MphRecomp.Multiplayer.TrooperStandin: his moves are built after this)
+            _pirate = data.Anims.ContainsKey("B_ready_pirate") || game == MphRecomp.Multiplayer.TrooperStandin.Game;
             World = new Matrix4[data.BoneCount];
             _rot = new Quaternion[data.BoneCount];
             _trans = new Vector3[data.BoneCount];

@@ -41,6 +41,7 @@ internal sealed class DesktopApp : IDisposable
     // the centred panel's line under a click (DesktopInput: the ship's save prompt / game over rows)
     public (string Text, int Line)? PanelLineAt(float x, float y) => _panel.LineAt(x, y);
     double _noteUntil;
+    MapEditorHost? _mapMaker; // --screen mapmaker (MAP MAKER E0, dev builds): the editor, and where a played map comes back to
     readonly Stopwatch _clock = Stopwatch.StartNew();
     bool _minimized, _audioPausedForMinimize;
     int _frames;
@@ -79,6 +80,25 @@ internal sealed class DesktopApp : IDisposable
         else if (options.Launch is { } launch && launch.TryGetValue("screen", out string? screen))
         {
             // --screen credits|lobby: one of this host's own screens on its own (dev builds; testing)
+            if (screen == "mapmaker")
+            {
+                OpenMapMaker(launch.TryGetValue("mmscript", out string? mm) ? mm : null);
+                return;
+            }
+            // --screen mapperf --target 42000 (dev builds): the Odin's map maker perf test map, built here and played solo
+            if (screen == "mapperf")
+            {
+                Directory.SetCurrentDirectory(DesktopPaths.Game);
+                MphRead.Paths.UpdatePaths();
+                MphRead.Paths.ChooseMphPath();
+                int target = launch.TryGetValue("target", out string? t) && int.TryParse(t, out int n) ? n : 30000;
+                var (world, tris) = MphRecomp.Arenas.Editor.MapCompiler.PerfWorld(target);
+                string room = MphRecomp.Arenas.Editor.MapCompiler.Compile(world, Path.Combine(DesktopPaths.Root, "mapperf"),
+                    new OpenTK.Mathematics.Vector3(0, 2, 0), 0, null, perfRenderOnly: true);
+                Log.Info("MapMaker", $"mapperf target {target}: {tris} triangles");
+                StartGame(new Dictionary<string, string> { ["match"] = "Battle", ["arena"] = room, ["solo"] = "1", ["fp"] = "1", ["spawnnow"] = "1" });
+                return;
+            }
             OpenFrontend(18);
             if (screen == "credits") PushOver(new CreditsScreen(() => Defer(PopBack)));
             else PushOver(new LobbyScreen(DesktopPaths.Game, Path.Combine(DesktopPaths.Root, "lobby.json"),
@@ -125,6 +145,8 @@ internal sealed class DesktopApp : IDisposable
             }
         }
         if (BuildFlags.Public) limit = 0; // the display's rate (vsync): not in the next release (owner 2026-10-18)
+        // the game's paced clock steps by the refresh shown (App FramePacing.cs): the monitor's with vsync, the cap's without
+        if (limit != _fpsLimit) FramePacing.DisplayHz = limit == 0 ? _gl.MonitorHz() : Math.Max(limit, 0);
         if (limit == _fpsLimit) return;
         _fpsLimit = limit;
         _gl.SetVsync(limit == 0);
@@ -198,12 +220,31 @@ internal sealed class DesktopApp : IDisposable
             _gl.KeepResponsive();
             Step = "input";
             _input.Poll();
+            Step = "map maker poll";
+            if (_mapMaker != null) PollMapMaker();
             Step = "deferred";
             while (_deferred.TryDequeue(out Action? action)) action();
             if (_stack.Count == 0)
             {
                 w.Close();
                 break;
+            }
+            if ((_minimized || w.FramebufferSize.X <= 0 || w.FramebufferSize.Y <= 0) && Top is { Created: true } net
+                && net.Screen is CampaignRenderer { NetKeepsRunning: true } && !_audioPausedForMinimize)
+            {
+                // recomp (11-25 Discord, DailyElectricianYT): a LAN / online match runs on while minimized (a fullscreen
+                // window minimizes itself when another screen is clicked): its steps send this seat's inputs. Stopped,
+                // the seat went silent, the host dropped it after 10 s (MatchNet.cs) and took it back as a respawn
+                // (PlayerNet NetReconnect); a host stopped the match for everyone. Its pictures go nowhere; the sound plays on
+                Step = "draw (minimized)";
+                _gl.MakeCurrent(net.Context);
+                net.Screen.OnDrawFrame();
+                _input.AfterFrame();
+                Step = "swap (minimized)";
+                _gl.Swap();
+                Thread.Sleep(15); // (no vsync wait while minimized: about 60 a second, the steps go by the clock)
+                _limiter.Reset();
+                continue;
             }
             if (_minimized || w.FramebufferSize.X <= 0 || w.FramebufferSize.Y <= 0)
             {
@@ -284,9 +325,15 @@ internal sealed class DesktopApp : IDisposable
             _status.Draw(top.Overlay!, 0, 0, width, height, s, center: false);
             _panel.Draw(top.Overlay!, 0, 0, width, height, s, center: true);
         }
+        if (_mapMaker != null && top.Screen == _mapMaker.Screen)
+        {
+            _mapMaker.View.StatusTop = _note.Top;   // last frame's: the lesson sits above the (wrapped) status lines
+            _mapMaker.View.Draw(top.Overlay!, width, height, s);
+        }
         if (_clock.Elapsed.TotalSeconds < _noteUntil)
         {
-            _note.Draw(top.Overlay!, 0, height - 60 * s, width, height, s, center: false);
+            // the map maker's long status lines wrap clear of its paint swatch (112 px in from the bottom right corner)
+            _note.Draw(top.Overlay!, 0, height - 60 * s, width, height, s, center: false, maxWidth: _mapMaker != null && top.Screen == _mapMaker.Screen ? width - 124 : width);
         }
         _input.AfterFrame();
     }
@@ -318,6 +365,7 @@ internal sealed class DesktopApp : IDisposable
             _status.Forget(top.Overlay);
             _panel.Forget(top.Overlay);
             _note.Forget(top.Overlay);
+            _mapMaker?.View.Forget(top.Overlay);
         }
         _gl.DeleteContext(top.Context); // frees everything the screen made in GL
         _input.ScreenChanged();
@@ -413,12 +461,15 @@ internal sealed class DesktopApp : IDisposable
             bool saved = File.Exists(Path.Combine(DesktopPaths.Saves, $"campaign{slot}.json"));
             var args = new Dictionary<string, string> { ["room"] = "UNIT2_LAND", [saved ? "save" : "slot"] = slot.ToString() };
             // the file's hunter (a new file can play as another once the campaign has been beaten: FileSelect.CreateFile)
-            if (saved && new MphRecomp.Campaign.CampaignSaves(DesktopPaths.Saves).TryLoad(slot, out var file, out _)
-                && file!.Hunter != MphRead.Hunter.Samus)
+            if (saved && new MphRecomp.Campaign.CampaignSaves(DesktopPaths.Saves).TryLoad(slot, out var file, out _))
             {
-                args["hunter"] = file.Hunter.ToString();
-                if (file.Character != null) args["character"] = file.Character; // (the Trooper on Weavel)
-                if (file.Skin != null) args["skin"] = file.Skin;
+                if (file!.Hunter != MphRead.Hunter.Samus)
+                {
+                    args["hunter"] = file.Hunter.ToString();
+                    if (file.Character != null) args["character"] = file.Character; // (the Trooper on Weavel)
+                    if (file.Skin != null) args["skin"] = file.Skin;
+                }
+                if (file.Colour > 0) args["colour"] = file.Colour.ToString(System.Globalization.CultureInfo.InvariantCulture); // (its colour)
             }
             Log.Info("MPHFrontend", $"StartAdventure -> campaign slot {slot} ({(saved ? "save" : "new")})");
             StartGame(args);
@@ -441,6 +492,9 @@ internal sealed class DesktopApp : IDisposable
             break;
         case FrontendRequestKind.Credits:
             PushOver(new CreditsScreen(() => Defer(PopBack)));
+            break;
+        case FrontendRequestKind.MapMaker: // MULTIPLAYER > MAP MAKER (dev builds until Wave 1b: RecompMenus.MapMakerOffered)
+            if (RecompMenus.MapMakerOffered) Defer(() => OpenMapMaker(null));
             break;
         case FrontendRequestKind.OnlineRules: // Options' privacy / code of conduct / 13+ line: the same viewer, that text
             PushOver(new CreditsScreen(() => Defer(PopBack), "online.md"));
@@ -524,6 +578,7 @@ internal sealed class DesktopApp : IDisposable
         game.ShipSink = s => _panel.Set(s);
         game.ExitSink = () => Defer(ExitGame);
         game.LeavesToMenus = true; // QUIT's YES hands over to the menus at once (CampaignRenderer.LeaveForMenus.cs)
+        if (_mapMaker != null) game.LeavesToMenus = false; // (a played map goes back to the editor)
         game.KeyboardMouse = _input.KeyboardMouse;
         game.Gyro = _input.Gyro;
         _input.Gyro.SetInGame(true);
@@ -553,9 +608,108 @@ internal sealed class DesktopApp : IDisposable
         while (_stack.Count > 0) Pop();
         _status.Set("");
         _panel.Set("");
+        if (_mapMaker != null)
+        {
+            Push(_mapMaker.Screen); // a played map: back to the editor
+            if (_playReady > 0) _mapMaker.Screen.PlayTimed(_mapMaker.Screen.LastCompileSeconds, _playReady);
+            return;
+        }
         OpenFrontend(FrontendSession.ReturnPage()); // the main menu, or the multiplayer lobby after a match
     }
 
+    // MAP MAKER E0: the editor's input and status line; F5 plays the map in Solo, F5 in the game comes back
+    void PollMapMaker()
+    {
+        string? action = _mapMaker!.Scripted();
+        if (TopScreen == _mapMaker.Screen)
+        {
+            bool play = _mapMaker.Poll(action);
+            Note(_mapMaker.Screen.Status, 1);
+            if (_mapMaker.Menu.TakeLeave() || action == "leave") Defer(LeaveMapMaker);
+            else if (play) Defer(PlayMap);
+        }
+        else if (Game != null && (action == "back" || _gl.Window.KeyboardState.IsKeyPressed(Keys.F5)))
+        {
+            Defer(ExitGame);
+        }
+    }
+
+    // the editor on its own screen (--screen mapmaker, or MULTIPLAYER > MAP MAKER: the menus close meanwhile, as for a
+    // match), on the map maker folder's map.shmap
+    void OpenMapMaker(string? script)
+    {
+        while (_stack.Count > 0) Pop();
+        _status.Set("");
+        _panel.Set("");
+        Directory.SetCurrentDirectory(DesktopPaths.Game);
+        MphRead.Paths.UpdatePaths();
+        MphRead.Paths.ChooseMphPath();
+        _mapMaker = new MapEditorHost(_gl.Window, new MapEditorScreen(Path.Combine(DesktopPaths.Root, "mapmaker", "map.shmap"))
+        {
+            DevTools = MphRecomp.Config.RecompSettings.Load(DesktopPaths.Settings).DeveloperMode,   // the F9 test pillars (dev only)
+        });
+        if (script != null) _mapMaker.SetScript(script);
+        Push(_mapMaker.Screen);
+    }
+
+    // FILE & PLAY > Back to the menus: the editor closes and the main menu opens (MapEditorMenu.TakeLeave)
+    void LeaveMapMaker()
+    {
+        _mapMaker?.Release();
+        while (_stack.Count > 0) Pop();
+        _mapMaker = null;
+        Note("", 0);
+        OpenFrontend(18); // the main menu (page 18, as FrontendSession.ReturnPage), no boot logos
+    }
+
+    // E3: PLAY's time from the key to the game's first status (its first drawn frames), shown back in the editor
+    Stopwatch? _playClock;
+    double _playReady;
+
+    void PlayMap()
+    {
+        _mapMaker!.Release();
+        _playClock = Stopwatch.StartNew();
+        _playReady = 0;
+        bool bots = _mapMaker.PlayBots;
+        string? room;
+        try
+        {
+            room = _mapMaker.Screen.CompileForPlay(Path.Combine(DesktopPaths.Root, "mapmaker"), bots);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("MapMaker", "compile failed: " + ex);
+            Note("Couldn't build the map: " + ex.Message);
+            return;
+        }
+        if (room == null) return;
+        var args = new Dictionary<string, string> { ["match"] = "Battle", ["arena"] = room, ["solo"] = "1", ["fp"] = "1", ["spawnnow"] = "1" };
+        // E4: F6's mode (SoloArena plays it with a goal nobody reaches)
+        if (_mapMaker.Screen.PlayMode != MphRead.GameMode.Battle) args["solomode"] = _mapMaker.Screen.PlayMode.ToString();
+        // Shift+F5: bots that fight back, when the map got a bots' map (SoloArena keeps them on solobots); Q2: as many as
+        // MAP SETTINGS > Hunters asks for, less you
+        if (bots && MphRecomp.Arenas.Editor.MapCompiler.LastBotNodes > 1) { args["bots"] = (_mapMaker.Screen.MapPlayers - 1).ToString(); args["solobots"] = "1"; }
+        // Q7: the map's doors, force fields, platforms, triggers and artifacts keep their room state for this match
+        MphRead.GameState.FreeRoomId = MphRecomp.Arenas.Editor.MapCompiler.RoomId;
+        MphRead.GameState.FreeRoomState.Clear();
+        if (MphRead.GameState.StorySave == null) MphRead.GameState.UseStorySave(new MphRead.StorySave());
+        StartGame(args);
+        if (_game is CampaignRenderer game && game.StatusSink is Action<string> sink)
+        {
+            game.StatusSink = s =>
+            {
+                if (_playClock != null)
+                {
+                    _playReady = _playClock.Elapsed.TotalSeconds;
+                    _playClock = null;
+                    Log.Info("MapMaker", $"PLAY ready in {_playReady:0.00} s (map build {_mapMaker.Screen.LastCompileSeconds:0.00} s"
+                        + (bots ? $", bots' map {MphRecomp.Arenas.Editor.MapCompiler.LastBotNodes} nodes" : "") + ")");
+                }
+                sink(s);
+            };
+        }
+    }
 
     // ---- window ----
 

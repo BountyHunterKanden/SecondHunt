@@ -49,7 +49,10 @@ Two numbers, both computed by the server (a client can't send its own):
   copies HunterLicense's rank table (arm9 0x020CB4DC / 0x020CB560): 5 levels, thresholds 40/140/390/750/851, max 850.
   Against every opponent not on your team, a better place gains and a worse one loses, by the two players' levels before
   the match. They give the star and rank title on leaderboard rows (`LeaderRow.Rank`, 0-4, filled by the server) and on the
-  license STATS band. `MphRead.Tools -hubselftest` checks the copy still matches HunterLicense.
+  license STATS band. `MphRead.Tools -hubselftest` checks the copy still matches HunterLicense. From server 0.13.1
+  (not on the live hub until the owner's GO), a player whose app reports its rank changes has the server's own rank copy
+  (`rank_own`, docs/PROFILE_SYNC.md §12), and their star points are that copy's points. Match results no longer recount
+  them; the device counts every match, LAN included, as vanilla does, and reports it.
 - **Overall Points** (`HubCategory.Points`, the OVERALL POINTS board): `HubRules.Overall`, recomputed from the player's
   totals after every match: games x4 (cap 10,000) + wins x4 (cap 6,000) + kills / 10 (cap 4,000) + headshots / 20
   (cap 1,000) + win rate 0-10 (from 10 games; cap 10). At most 21,010.

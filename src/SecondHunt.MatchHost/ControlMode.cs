@@ -29,11 +29,14 @@ namespace SecondHunt.MatchHost
     internal static class ControlMode
     {
         private const long FindStartDelayMs = 3000, FindStartLateMs = 25000;
+        // (9.3 S1) an owner's START that can't go yet (a guest or this host still getting the custom map) waits this long
+        private const long StartHoldMs = 15000;
 
         public static int Run(Program.Options o, string romKey)
         {
             var relayInfo = new RelayInfo { Host = o.RelayHost, Port = o.RelayPort, Token = o.Token, Slot = 0 };
             using RelayTransport relay = RelayTransport.For(relayInfo, new Uri($"ws://{o.RelayHost}/"));
+            ServedMaps.Init(o.BlockedMaps, o.MapStore); // (9.3 S1: custom maps fetched from the owner, kept in this process's own folder)
             MatchSettings template = Program.Template(o);
             Program.ReplayBuild = $"match host {OnlineMatch.VersionKey(romKey)}";
             Program.Mailbox = o.Mailbox;
@@ -42,6 +45,7 @@ namespace SecondHunt.MatchHost
             Program.Netcode(net); // (the snapshot rate the server set: Program.Netcode.cs)
             net.OwnerSlot = o.Owner;
             net.SetSeats(null, o.Seats); // (the people cap; joiners see it in LOBBY)
+            ServedMaps.Start(net);
             using var stop = new CancellationTokenSource();
             var reader = new Thread(() => ReadServer(net, stop)) { IsBackground = true, Name = "control" };
             reader.Start();
@@ -50,11 +54,23 @@ namespace SecondHunt.MatchHost
             string bye = "stopped";
             bool findStart = o.Find && o.Expect > 0;
             long readyAt = Environment.TickCount64, startAt = 0;
+            string? held = null; // (9.3 S1: the owner's START waiting for the custom map: its reason)
+            long heldAt = 0;
             try
             {
                 while (!stop.IsCancellationRequested)
                 {
+                    ServedMaps.Tick(net);
                     bool go = net.TakeOwnerStart(out string reason);
+                    if (go)
+                    {
+                        held = null;
+                    }
+                    else if (held != null)
+                    {
+                        go = true;
+                        reason = held;
+                    }
                     if (!go && findStart)
                     {
                         long now = Environment.TickCount64;
@@ -78,12 +94,25 @@ namespace SecondHunt.MatchHost
                     if (go)
                     {
                         string arena = net.Settings!.Arena;
-                        if (net.Lacking(arena) is { Count: > 0 } lacking)
+                        string? notReady = ServedMaps.NotReady(arena);
+                        IReadOnlyList<string> lacking = net.Lacking(arena);
+                        if (notReady != null || lacking.Count > 0)
                         {
-                            // (the owner's START waits: LOBBY shows the arena; TODO D4: tell the owner who lacks it)
-                            Program.Log($"start refused: {string.Join(", ", lacking)} don't have {arena} (or have another copy of it)");
+                            // (the owner's START waits a while for a custom map to reach everyone: its device shows who it
+                            // waits for, from the match host's LACKING; another arena, or a refused map, is refused at once)
+                            long now = Environment.TickCount64;
+                            bool wait = MphRecomp.Arenas.Editor.MapShare.IsToken(arena) && ServedMaps.Refusal(arena) == null;
+                            if (held == null)
+                            {
+                                heldAt = now;
+                                Program.Log($"start {(wait ? "held" : "refused")}: " + (notReady ?? $"{string.Join(", ", lacking)} don't have {arena} (or have another copy of it)"));
+                            }
+                            held = wait && now - heldAt < StartHoldMs ? reason : null;
+                            if (held == null && wait) Program.Log($"start dropped after {StartHoldMs / 1000} s: " + (notReady ?? string.Join(", ", lacking) + " still lack the map"));
+                            Thread.Sleep(20);
                             continue;
                         }
+                        held = null;
                         net.KickNotBack(reason.Length > 0 ? reason : "the game started without you.");
                         if (net.Joined == 0)
                         {
@@ -116,6 +145,7 @@ namespace SecondHunt.MatchHost
                 // (the last match's recording to its players first; one still going then goes to their mailboxes, written
                 // well inside the 5 s the server gives a stopped match host)
                 Program.CloseReplayLink(3000);
+                ServedMaps.Cleanup();
                 Say($"bye {bye}");
             }
             return 0;

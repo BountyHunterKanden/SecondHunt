@@ -104,7 +104,11 @@ namespace MphRecomp.Campaign.Retro
             Total = Math.Max(total, 0);
             Limit = Math.Max(limit, 1);
             Count = Math.Max(count, 1);
-            Near = trigger == "near";
+            // NEAR doesn't hold a Retro enemy back (owner 2026-11-28: "they should already be there and have agro"): Retro's
+            // enemies are actors in the room from its load, and their own sight (PatternedInfo detection range and angle,
+            // EchoesSplinter.Sense) decides when they come at you, not a spawner's reach. So NEAR spawns them as ENTRY does;
+            // WAVE still holds them for its wave, and the ones after a kill (TOTAL above LIMIT) come from here as before.
+            Near = false;
             Radius = radius;
             Held = trigger == "wave";
         }

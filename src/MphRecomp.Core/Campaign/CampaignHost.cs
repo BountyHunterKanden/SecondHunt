@@ -109,7 +109,7 @@ namespace MphRecomp.Campaign
         // PLAYER_SPAWN, when she steps out of the ship, not when the room loads under the cockpit).
         public static CampaignHost Start(string roomName, StorySave? save = null, Action<StorySave>? setupSave = null,
             Hunter hunter = Hunter.Samus, bool collectDrawItems = false, int viewWidth = 256, int viewHeight = 192,
-            bool arriving = true, bool holdSpawn = false, string? character = null)
+            bool arriving = true, bool holdSpawn = false, string? character = null, int recolor = 0)
         {
             Scene.Headless = true;
             PlayerEntity.HostNoLocalSeat = false; // (only a served match host has none: MatchStart)
@@ -137,6 +137,8 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUnderGiveUp = false;
             PlayerEntity.HostBotGrateItems = false;
             PlayerEntity.HostBotItemNoGain = false;
+            PlayerEntity.HostBotHazardEscape = false;
+            PlayerEntity.HostBotTunnelRoll = false;
             PlayerEntity.HostBotNodeOccupied = false;
             PlayerEntity.HostPickupEquipRaise = false; // (the game's pickup equip: a match's rule, MatchStart)
             PlayerEntity.HostPickupOneTaker = false; // (the game's pickup check: a match's rule, MatchStart)
@@ -147,6 +149,9 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUpLifts = false;
             PlayerEntity.HostBotArriveTick = false;
             PlayerEntity.HostBotEdgeHold = false;
+            PlayerEntity.HostBotPadThrow = false;
+            PlayerEntity.HostBotMovePlay = false;
+            PlayerEntity.HostBotGoalReach = false;
             Scene.CollectDrawItems = collectDrawItems;
             // populates Music's internal seq/room tables; without it, the first room's Music.TryPlayRoomMusic (called
             // during scene setup below) throws on the still-null tables -- desktop callers get this from Renderer.cs,
@@ -175,7 +180,10 @@ namespace MphRecomp.Campaign
                 setupSave(GameState.StorySave);
                 GameState.UpdateCleanSave(force: true);
             }
-            scene.AddPlayer(hunter);
+            // recolor: the file's colour as MPH's palette (CampaignSaveFile.Colour % 4; 4-7 add Second Hunt's sets on top,
+            // MatchSkins). A room load carries it (RoomEntity.LoadRoom), and a hunter encounter of the same hunter in that
+            // palette takes another (SceneSetup / EnemyPlacement)
+            scene.AddPlayer(hunter, Math.Clamp(recolor, 0, 3));
             host._seatRules = true;
             host._hunter = hunter;
             host._character = character;
@@ -211,7 +219,7 @@ namespace MphRecomp.Campaign
                 seat.HostShieldWall = seat.HostWallCling = seat.HostHoverWalk = seat.HostBallJump = seat.HostAltHop = seat.HostAltCamMove = false;
                 seat.HostHyperBall = seat.HostHyperBallCorruption = seat.HostScoutDrone = seat.HostCrawl = seat.HostSoloUa = false;
                 seat.HostWallClingJumpRule = seat.HostWallClingOnce = seat.HostWallClingHold = true;
-                seat.HostDronePadArc = seat.HostDroneSwitchRule = seat.HostDroneWaitsOnFoot = true;
+                seat.HostDronePadArc = seat.HostDroneSwitchRule = seat.HostDroneWaitsOnFoot = seat.HostDroneWaitsResetOnSpawn = true;
                 seat.HostDroneBodyHeadshots = seat.HostDroneBodySplash = true;
                 seat.HostAffinityBeam = null;
                 seat.HostHealthPercent = 100;
@@ -235,11 +243,18 @@ namespace MphRecomp.Campaign
             _ruledSeat = PlayerEntity.Players[0];
         }
 
+        // the sound host this scene's steps played on (Dispose stops the scene's own sounds there)
+        private MphRead.Sound.SfxInstanceBase? _sfxHost;
+
         public void Step(in CampaignInput input)
         {
             if (Ended)
             {
                 return;
+            }
+            if (MphRead.Sound.Sfx.Instance is MphRead.Sound.SfxInstanceBase sfxHost)
+            {
+                _sfxHost = sfxHost;
             }
             if (_seatRules && !ReferenceEquals(PlayerEntity.Players[0], _ruledSeat))
             {
@@ -466,6 +481,25 @@ namespace MphRecomp.Campaign
         public void Dispose()
         {
             PlayerEntity.HostHoldMainSpawn = false;
+            // the room's own sounds end with it (the game's scene end stops every sound). The App's mixer outlives the
+            // scene and Sfx.ShutDown doesn't reach it, so a loop left playing carried on: Trace's crawl, muted under the
+            // hatch prompt, came back in the gunship's cockpit view as its room's Sfx.Load cleared the mute (Discord
+            // 12-01). Only this scene's sources: a background host's dispose can't cut a live game's sounds. Through the
+            // mixer its steps played on: entering the ship, the scene's own cleanup already set Sfx.Instance to null
+            try
+            {
+                if (_sfxHost != null)
+                {
+                    foreach (EntityBase entity in Scene.Entities)
+                    {
+                        entity.HostStopSounds(_sfxHost);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[host] stop sounds on dispose: {ex.Message}");
+            }
             Scene.DoCleanup();
         }
 

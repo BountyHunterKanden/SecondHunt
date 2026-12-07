@@ -13,6 +13,7 @@ namespace MphRecomp.Campaign
     public sealed partial class CampaignHost
     {
         public bool IsMenuBackdrop { get; private set; }
+        public bool IsHudPreview { get; private set; } // (the main-menu CUSTOMIZE HUD's view: StartMenuBackdrop's hudHunter)
         public static string LoadTimes = ""; // (where a backdrop's load time goes, logged by the App)
 
         static System.Threading.Tasks.Task<CampaignHost>? _menuBackdropLoad;
@@ -23,7 +24,9 @@ namespace MphRecomp.Campaign
         // one scene at a time: the App keeps the menus off MphRead while it runs (they only show the startup and title
         // pages meanwhile) and anything else that builds a scene waits for it first (WaitMenuBackdrop). Silent: the
         // room's music and sound seams are unset while it loads (the menus drive their own audio, not through them).
-        public static System.Threading.Tasks.Task<CampaignHost> BeginMenuBackdrop(string arena, int viewWidth, int viewHeight)
+        // (hudHunter: the main-menu CUSTOMIZE HUD's view, StartMenuBackdrop)
+        public static System.Threading.Tasks.Task<CampaignHost> BeginMenuBackdrop(string arena, int viewWidth, int viewHeight,
+            Hunter? hudHunter = null)
         {
             WaitMenuBackdrop();
             long begun = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -36,7 +39,30 @@ namespace MphRecomp.Campaign
                 var (music, roomMusic) = (MusicPlayer.Host, MphRead.Music.RoomHost);
                 MusicPlayer.Host = null;
                 MphRead.Music.RoomHost = null;
-                try { return StartMenuBackdrop(arena, viewWidth, viewHeight); }
+                try { return StartMenuBackdrop(arena, viewWidth, viewHeight, hudHunter); }
+                finally
+                {
+                    MusicPlayer.Host = music;
+                    MphRead.Music.RoomHost = roomMusic;
+                }
+            }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning,
+                System.Threading.Tasks.TaskScheduler.Default);
+            _menuBackdropLoad = load;
+            return load;
+        }
+
+        // StartHudView on a worker, as BeginMenuBackdrop (silent: the music seams unset while it loads; MphRead is one
+        // scene at a time, so WaitMenuBackdrop waits for it too)
+        public static System.Threading.Tasks.Task<CampaignHost> BeginHudView(Hunter hunter, int viewWidth, int viewHeight,
+            GameMode mode = GameMode.Battle)
+        {
+            WaitMenuBackdrop();
+            var load = System.Threading.Tasks.Task.Factory.StartNew(() =>
+            {
+                var (music, roomMusic) = (MusicPlayer.Host, MphRead.Music.RoomHost);
+                MusicPlayer.Host = null;
+                MphRead.Music.RoomHost = null;
+                try { return StartHudView(hunter, viewWidth, viewHeight, mode); }
                 finally
                 {
                     MusicPlayer.Host = music;
@@ -63,7 +89,10 @@ namespace MphRecomp.Campaign
 
         static double _workerWaitMs; // BeginMenuBackdrop: how long its worker took to start (LoadTimes)
 
-        public static CampaignHost StartMenuBackdrop(string arena, int viewWidth, int viewHeight)
+        // hudHunter: the main-menu CUSTOMIZE HUD's view (owner 2026-11-23; the App's MenuHudPreview.cs): that hunter alone
+        // in the arena, standing at a spawn with no input, its HUD drawn, so the HUD editor has a real HUD to edit from the
+        // menus. Not a match: no bots, no rules, no replay, nothing saved but the HUD's own settings
+        public static CampaignHost StartMenuBackdrop(string arena, int viewWidth, int viewHeight, Hunter? hudHunter = null)
         {
             var setup = System.Diagnostics.Stopwatch.StartNew();
             PlayerEntity.HostFirstHunt = false;
@@ -87,13 +116,25 @@ namespace MphRecomp.Campaign
             MphRecomp.Arenas.PlacedPickups.BaseEnabled = false;
             long beforeScene = setup.ElapsedMilliseconds;
             var scene = new Scene(new Vector2i(viewWidth, viewHeight), null!, null!, _ => { }, () => { });
-            var host = new CampaignHost(scene) { IsMenuBackdrop = true };
+            var host = new CampaignHost(scene) { IsMenuBackdrop = true, IsHudPreview = hudHunter != null };
             long madeScene = setup.ElapsedMilliseconds;
-            // no seats: the room's four-player layer (its pickups, jump pads and lights), the camera roams
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            SceneSetup.HostNoHunterResources = true; // nobody plays: no hunter models (most of the load)
-            try { scene.AddRoom(arena, GameMode.Battle, playerCount: 4); }
-            finally { SceneSetup.HostNoHunterResources = false; }
+            if (hudHunter is Hunter hunter)
+            {
+                // the HUD preview: one seat, this device's (its model, effects and HUD), the room's one-player layer
+                PlayerEntity.MainPlayerIndex = 0;
+                PlayerEntity.NetClient = false;
+                System.Array.Clear(GameState.HiddenNames);
+                scene.AddPlayer(hunter);
+                scene.AddRoom(arena, GameMode.Battle, playerCount: 1);
+            }
+            else
+            {
+                // no seats: the room's four-player layer (its pickups, jump pads and lights), the camera roams
+                SceneSetup.HostNoHunterResources = true; // nobody plays: no hunter models (most of the load)
+                try { scene.AddRoom(arena, GameMode.Battle, playerCount: 4); }
+                finally { SceneSetup.HostNoHunterResources = false; }
+            }
             long room = sw.ElapsedMilliseconds;
             scene.OnLoad();
             long loaded = sw.ElapsedMilliseconds;
@@ -104,6 +145,45 @@ namespace MphRecomp.Campaign
             double wait = _workerWaitMs;
             _workerWaitMs = 0;
             LoadTimes = $"start {wait:0} ms, setup {beforeScene} ms, new scene {madeScene - beforeScene} ms, room {room} ms, scene {loaded - room} ms, holiday snow {sw.ElapsedMilliseconds - loaded} ms";
+            return host;
+        }
+
+        // The main-menu CUSTOMIZE HUD's view with no map (owner 2026-11-29: "no loading maps just have these elements on a
+        // blank screen with the menu in the background blurred"; and "i just got a game over like it was a real match while
+        // editing"): one hunter in a scene with no room (as Frontend/DeepSpaceView.cs has no room), its HUD recorded each
+        // step. No room means no match rules (Scene.OnUpdateFrame skips them: no clock, no GAME OVER), no room music and
+        // no sound; only the hunter's own models and the HUD's resources load. The App draws only its HUD
+        // (CampaignRenderer.MenuBackdrop.cs) over the blurred menus. One MphRead scene at a time, as the backdrop.
+        // mode: the editor's MODE pick (owner 2026-11-29: "our editor ... needs to be able to edit elements specific to other
+        // game modes"): that mode's HUD, its parts with stand-in values where they'd need the room's nodes or octoliths
+        // (Scene.HostHudStandIn), still with no match rules
+        public static CampaignHost StartHudView(Hunter hunter, int viewWidth, int viewHeight, GameMode mode = GameMode.Battle)
+        {
+            var setup = System.Diagnostics.Stopwatch.StartNew();
+            PlayerEntity.HostFirstHunt = false;
+            PlayerEntity.HostNoLocalSeat = false;
+            PlayerEntity.HostHoldMainSpawn = false;
+            Scene.Headless = true;
+            Scene.CollectDrawItems = true;
+            Menu.SaveSlot = 0;
+            PlayerEntity.MaxPlayers = PlayerEntity.VanillaMaxPlayers;
+            var scene = new Scene(new Vector2i(viewWidth, viewHeight), null!, null!, _ => { }, () => { });
+            var host = new CampaignHost(scene) { IsMenuBackdrop = true, IsHudPreview = true };
+            PlayerEntity.MainPlayerIndex = 0;
+            PlayerEntity.NetClient = false;
+            System.Array.Clear(GameState.HiddenNames);
+            GameState.Mode = mode; // (AddPlayer and the HUD read the mode: that match's HUD)
+            PlayerEntity.HostHideScore = false; // (static: TRY CONTROLS leaves it on until the next match, and it hid POINTS here)
+            scene.AddPlayer(hunter);
+            long made = setup.ElapsedMilliseconds;
+            SceneSetup.HostLoadHudView(scene, hunter, mode);
+            long loaded = setup.ElapsedMilliseconds;
+            scene.HostStartWithoutRoom();
+            scene.OnLoad();
+            // standing at the origin, full energy, its starting weapon: as a match spawn has it (the HUD's start state)
+            PlayerEntity player = PlayerEntity.Main;
+            player.Spawn(Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY, MphRead.Formats.Culling.NodeRef.None, respawn: false);
+            LoadTimes = $"no room: scene {made} ms, {hunter}'s resources {loaded - made} ms, init {setup.ElapsedMilliseconds - loaded} ms";
             return host;
         }
 

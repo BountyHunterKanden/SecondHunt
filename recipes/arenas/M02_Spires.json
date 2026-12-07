@@ -4,6 +4,7 @@
   "pak": "Metroid6.pak",
   "pakSha1": "b8b92af37dc772ecd8234fb1ce664be0493188f6",
   "scale": 0.5925926,
+  "nav": "2026-12-05: no route node within 0.8 m of a deadly drop (no floor under that spot above the kill height), and no link for a walk that falls far and ends under a floor it would land on first (anywhere over the hunter's body, 0.5 m); the bot route graph matches the shipped bot move table",
   "crates": [
     "Imperialist",
     "Judicator",

@@ -33,7 +33,7 @@ namespace MphRecomp.Multiplayer
         // the draw tint (uTint) for a variant; null = drawn as imported (the 1st)
         public static (float R, float G, float B, float W)? Tint(LookAlikes.Variant v)
         {
-            if (v is LookAlikes.Variant.OrangeTeam or LookAlikes.Variant.GreenTeam)
+            if (LookAlikes.IsTeam(v))
             {
                 var c = LookAlikes.TeamColor(v);
                 float k = v == LookAlikes.Variant.OrangeTeam ? 1.8f : 1f;

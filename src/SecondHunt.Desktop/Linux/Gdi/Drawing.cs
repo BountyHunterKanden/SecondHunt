@@ -11,6 +11,10 @@ using IsPoint = SixLabors.ImageSharp.PointF;
 using SlFont = SixLabors.Fonts.Font;
 using SlStyle = SixLabors.Fonts.FontStyle;
 
+// The Linux build's stand-in for the few GDI+ (System.Drawing.Common, Windows only) types this host's own screens draw
+// with: the lobby, credits, ROM setup, text overlays and the map maker's panels (Ui/, Screens/). The same names and
+// calls, drawn with ImageSharp, so those files build unchanged for both. Only what they use is here; GDI+'s look is
+// matched closely (straight-alpha BGRA bitmaps, top-left text placement, word wrap, ellipsis trimming), not exactly.
 namespace System.Drawing;
 
 public abstract class Image : IDisposable

@@ -386,6 +386,7 @@ namespace MphRecomp.Arenas
             {
                 if (Obj(objs, d) is not { Type: DoorType } door) continue;
                 Door(door);
+                Model(Prime1DoorLock.Xf(Xf(door)), Prime1DoorLock.Cmdl, $"Door Lock {door.Id:x8}");   // Prime's own lock (12-02)
                 foreach (uint a in new[] { key, shield })
                 {
                     if (Obj(objs, a) is { Type: ActorType } o) Model(Xf(o), ModelOf(o), $"{o.Name} {o.Id:x8}");

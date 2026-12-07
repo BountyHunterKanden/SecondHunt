@@ -26,7 +26,7 @@ namespace SecondHunt.MatchHost
     //       [--arena "Combat Hall"] [--time <s>] [--players <n>] [--bots <n>] [--level <0-2>] [--min <n>] [--countdown <s>]
     //       [--matches <n>] [--stats <s>]
     //   SecondHuntMatchHost --control --relay-port <port> --token <relay token> [--relay-host 127.0.0.1] [--owner <slot>]
-    //       [--seats <n>] [--data <dir>] [--mode ...] [--arena ...] [--time <s>] [--stats <s>] [--mailbox <dir>]
+    //       [--seats <n>] [--data <dir>] [--mode ...] [--arena ...] [--time <s>] [--stats <s>] [--mailbox <dir>] [--blocked-maps <file>] [--map-store <dir>]
     //       [--find --expect <n> [--no-extra-pickups] [--no-extra-characters]]
     //   SecondHuntMatchHost --version [--data <dir>]
     //   SecondHuntMatchHost --arenas [--data <dir>]   the arenas this host can run, one a line (the server serves Find Game
@@ -72,6 +72,8 @@ namespace SecondHunt.MatchHost
             public bool Arenas;
             public string? Imports;
             public string? Mailbox;
+            public string? BlockedMaps; // (9.3 S1: the server's custom-map takedown list)
+            public string? MapStore; // (9.3 L1: the map list's folder on the server: a listed map comes from it, not the owner)
         }
 
         private static int Main(string[] args)
@@ -115,6 +117,10 @@ namespace SecondHunt.MatchHost
                 {
                     Console.WriteLine(arena);
                 }
+                // (9.3 S1: this host takes custom maps from the lobby's owner, ServedMaps; the server serves SHMAP_ games
+                // only when this line is there)
+                if (MphRecomp.Arenas.Editor.MapShare.On) Console.WriteLine(MphRecomp.Arenas.Editor.MapShare.Prefix + "*");
+                if (MphRecomp.Arenas.Editor.MapShare.On) Console.WriteLine(MphRecomp.Arenas.Editor.MapShare.Prefix + "*store"); // (9.3 L1: takes --map-store)
                 return 0;
             }
             if (o.Control)
@@ -164,8 +170,10 @@ namespace SecondHunt.MatchHost
                 return found;
             }
             GameMode mode = Enum.Parse<GameMode>(o.Mode.Replace(" ", ""), ignoreCase: true);
-            RoomMetadata arena = MatchArenas.Find(o.Arena) ?? throw new ArgumentException($"no arena {o.Arena}");
-            MatchSettings template = MatchSettings.Quick(mode, arena.Name, Hunter.Samus, o.Bots, o.Level);
+            // (9.3 S1: a custom map's token: its room comes once the owner's device sent the file, ServedMaps)
+            string arenaName = MphRecomp.Arenas.Editor.MapShare.IsToken(o.Arena) ? o.Arena
+                : (MatchArenas.Find(o.Arena) ?? throw new ArgumentException($"no arena {o.Arena}")).Name;
+            MatchSettings template = MatchSettings.Quick(mode, arenaName, Hunter.Samus, o.Bots, o.Level);
             template.Players.RemoveAll(p => !p.Bot);
             template.ServedHost = true;
             template.FruitySync = _fruityP1;
@@ -263,8 +271,7 @@ namespace SecondHunt.MatchHost
             // so MatchStart would turn it on (settings.HyperBall ?? !PublicBuild) while the players' public apps have bombs
             settings.HyperBall = false;
             settings.HyperBeam = false; // ...nor her Hyper Beam (owner 2026-10-24: dev only)
-            settings.CrateHealthPending = false; // ...nor the crates' pending-health rule (off in public apps for now: MatchStart)
-            MphRecomp.Arenas.EchoesMovement.CeilingPushCap = false; // ...nor the capped ceiling push (off in public apps until the owner tests it, 11-22)
+            // (the crates' pending-health rule and the capped ceiling push: on in public apps since 0.6.0-beta, so on here too)
 
             Netcode(settings); // (client-reported positions on or off, as the server set it: Program.Netcode.cs)
             Log("seats " + string.Join(", ", settings.Players.Select((p, i) => $"{i}:{p.Hunter}{(p.Character != null ? "/" + p.Character : "")}{(p.Bot ? " bot" : $" {p.Nickname}")}")));
@@ -416,6 +423,8 @@ namespace SecondHunt.MatchHost
                 case "--arenas": o.Arenas = true; break;
                 case "--imports": o.Imports = Path.GetFullPath(Next()); break;
                 case "--mailbox": o.Mailbox = Path.GetFullPath(Next()); break;
+                case "--blocked-maps": o.BlockedMaps = Path.GetFullPath(Next()); break;
+                case "--map-store": o.MapStore = Path.GetFullPath(Next()); break;
                 default:
                     if (!ParseNetcode(key, Next)) throw new ArgumentException($"unknown option {key}"); // (Program.Netcode.cs)
                     break;

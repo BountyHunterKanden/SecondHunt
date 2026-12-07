@@ -33,6 +33,7 @@ Art made for Second Hunt by others, shipped with their permission:
 |---|---|---|---|
 | Dark Samus stand-in (low-poly model, an edit of the game's Samus) | Limoki | given to the owner 2026-10-27 to ship in the app, credited as "Limoki" | `recipes/standin/DarkSamus/` inside `MphRecomp.Core.dll`: her geometry as edits to the user's own Samus model plus her texture layout and paint (no game geometry or pixels), built at run time by `Multiplayer/DarkSamusStandin.cs` |
 | Dark Samus stand-in morph ball (her own sphere and paint, not made from the game's art) | Limoki | given to the owner with the model, credited as "Limoki" | `recipes/standin/DarkSamusBall/` inside `MphRecomp.Core.dll`: her sphere and textures as plain data, drawn on the user's own Samus morph ball frame (its nodes and roll animation) by `Multiplayer/DarkSamusStandin.cs` |
+| Pirate Trooper stand-in (low-poly model with its own paint and glow, not made from the game's art) | Limoki | given to the owner 2026-12-05 for the no-import Trooper, credited as "Limoki" | `recipes/standin/Trooper/` inside `MphRecomp.Core.dll`: her mesh, UVs, paint, glow and skin weights on Second Hunt's own skeleton (`body.bin`, no animations), moved by Second Hunt's own animations built at run time by `Multiplayer/TrooperStandin.cs` |
 
 The online server (`src/SecondHunt.Server/`, run on the project's own VPS; not part of the app) also uses:
 

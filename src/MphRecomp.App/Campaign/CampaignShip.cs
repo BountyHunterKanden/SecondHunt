@@ -123,11 +123,13 @@ internal sealed partial class CampaignRenderer
         if (Int32.TryParse(args.Get("slot"), out int newSlot) && newSlot > 0)
         {
             _saveSlot = newSlot;
+            _playsFile = true;
         }
         if (Int32.TryParse(args.Get("save"), out int slot) && slot > 0)
         {
             _continueSlot = slot;
             _saveSlot = slot;
+            _playsFile = true;
         }
         // shipmenu 1: start in the in-ship menu at Celestial Archives (testing; with save <n>, that file)
         _shipMenuAtStart = args.Get("shipmenu") == "1";
@@ -184,6 +186,10 @@ internal sealed partial class CampaignRenderer
         _hunter = file.Hunter;
         _character = file.Character;
         _characterSkin = TrooperSkinFromSettings() ?? SyluxFileSkin(file.Skin);
+        // (its colour came with the launch, colour arg: the seats were set up before the save is read; a file whose colour
+        // differs from the arg, an older launcher's, keeps the file's on its next room and save)
+        if (file.Colour != _colour) Log.Info("MPHCampaign", $"save colour {file.Colour} (launched with {_colour})");
+        PlayColour(file.Colour);
         _shipStory = file.Story;
         _shipHuntersRolled = false;
         ShipNavigation.Refill(_shipStory); // files saved before 11-06 kept the health left after an ending
@@ -390,7 +396,7 @@ internal sealed partial class CampaignRenderer
         {
             _host = TakeCockpitPreload(preload) ?? CampaignHost.Start(planet.LandingRoom, save: CampaignSaves.Clone(_shipStory),
                 hunter: _hunter, collectDrawItems: true, viewWidth: _width, viewHeight: _height, arriving: false, holdSpawn: true,
-                character: _character);
+                character: _character, recolor: CampaignRecolor);
             var seqs = CockpitSeqs(_shipPlanet);
             int id = landing ? seqs.Land : seqs.Loop;
             StartCockpitSeq(id, loop: !landing);
@@ -425,13 +431,13 @@ internal sealed partial class CampaignRenderer
         StorySave save = CampaignSaves.Clone(_shipStory);
         Hunter hunter = _hunter;
         string? character = _character;
-        int width = _width, height = _height;
+        int width = _width, height = _height, recolor = CampaignRecolor;
         string room = planet.LandingRoom;
         _cockpitPreload = System.Threading.Tasks.Task.Run(() =>
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             CampaignHost host = CampaignHost.Start(room, save: save, hunter: hunter, collectDrawItems: true,
-                viewWidth: width, viewHeight: height, arriving: false, holdSpawn: true, character: character);
+                viewWidth: width, viewHeight: height, arriving: false, holdSpawn: true, character: character, recolor: recolor);
             Log.Info("MPHCampaign", $"cockpit view: {room} loaded on a worker in {sw.ElapsedMilliseconds} ms");
             return host;
         });
@@ -805,7 +811,7 @@ internal sealed partial class CampaignRenderer
         try
         {
             _host = CampaignHost.Start(room, save: save, hunter: _hunter, collectDrawItems: true, viewWidth: _width, viewHeight: _height,
-                arriving: arriving, character: _character);
+                arriving: arriving, character: _character, recolor: CampaignRecolor);
             Log.Info("MPHCampaign", $"launched {room} as {_hunter}{(arriving ? "" : " (on foot)")}");
         }
         catch (Exception ex)
@@ -839,6 +845,27 @@ internal sealed partial class CampaignRenderer
         _hudSpriteTex.Clear();
     }
 
+    // the front end's file (slot / save launch args): a colour changed in the pause menu goes straight into it
+    bool _playsFile;
+
+    // the pause menu's FILE COLOUR (owner 2026-12-03 "can the user adjust color or skin at at any time? just not hunter?"):
+    // only the file's colour is rewritten, its progress stays as last saved; a run with no file (dev) writes nothing
+    public void SaveColour()
+    {
+        if (!_playsFile || _saves == null || !_saves.TryLoad(_saveSlot, out CampaignSaveFile? file, out _) || file == null) return;
+        if (file.Hunter != _hunter || !string.Equals(file.Character, _character, StringComparison.OrdinalIgnoreCase) || file.Colour == _colour) return;
+        try
+        {
+            file.Colour = _colour;
+            _saves.Save(_saveSlot, file);
+            Log.Info("MPHCampaign", $"file {_saveSlot}: colour {_colour + 1} saved");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("MPHCampaign", $"file {_saveSlot}: colour not saved: {ex.Message}");
+        }
+    }
+
     bool SaveShip()
     {
         if (_saves == null || _shipStory == null)
@@ -854,6 +881,7 @@ internal sealed partial class CampaignRenderer
                 Hunter = _hunter,
                 Character = _character,
                 Skin = _characterSkin,
+                Colour = _colour, // (the file select's colour box: kept on every save)
                 Planet = _shipPlanet,
                 SavedAtUtc = DateTime.UtcNow,
                 PlaySeconds = PlaySeconds,

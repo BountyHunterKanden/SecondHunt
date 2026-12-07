@@ -130,10 +130,36 @@ internal sealed unsafe class GlWindow : IDisposable
             throw new InvalidOperationException($"wglMakeCurrent failed (error {Marshal.GetLastWin32Error()})");
         }
         _current = context;
+        GLES30.UseContext(context); // each screen's context keeps its own tracked GL state (GLES30 TRACKED STATE)
         if (context != _bootContext && _applied.TryGetValue(context, out int had) && had != _interval) ApplyInterval();
     }
 
     // vsync on or off for every screen's context (each gets it as it's next made current)
+    // the refresh of the monitor the window's middle is on (the primary one if none), 0 if unknown: the game's paced clock
+    // (App FramePacing.cs, issue 13)
+    public int MonitorHz()
+    {
+        try
+        {
+            GLFW.GetWindowPos(Window.WindowPtr, out int wx, out int wy);
+            GLFW.GetWindowSize(Window.WindowPtr, out int ww, out int wh);
+            int cx = wx + ww / 2, cy = wy + wh / 2;
+            int hz = 0;
+            foreach (MonitorInfo m in Monitors.GetMonitors())
+            {
+                VideoMode mode = m.CurrentVideoMode;
+                if (hz == 0) hz = mode.RefreshRate; // (the first: the primary)
+                if (cx >= m.ClientArea.Min.X && cy >= m.ClientArea.Min.Y && cx < m.ClientArea.Min.X + mode.Width && cy < m.ClientArea.Min.Y + mode.Height)
+                    return mode.RefreshRate;
+            }
+            return hz;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
     public void SetVsync(bool on)
     {
         _interval = on ? 1 : 0;
@@ -153,6 +179,7 @@ internal sealed unsafe class GlWindow : IDisposable
         if (context == IntPtr.Zero) return;
         if (_current == context) MakeCurrent(_bootContext);
         _applied.Remove(context);
+        GLES30.ForgetContext(context);
         wglDeleteContext(context);
     }
 
@@ -167,6 +194,10 @@ internal sealed unsafe class GlWindow : IDisposable
         SetWindowPos(hwnd, (IntPtr)1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // HWND_BOTTOM; SWP_NOSIZE | NOMOVE | NOACTIVATE
     }
 
+    // Windows marks a window "Not Responding" (and swaps in a frozen ghost copy the moment you click back to it) when
+    // its thread hasn't taken a message off its queue for 5 s, even while it polls every frame: an idle map maker in
+    // the background gets none (owner 2026-10-30: "every time i go back to the window it says not responding"). An
+    // empty message to ourselves once a second gives each idle second one to take
     long _lastNudge;
 
     public void KeepResponsive()

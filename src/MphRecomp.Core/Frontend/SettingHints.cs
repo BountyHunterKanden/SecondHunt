@@ -34,6 +34,8 @@ namespace MphRecomp.Frontend
             ["logbookscans.vanilla"] = "the ship's logbook lists what the game does.",
             ["altformhop.on"] = "in campaign, the alt hop button hops any alt form up to bomb jump height. the rooms have no helper pads.",
             ["altformhop.off"] = "no alt form hop in campaign. the other hunters get helper jump pads where they need them.",
+            ["guardianskins.by weapon"] = "in campaign, guardians wear the game's unused colours for their weapon: judicator purple, volt driver gold, magmaul orange. from the next room.",
+            ["guardianskins.vanilla"] = "in campaign, every guardian wears the game's own grey and red.",
             ["logbookscans.all"] = "the logbook's object page also lists doors, shields, switches and every other scan. percentages don't change.",
             ["matchcamera.first"] = "vanilla first person view in matches. online is always first person.",
             ["matchcamera.third"] = "third person camera behind your hunter in bot and lan matches. online is always first person.",
@@ -78,6 +80,8 @@ namespace MphRecomp.Frontend
             // HUD + view (thread I 10-23, GitHub #1)
             ["hudsway.on"] = "hud sways slightly when you turn, like vanilla.",
             ["hudsway.off"] = "hud stays still when you turn.",
+            ["screenshake.on"] = "the view shakes like vanilla when you hold a full charge, land hard, get hit or a blast goes off.",
+            ["screenshake.off"] = "the view never shakes.",
             ["shotindicator.true"] = "points at whoever shot you and follows them as you turn.",
             ["shotindicator.ds"] = "vanilla hit flash in one of four spots around the screen.",
             ["shotindicator.off"] = "no hit direction flash.",
@@ -109,6 +113,8 @@ namespace MphRecomp.Frontend
             ["renderscale.125%"] = "the 3d view at 125% of your screen's resolution: smoother edges, heavier on the gpu.",
             ["renderscale.150%"] = "the 3d view at 150% of your screen's resolution: smoother edges, heavier on the gpu.",
             ["renderscale.200%"] = "the 3d view at twice your screen's resolution: smoothest edges, heaviest on the gpu.",
+            ["texturefilter.pixel"] = "the ds textures keep their pixels, as on the ds.",
+            ["texturefilter.smooth"] = "the ds textures smoothed (bilinear): no blocky pixels up close. hd imports are always smooth.",
 
             // ---- SOUND ----
             ["sfxvolume"] = "sound effects volume, 0 to 9. changes live.",

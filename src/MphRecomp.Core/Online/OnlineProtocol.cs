@@ -278,6 +278,16 @@ namespace MphRecomp.Online
     [JsonDerivedType(typeof(CloudPutReq), "cloud_put")]
     [JsonDerivedType(typeof(CloudPutMsg), "cloud_put_result")]
     [JsonDerivedType(typeof(CloudDeleteReq), "cloud_delete")]
+    // server 0.13.0: the map list we host and map reports (docs/MAP_EDITOR.md 9.3 L1 + L2, Online/MapList.cs)
+    [JsonDerivedType(typeof(MapUploadReq), "map_upload")]
+    [JsonDerivedType(typeof(MapUploadMsg), "map_upload_ticket")]
+    [JsonDerivedType(typeof(MapListReq), "get_maps")]
+    [JsonDerivedType(typeof(MapListMsg), "maps")]
+    [JsonDerivedType(typeof(MapFetchReq), "map_fetch")]
+    [JsonDerivedType(typeof(MapTicketMsg), "map_ticket")]
+    [JsonDerivedType(typeof(MapUnlistReq), "map_unlist")]
+    [JsonDerivedType(typeof(MapReportReq), "map_report")]
+    [JsonDerivedType(typeof(MapBlocksEvent), "ev_map_blocks")] // (only to clients whose hello set MapBlocks)
     public abstract class OnlineMsg
     {
         public int? Id { get; set; }
@@ -304,6 +314,11 @@ namespace MphRecomp.Online
         // server 0.11.0: a CLOUD SAVE connection (CloudSave.cs): it doesn't take the player's place (no kick of their other
         // connection, no presence) and only cloud_* requests are answered
         public bool CloudOnly { get; set; }
+        // server 0.13.0 (docs/MAP_EDITOR.md 9.3): this client understands MapBlocksEvent (the takedown list pushed when it
+        // changes); MapsOnly = a map list connection (the editor's upload): like CloudOnly, it doesn't take the player's
+        // place and only map list requests are answered
+        public bool MapBlocks { get; set; }
+        public bool MapsOnly { get; set; }
     }
 
     public sealed class WelcomeMsg : OnlineMsg
@@ -319,6 +334,14 @@ namespace MphRecomp.Online
         public GameCard? Held { get; set; }
         // server 0.10.3: the server is draining for a restart, about this many seconds left (0 = not restarting)
         public int Restart { get; set; }
+        // server 0.11.3 (docs/MAP_EDITOR.md 9.2 D): custom maps taken down after a report (SHMAP_ tokens and map ids); the
+        // app's map share list replaces its own with it (MapBlocklist.Set). null = an older server (keep the device's list)
+        public List<string>? BlockedMaps { get; set; }
+        // server 0.13.1 (docs/PROFILE_SYNC.md Phase 3): the server keeps this player's online rank and online numbers (Me's
+        // license carries them: HunterLicense.TakeServerRank, plus this device's changes not taken yet); false = the device
+        // keeps its own (an older server, no upload from an app that reports its changes yet, or a profile kept off the
+        // Gaming Hub)
+        public bool RankOwned { get; set; }
     }
 
     public sealed class ErrorMsg : OnlineMsg
@@ -360,6 +383,27 @@ namespace MphRecomp.Online
     public sealed class SetLicenseReq : OnlineMsg
     {
         public string License { get; set; } = "";
+        // server 0.13.1 (docs/PROFILE_SYNC.md Phase 3, §12): this app reports its rank changes (true from every app that does,
+        // with or without any: the first such upload starts the server's copy of this player's rank), and the changes made
+        // on this device since the server last took them (HunterLicense.ServerRank.cs: one per match, quit penalty or save
+        // import, LAN and online alike, as vanilla). Each id is taken once
+        public bool RankLedger { get; set; }
+        public List<RankChange>? Rank { get; set; }
+    }
+
+    // one change to the online numbers made on a device (a match, a quit penalty, a save import or its undo): what it added
+    // (a loss is negative) and the device's best streaks after it
+    public sealed class RankChange
+    {
+        public const string SinceServer = "0.13.1";
+        public const int MaxPerUpload = 128;
+        public string Id { get; set; } = "";
+        public int Points { get; set; }
+        public int Wins { get; set; }
+        public int Matches { get; set; }
+        public long Seconds { get; set; }
+        public int BestWin { get; set; }
+        public int BestKill { get; set; }
     }
 
     // "who can find me": true = everyone (name search), false = friend code only

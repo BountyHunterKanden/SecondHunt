@@ -44,6 +44,15 @@ namespace MphRead
         public ColorRgb Light2Color { get; }
         public Vector3 Light2Vector { get; }
         public float KillHeight { get; set; } // (set: the host's First Hunt levels, whose table here has 0, MphRecomp FirstHuntRoom)
+        // recomp (map maker sky): a host room drawn with another room's sky nodes, read from the player's own files; the
+        // offset moves that sky onto the host room (MphRecomp MapSkies, RoomEntity.DrawHostSky)
+        public string? HostSkyRoom { get; set; }
+        public IReadOnlyList<string>? HostSkyNodes { get; set; }
+        public Vector3 HostSkyOffset { get; set; }
+        // recomp (map maker elements): pieces of other rooms drawn in a host room, read from the player's own files (MphRecomp
+        // MapElements, RoomEntity.DrawHostElements): the room, its node (null = every top node), the node names left out (that
+        // room's sky) and where the piece goes (after the room's model scale)
+        public IReadOnlyList<(string Room, string? Node, IReadOnlyList<string> Skip, Matrix4 Transform)>? HostElements { get; set; }
         public RoomSize Size { get; }
         public bool Multiplayer { get; }
         public bool FirstHunt { get; }

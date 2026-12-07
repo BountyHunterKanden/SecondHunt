@@ -42,7 +42,7 @@ namespace MphRecomp.Campaign
         // a body's cannon: the pose it's cut in (clip at t) and its muzzle locator; Hand/HandClip: the bones from Hand down
         // play HandClip (looped) over the cut pose -- the Trooper's claw as it moves when he stands ready
         sealed record Spec(string? Clip, float T, string Tip, float Size, Vector3? Blast = null, float Light = 1, string? Hand = null,
-            string? HandClip = null, Action<NativeBody>? Poser = null, float Alpha = 1, Hide? Drop = null);
+            string? HandClip = null, Action<NativeBody>? Poser = null, float Alpha = 1, Hide? Drop = null, string Elbow = "R_elbow");
 
         // the cut leaves out this material's triangles that touch texture point Uv (a spot of the body's texture the cannon
         // shouldn't show)
@@ -106,6 +106,13 @@ namespace MphRecomp.Campaign
                 return new Spec(body.Clip("A_gunloop_pirate") != null ? "A_gunloop_pirate" : null, 0, "R_gun_LCTR", 0.7f,
                     Blast: TrooperBlast); // owner 10-08: no idle claw (was Hand: "R_wrist", HandClip: "B_ready_pirate")
             }
+            if (body.Game == MphRecomp.Multiplayer.TrooperStandin.Game && body.Bone("forearm.R") >= 0 && body.Bone("muzzle") >= 0)
+            {
+                // the no-Prime Trooper stand-in (owner 2026-12-05: "i dont think weve carved out an arm cannon like
+                // we have for others"): her gun forearm (forearm.R, the cannon.R barrel and its claws) cut in her own rig's
+                // rest, the barrel straight on the forearm, the muzzle her rig's own locator. Size by eye on the PC
+                return new Spec(null, 0, "muzzle", StandinSize, Elbow: "forearm.R");
+            }
             if (body.Clip("A_MissileBarrage_dark_samus") != null)
             {
                 // the final form (bodies/MP2DarkSamusFinal, on the same rig) is see-through and glows: her own light
@@ -127,6 +134,7 @@ namespace MphRecomp.Campaign
 
         // by eye on the desktop, 2026-10-08
         static readonly Vector3 TrooperBlast = new(-0.015f, -0.055f, -0.045f);
+        const float StandinSize = 0.7f;
         const float EchoesLight = 1.6f;
         const float FinalAlpha = 0.55f;
 
@@ -134,7 +142,7 @@ namespace MphRecomp.Campaign
         public static BodyArmCannon? For(NativeBody body)
         {
             if (SpecOf(body) is not Spec spec) return null;
-            int elbow = body.Bone("R_elbow"), tip = body.Bone(spec.Tip);
+            int elbow = body.Bone(spec.Elbow), tip = body.Bone(spec.Tip);
             if (elbow < 0 || tip < 0) return null;
             int[][] cut = CutBelow(body, elbow, spec.Drop);
             var c = new BodyArmCannon(body, elbow, tip, cut, Matrix4.Identity, 0, spec);

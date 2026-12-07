@@ -21,10 +21,17 @@ namespace MphRecomp.Multiplayer
         // number as the seat's MPH Recolor (MatchSettings.AssignRecolors, GameState's team recolor)
         // Fifth-Eighth (8-player matches, owner 10-12): the 5th-8th seat with the look, our own colours (MPH has four); their
         // MPH Recolor is 0-3 again (gameplay), the variant is drawing only (VariantFor)
-        public enum Variant { First, Second, Third, Fourth, OrangeTeam, GreenTeam, Fifth, Sixth, Seventh, Eighth }
+        // BlueTeam / PurpleTeam: the 3rd and 4th teams (SecondHunt issue 18, owner 2026-12-03 "4 teams of 2"): drawing only
+        // (their MPH Recolor is a vanilla team palette, MphRead GameState.Setup)
+        public enum Variant { First, Second, Third, Fourth, OrangeTeam, GreenTeam, Fifth, Sixth, Seventh, Eighth, BlueTeam, PurpleTeam }
+
+        public static bool IsTeam(Variant v) => v is Variant.OrangeTeam or Variant.GreenTeam or Variant.BlueTeam or Variant.PurpleTeam;
+
+        // a team's variant (0 orange, 1 green, 2 blue, 3 purple)
+        public static Variant TeamVariant(int team) => team switch { 0 => Variant.OrangeTeam, 2 => Variant.BlueTeam, 3 => Variant.PurpleTeam, _ => Variant.GreenTeam };
 
         // the variant for a seat's MPH recolor (0-5; 6-9 = Fifth-Eighth)
-        public static Variant VariantOf(int recolor) => (Variant)Math.Clamp(recolor, 0, 9);
+        public static Variant VariantOf(int recolor) => (Variant)Math.Clamp(recolor, 0, 11);
 
         // a seat's drawn variant: its team's in a team mode, else the nth seat with its look (or hunter: SameLookKey),
         // First-Fourth then Fifth-Eighth (MatchSettings.AssignRecolors gives the same seats MPH's 0-3, round again)
@@ -37,7 +44,10 @@ namespace MphRecomp.Multiplayer
         }
 
         // the 5th-8th's index (0-3) of a variant, -1 for the others (HunterColours' sets)
-        public static int NewCopy(Variant v) => v >= Variant.Fifth ? v - Variant.Fifth : -1;
+        public static int NewCopy(Variant v) => v >= Variant.Fifth && v <= Variant.Eighth ? v - Variant.Fifth : -1;
+
+        // the 3rd/4th team's index (0 blue, 1 purple) of a variant, -1 for the others (HunterColours.TeamRecolorFor)
+        public static int NewTeam(Variant v) => v == Variant.BlueTeam ? 0 : v == Variant.PurpleTeam ? 1 : -1;
 
         static readonly Look[] TrooperLooks = { Look.PowerTrooper, Look.IceTrooper, Look.WaveTrooper, Look.PlasmaTrooper };
         static readonly Look[] DarkLooks = { Look.DarkSamus };
@@ -105,6 +115,10 @@ namespace MphRecomp.Multiplayer
                     "mp1icetrooper" => Look.IceTrooper,
                     "mp1wavetrooper" => Look.WaveTrooper,
                     "mp1plasmatrooper" => Look.PlasmaTrooper,
+                    // Limoki's low-poly Trooper's own skins (TrooperStandin.Skins), in their looks
+                    "mp1lowpolyicetrooper" => Look.IceTrooper,
+                    "mp1lowpolywavetrooper" => Look.WaveTrooper,
+                    "mp1lowpolyplasmatrooper" => Look.PlasmaTrooper,
                     _ => Look.PowerTrooper,
                 };
             }
@@ -252,8 +266,14 @@ namespace MphRecomp.Multiplayer
         // the team colours (MPH Metadata.TeamColors orange 31,19,0 / green 0,31,0, a little softened for armour)
         // the orange is redder and drawn brighter (owner 10-11: MPH's orange read as gold on Dark Samus, the first
         // redder one as brown; the troopers' as vivid as hers)
-        public static (float R, float G, float B) TeamColor(Variant v, bool darkSamus = false) =>
-            v == Variant.GreenTeam ? (0.30f, 1f, 0.30f) : (1f, 0.45f, 0.04f);
+        // (blue / purple: the 3rd and 4th teams, 2026-12-03, ours; Metadata.TeamColors 4,14,31 / 24,6,31 softened the same way)
+        public static (float R, float G, float B) TeamColor(Variant v, bool darkSamus = false) => v switch
+        {
+            Variant.GreenTeam => (0.30f, 1f, 0.30f),
+            Variant.BlueTeam => (0.22f, 0.50f, 1f),
+            Variant.PurpleTeam => (1f, 0.28f, 0.72f), // pink (owner 2026-12-05: blue and purple too close); Variant name kept
+            _ => (1f, 0.45f, 0.04f),
+        };
 
         // a look in a seat's variant. A team seat is that team's colour over the look's dark armour; a trooper duplicate
         // the same in its own colour (owner 10-11: armour-only duplicates read too alike); a Dark Samus duplicate keeps
@@ -273,7 +293,7 @@ namespace MphRecomp.Multiplayer
                 return s with { Shadow = Lerp(Scale(a, 0.08f), (0.04f, 0.04f, 0.04f), 0.4f), Armour = Scale(a, 0.44f),
                     Highlight = Scale(a, 0.97f), Glow = b, Lift = b, Gamma = 0.9f };
             }
-            if (v is Variant.OrangeTeam or Variant.GreenTeam)
+            if (IsTeam(v))
             {
                 var c = TeamColor(v, dark);
                 // (her orange brighter all over: vivid, not brown; the troopers' lights well above their plates, white-hot,
@@ -357,7 +377,7 @@ namespace MphRecomp.Multiplayer
         {
             // (troopers: w 7+k, the same with their bright parts lit well above the plates; Dark Samus's orange: 1.8x
             // and k 0.9, vivid rather than brown)
-            if (v is Variant.OrangeTeam or Variant.GreenTeam)
+            if (IsTeam(v))
             {
                 var c = TeamColor(v, darkSamus);
                 if (v == Variant.OrangeTeam) return (c.R * 1.8f, c.G * 1.8f, c.B * 1.8f, darkSamus ? 3.9f : 7.9f);
@@ -544,6 +564,13 @@ namespace MphRecomp.Multiplayer
             Look.DarkSamus => new((0.01f, 0.02f, 0.05f), (0.07f, 0.13f, 0.34f), (0.30f, 0.45f, 0.78f), (0.45f, 0.85f, 1f), 1.2f, GreenGlowOnly: true),
             _ => new((0, 0, 0), (0.5f, 0.5f, 0.5f), (1, 1, 1), (1, 1, 1), 1),
         };
+
+        // a trooper look's plate and lights colours (TrooperStandin's repaint of Limoki's stand-in)
+        public static ((float R, float G, float B) Plates, (float R, float G, float B) Lights) TrooperColours(Look look)
+        {
+            Scheme s = SchemeOf(look);
+            return (s.Highlight, s.Glow);
+        }
 
         // test hook: one 15-bit colour through a look (LookAlikeTest's palette sheets)
         public static ushort MapColor(ushort c, Look look) => Map(c, SchemeOf(look));

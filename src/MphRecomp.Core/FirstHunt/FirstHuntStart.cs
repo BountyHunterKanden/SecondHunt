@@ -53,6 +53,8 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUnderGiveUp = false;
             PlayerEntity.HostBotGrateItems = false;
             PlayerEntity.HostBotItemNoGain = false;
+            PlayerEntity.HostBotHazardEscape = false;
+            PlayerEntity.HostBotTunnelRoll = false;
             PlayerEntity.HostBotNodeOccupied = false;
             PlayerEntity.HostPickupEquipRaise = false; // (the game's pickup equip: a match's rule, MatchStart)
             PlayerEntity.HostPickupOneTaker = false; // (the game's pickup check: a match's rule, MatchStart)
@@ -63,6 +65,9 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUpLifts = false;
             PlayerEntity.HostBotArriveTick = false;
             PlayerEntity.HostBotEdgeHold = false;
+            PlayerEntity.HostBotPadThrow = false;
+            PlayerEntity.HostBotMovePlay = false;
+            PlayerEntity.HostBotGoalReach = false;
             // nothing of the extra arenas' (a match before may have left them on)
             MphRecomp.Arenas.EchoesCrates.Enabled = false;
             MphRecomp.Arenas.EchoesBreakables.Enabled = false;
@@ -162,6 +167,8 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUnderGiveUp = false;
             PlayerEntity.HostBotGrateItems = false;
             PlayerEntity.HostBotItemNoGain = false;
+            PlayerEntity.HostBotHazardEscape = false;
+            PlayerEntity.HostBotTunnelRoll = false;
             PlayerEntity.HostBotNodeOccupied = false;
             PlayerEntity.HostPickupEquipRaise = false; // (the game's pickup equip: a match's rule, MatchStart)
             PlayerEntity.HostPickupOneTaker = false; // (the game's pickup check: a match's rule, MatchStart)
@@ -172,6 +179,9 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotUpLifts = false;
             PlayerEntity.HostBotArriveTick = false;
             PlayerEntity.HostBotEdgeHold = false;
+            PlayerEntity.HostBotPadThrow = false;
+            PlayerEntity.HostBotMovePlay = false;
+            PlayerEntity.HostBotGoalReach = false;
             MphRecomp.Arenas.EchoesCrates.Enabled = false;
             MphRecomp.Arenas.EchoesBreakables.Enabled = false;
             MphRecomp.Arenas.EchoesMovement.Enabled = false;

@@ -163,7 +163,7 @@ namespace MphRead
                 scene.HostCameraOffset = Vector3.Zero;
                 return 0;
             }
-            if (!PlayerEntity.HostThirdPersonOffset(scene, p.CameraInfo.ViewMatrix, left, ref tpDist, out Vector3 offset))
+            if (!PlayerEntity.HostThirdPersonOffset(scene, p.CameraInfo.UnshakenView, left, ref tpDist, out Vector3 offset))
             {
                 tpDist = Single.MaxValue;
                 scene.HostCameraOffset = Vector3.Zero;

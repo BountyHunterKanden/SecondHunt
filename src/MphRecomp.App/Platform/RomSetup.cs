@@ -70,9 +70,8 @@ internal static class RomSetup
             Directory.CreateDirectory(filesDir);
             Directory.SetCurrentDirectory(filesDir);
             string root = RomRoot(romPath);
-            // (not in the fixes-only release: a public build keeps an earlier import and its paths.txt, as before, until
-            // the owner has checked the one-revision import)
-            bool replace = !MphRecomp.Config.RecompSettings.PublicBuild;
+            // (every build since 0.6.0-beta: the owner passed the one-revision import, Beta 6 walk 7)
+            bool replace = true;
             if (replace) File.Delete(MarkerPath(filesDir));
             if (replace) File.Delete(Path.Combine(filesDir, "paths.txt"));
             TextWriter prev = Console.Out;

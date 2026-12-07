@@ -143,7 +143,7 @@ public static class PlayLog
         }
         : null;
 
-    static string Team(int team) => team == 0 ? " (orange)" : team == 1 ? " (green)" : "";
+    static string Team(int team) => team switch { 0 => " (orange)", 1 => " (green)", 2 => " (blue)", 3 => " (pink)", _ => "" };
     static string With(string beam) => beam.Length > 0 ? " with " + Words(beam) : "";
 
     static string[] BeamTags(string beam) => beam.Length == 0 ? [] : beam == "OmegaCannon" ? ["omega", "omegacannon"] : Lower(beam);

@@ -66,6 +66,12 @@ namespace SecondHunt.Server
                     Console.WriteLine($"{_pass} passed, {_fail} failed");
                     return _fail == 0 ? 0 : 1;
                 }
+                if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "outdated")
+                {
+                    await OutdatedTests(dir);
+                    Console.WriteLine($"{_pass} passed, {_fail} failed");
+                    return _fail == 0 ? 0 : 1;
+                }
                 if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "cloud")
                 {
                     await Cloud(dir);
@@ -75,6 +81,24 @@ namespace SecondHunt.Server
                 if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "drain")
                 {
                     await DrainTests(dir);
+                    Console.WriteLine($"{_pass} passed, {_fail} failed");
+                    return _fail == 0 ? 0 : 1;
+                }
+                if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "mapblock")
+                {
+                    await MapBlockTests(dir);
+                    Console.WriteLine($"{_pass} passed, {_fail} failed");
+                    return _fail == 0 ? 0 : 1;
+                }
+                if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "maps")
+                {
+                    await MapListTests(dir);
+                    Console.WriteLine($"{_pass} passed, {_fail} failed");
+                    return _fail == 0 ? 0 : 1;
+                }
+                if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "rank")
+                {
+                    await RankTests(dir);
                     Console.WriteLine($"{_pass} passed, {_fail} failed");
                     return _fail == 0 ? 0 : 1;
                 }
@@ -92,10 +116,14 @@ namespace SecondHunt.Server
                 await Safety(dir);
                 await Records(dir); // (T3 0.7.0: friend OR rival, head to head: SelfTestRecords.cs)
                 await ServedTests(dir); // (0.8.0: served games, HubServed.cs: SelfTestServed.cs)
+                await OutdatedTests(dir); // (0.11.1: out-of-date apps update instead of the phone-hosted fallback: SelfTestServed.cs)
                 await Replays(dir); // (0.9.0: shared replays, HubReplays.cs: SelfTestReplays.cs)
                 await HubTests(dir); // (0.10.0: the Gaming Hub, HubStats.cs: SelfTestStats.cs)
                 await Cloud(dir); // (0.11.0: CLOUD SAVE, HubCloud.cs: SelfTestCloud.cs)
                 await DrainTests(dir); // (0.10.3: restart drain + request flood limit, HubDrain.cs/HubFlood.cs: SelfTestDrain.cs)
+                await MapBlockTests(dir); // (0.11.3: custom maps taken down, HubMapBlocks.cs: SelfTestMapBlock.cs)
+                await MapListTests(dir); // (0.13.0: the map list we host + map reports, HubMaps.cs: SelfTestMaps.cs)
+                await RankTests(dir); // (0.13.1: the rank the server keeps from every device's changes, HubRank.cs: SelfTestRank.cs)
             }
             catch (Exception ex)
             {

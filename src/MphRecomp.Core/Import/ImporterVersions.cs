@@ -51,10 +51,24 @@ namespace MphRecomp.Import
     //                 Sidehopper Station 14 faces, Spider Complex 638; docs/SPIDER_BALL.md)
     //   arenas    22  2026-11-06: the spider ball's Echoes look (recipe "spiderFxPak": TestAnim.pak -> hd/spider_fx/, EchoesSpider.ImportFx)
     //                 and Spider Complex's loop sound (its recipe now lists AudioGrp.pak)
+    //   arenas    23  2026-12-04: no importer change of its own. Catch-up for changes since 11-06 that changed what the importer
+    //                 writes without a bump (Spider Complex's pads and objects, Mining Plaza's sand crates, Main Quarry's route
+    //                 graph), so every import is today's and matches the app's shipped bot move table (BotMoveTable.Stamp;
+    //                 docs/BOT_MOVE_SOLVER.md Ship rule)
+    //   arenas    24  2026-12-07 [bot-cook-ship]: the bot paths cook in the import (docs/BOT_MATCH_BEHAVIOUR_PLAN.md steps 2-3,
+    //                 ArenaCook.cs): pickups, mode markers and stand marks are seeds, and the links the PC cook proved
+    //                 (Arenas/BotBridges) join their islands, so every arena's route graph and shipped bot move table change
+    //   arenas    25  2026-12-07 [cook-fixes]: Monitor Station's sinking platform is floor for the bot graph (owner "treat it as
+    //                 solid ground"), a placement file with spawns drops the room's own spawns as seeds (as in a match), and
+    //                 the tables are re-solved with the pad throw rule (BotMoveTable.SolveVersion 4)
+    //   arenas    26  2026-12-07 [cook-fixes]: Main Gyro Chamber's elevator pads re-aimed by the owner (placement file), and Main
+    //                 Quarry's pad 3 (aimed at the crane's magnet) is no bot's way (owner "Yes, after the install"); both re-cooked
     //   bodies     2  2026-10-19: the Scout Drone bodies' Prime deploy alert (fx/sfx_632.wav; MusyX Loop renders its four beeps)
     //   (bodies    3  2026-11-13, dev builds only (vc 665): made all 12 bodies stale for one body's change. Retired: an item
     //                 stamped 3 counts as 2 (Retired below). That change, the Hyper Beam's Corruption wall marks, now makes only
     //                 its own item stale: recipes/bodies/MP3DarkSamus.json names the decal, "hyperfx": { "decal": ... }.)
+    //   enemies    2  2026-11-28: Echoes enemy sound ids masked to their low 16 bits (Splinter's jump, scrape and death cries
+    //                 were flagged 0x2000xxxx and went unexported: fx/sfx_7680/7684/7691.wav)
     // A change that only one recipe's items need goes in that recipe instead (its text is hashed: ImportRecipe.Sha1), so
     // nothing else is rebuilt.
     public static class ImporterVersions
@@ -64,8 +78,9 @@ namespace MphRecomp.Import
             ["guns"] = 1,
             ["hd"] = 1,
             ["bodies"] = 2,
-            ["arenas"] = 22,
+            ["arenas"] = 26,
             ["music"] = 1,
+            ["enemies"] = 2,
         };
 
         // numbers only dev builds ever stamped, and the current number they stand for

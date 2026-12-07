@@ -10,6 +10,7 @@ namespace MphRead.Entities
     {
         readonly string _node;
 
+        // false = gone (the swing on it breaks); a map-maker block or a mod may turn one off
         public bool Usable { get; set; } = true;
 
         public GrapplePointEntity(int id, Vector3 position, string node, Scene scene)

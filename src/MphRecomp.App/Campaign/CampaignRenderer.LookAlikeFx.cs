@@ -35,7 +35,7 @@ internal sealed partial class CampaignRenderer
     {
         int i = p.SlotIndex;
         LookAlikes.Variant v = i >= 0 && i < _seatVariant.Length ? _seatVariant[i] : LookAlikes.Variant.First;
-        if (v is not (LookAlikes.Variant.OrangeTeam or LookAlikes.Variant.GreenTeam)) return new Vector4(r, g, b, a);
+        if (!LookAlikes.IsTeam(v)) return new Vector4(r, g, b, a);
         var c = LookAlikes.TeamColor(v, darkSamus: true);
         float w = MathF.Min(r, MathF.Min(g, b));
         return new Vector4(c.R + (1 - c.R) * w, c.G + (1 - c.G) * w, c.B + (1 - c.B) * w, a);

@@ -37,6 +37,54 @@ public sealed partial class Player
         return (left, right);
     }
 
+    /// <summary>
+    /// ncsf-change (not part of the spec): <see cref="MixFrame" /> with each voice added to the bus of the track slot it
+    /// plays for (16 entries each), so a caller can process tracks apart (Second Hunt's music maker: per-track effect
+    /// sends). Voices advance exactly as in MixFrame; a song mixed with one or the other renders the same notes.
+    /// </summary>
+    public void MixFrameLanes(ushort voiceMutes, Span<float> laneLeft, Span<float> laneRight)
+    {
+        bool smoothing = this.Smoothing;
+        for (int i = 0; i < 16; i++)
+        {
+            var v = this.voices[i];
+            if (!v.Active || !v.Enabled)
+                continue;
+            bool muted = ((voiceMutes >> i) & 1) != 0;
+            float x = muted ? 0f : this.Produce(v);
+            this.Advance(v);
+            if (muted)
+                continue;
+            int bus = v.Bus is >= 0 and < 16 ? v.Bus : 0;
+            if (smoothing)
+            {
+                laneLeft[bus] += x * v.GainL;
+                laneRight[bus] += x * v.GainR;
+            }
+            else
+            {
+                x = Tables.Scale127(x, v.OutLevel) * Tables.Divider(v.OutDivider);
+                laneLeft[bus] += Tables.Scale127(x, (byte)(127 - v.OutPan));
+                laneRight[bus] += Tables.Scale127(x, v.OutPan);
+            }
+        }
+    }
+
+    /// <summary>
+    /// ncsf-change: how many voices are sounding now (the music maker's voice meter; 16 is the DS's limit).
+    /// </summary>
+    public int SoundingVoices
+    {
+        get
+        {
+            int n = 0;
+            foreach (var v in this.voices)
+                if (v.Active && v.Enabled)
+                    n++;
+            return n;
+        }
+    }
+
     /// <summary>Spec 8.2.</summary>
     float Produce(Voice v)
     {
@@ -167,6 +215,30 @@ public sealed partial class Player
             {
                 VoiceEnd(v);
                 v.Window = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// ncsf-change (music maker, additive): after running ticks without mixing to reach a start point (play from the
+    /// middle), end every voice except notes starting now and held tones that loop (pads, PSG). The skipped frames were never mixed, so one-shot
+    /// hits and releasing notes would otherwise all start together at the start point. Nothing calls this for game songs.
+    /// </summary>
+    public void EndSkippedVoices()
+    {
+        foreach (var v in this.voices)
+        {
+            if (!v.Active)
+                continue;
+            // a note the last tick started (its start is still pending) plays from here as it should
+            bool starting = v.StartPending || v.PendingStart;
+            bool held = v.Phase != EnvelopePhase.Release
+                && (v.Kind != VoiceKind.Sample || (v.Sample is { } s && s.Loop != 0));
+            if (!starting && !held)
+            {
+                v.ClearPending();
+                v.Enabled = false;
+                VoiceEnd(v);
             }
         }
     }

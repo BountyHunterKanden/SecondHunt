@@ -193,10 +193,17 @@ public sealed class LayeredDraw<TItem>
 
     // ---- 2. decals: every fragment, pulled forward, depth "nearer or equal", blended ----
 
+    // recomp: the pull, (-1, -4) as the turret rings' on the Odin (CampaignRenderer.TurretFx.cs); was (-1, -1). Beta 6
+    // walk 22's stripes were not this pull (Renderer.UpdateMaterial had moved that see-through decal out of this pass).
+    // Dev builds can try others: CampaignActivity --es decaloffset factor,units
+    public static float DecalOffsetFactor = -1f, DecalOffsetUnits = -4f;
+    // dev: "decal" skips the decal list, "trans" the translucent layers (CampaignActivity --es layerskip; walk 22 hunt)
+    public static string? DevSkip;
+
     public void BeginDecal()
     {
         _gl.SetPolygonOffsetFill(true);
-        _gl.SetPolygonOffset(-1f, -1f);
+        _gl.SetPolygonOffset(DecalOffsetFactor, DecalOffsetUnits);
         _gl.SetDepthFunc(LayerDepthFunc.LessOrEqual);
         if (_gl.IsDesktop)
         {
@@ -208,6 +215,7 @@ public sealed class LayeredDraw<TItem>
     // the decal list; no per-item state
     public void DrawDecalItems(IReadOnlyList<TItem> decals)
     {
+        if (DevSkip == "decal") return;
         DrawEach(decals);
     }
 
@@ -266,6 +274,7 @@ public sealed class LayeredDraw<TItem>
 
     public void DrawBackLayerItems(IReadOnlyList<TItem> translucent)
     {
+        if (DevSkip == "trans") return;
         DrawEachWithStencil(translucent, LayerStencilFunc.NotEqual);
     }
 
@@ -286,6 +295,7 @@ public sealed class LayeredDraw<TItem>
     // pixel matches nothing.
     public void DrawFrontLayerItems(IReadOnlyList<TItem> translucent)
     {
+        if (DevSkip == "trans") return;
         if (_oneLayer == null)
         {
             DrawEachWithStencil(translucent, LayerStencilFunc.Equal);

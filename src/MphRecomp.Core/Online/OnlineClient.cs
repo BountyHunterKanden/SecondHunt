@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +30,13 @@ namespace MphRecomp.Online
         public long ChatMutedUntil { get; private set; }
         // server 0.7.0: at login, a started match whose seat waits for this player (the hub's REJOIN); null = none
         public GameCard? Held { get; set; }
+        // server 0.11.3: the custom maps taken down (WelcomeMsg.BlockedMaps; null = an older server). The game's login hands
+        // it to MapBlocklist.Set (OnlineMenus); kept here because the server compiles this file without the map code
+        public List<string>? BlockedMaps { get; private set; }
+        // server 0.13.0: the server owns this player's online rank (WelcomeMsg.RankOwned; docs/PROFILE_SYNC.md Phase 3)
+        public bool RankOwned { get; private set; }
+        // server 0.13.0: a takedown list pushed while connected (MapBlocksEvent), any thread; the game sets this to MapBlocklist.Set
+        public static Action<List<string>>? MapBlocksReceived { get; set; }
         // the chat received in the game this client is in (ChatEvents don't go through Events)
         public ChatLog Chat { get; } = new();
 
@@ -52,7 +60,7 @@ namespace MphRecomp.Online
 
         // device: the scrambled device ID sent with the login (null = this device's DeviceTag; tests pass their own)
         public static async Task<OnlineClient> ConnectAsync(Uri server, OnlineIdentity identity, string name, string app,
-            CancellationToken ct = default, string? device = null, bool cloudOnly = false)
+            CancellationToken ct = default, string? device = null, bool cloudOnly = false, bool mapsOnly = false)
         {
             var client = new OnlineClient();
             try
@@ -73,6 +81,10 @@ namespace MphRecomp.Online
                 {
                     throw new OnlineException("old_server", "this server has no cloud save"); // (an older one would take it for a login)
                 }
+                if (mapsOnly && !client.ServerAtLeast(MapListRules.SinceServer))
+                {
+                    throw new OnlineException("old_server", "this server has no map list yet");
+                }
                 byte[] nonce = Convert.FromBase64String(challenge.Nonce);
                 await client.SendAsync(new HelloMsg
                 {
@@ -84,6 +96,8 @@ namespace MphRecomp.Online
                     Device = device ?? DeviceTag.Current,
                     Notices = true, // (0.10.3: this app understands ev_notice)
                     CloudOnly = cloudOnly,
+                    MapBlocks = true, // (0.13.0: this app understands ev_map_blocks)
+                    MapsOnly = mapsOnly,
                 }, ct);
                 OnlineMsg? reply = await OnlineProtocol.ReceiveAsync(client._ws, ct);
                 if (reply is ErrorMsg error)
@@ -99,6 +113,8 @@ namespace MphRecomp.Online
                 client.ChatLeft = welcome.ChatLeft;
                 client.ChatMutedUntil = welcome.ChatMutedUntil;
                 client.Held = welcome.Held;
+                client.BlockedMaps = welcome.BlockedMaps;
+                client.RankOwned = welcome.RankOwned;
                 if (welcome.Restart > 0)
                 {
                     client.SetNotice(new ServerNoticeEvent { Kind = NoticeKind.Restart, Seconds = welcome.Restart });
@@ -189,6 +205,12 @@ namespace MphRecomp.Online
                     {
                         SetNotice(notice);
                         EventReceived?.Invoke(msg);
+                        continue;
+                    }
+                    if (msg is MapBlocksEvent blocks) // (0.13.0: a takedown: the game hands it to MapBlocklist.Set)
+                    {
+                        BlockedMaps = blocks.Entries;
+                        MapBlocksReceived?.Invoke(blocks.Entries);
                         continue;
                     }
                     if (msg is ChatEvent chat)

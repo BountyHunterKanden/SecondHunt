@@ -28,19 +28,21 @@ namespace MphRecomp.Profile
             // its replay recording, updater and developer switches
             "RecordReplays", "PrepareReplays", "CheckUpdatesAtLaunch", "CloudSave", "DeveloperMode", "UnlockEverything", "StatusText",
             "ClassicControlsPage",
+            // this file's own history (RecompSettings.Migrated): HOLIDAY MODE's default switch
+            "HolidayDefault",
         };
 
         public static readonly IReadOnlySet<string> Synced = new HashSet<string>(StringComparer.Ordinal)
         {
             "AimView", "StickCurve", "MouseRoll", "SlowMovePercent", "LeftStickDeadZone", "RightStickDeadZone", "AimCurve",
-            "ScoreboardToggle", "SpiderToggle", "SlowMoveToggle", "Music", "FhShMenuMusic", "FhShTrainingMusic",
-            "FhShMatchMusic", "FhShObjects", "SmoothMenus", "RedrawArt", "TrooperSkin", "SyluxSkin", "ThirdPerson",
-            "ThirdPersonLeft", "MatchThirdPerson", "MapDetailed", "MapPrime", "LogbookAllScans", "CampaignAltHop", "PrimeHud",
-            "CampaignRadar", "RadarPickups", "HudSway", "ShotIndicator", "HelmetOpacity", "VisorOpacity", "ReadoutOpacity",
+            "ScoreboardToggle", "SpiderToggle", "MissileToggleLastBeam", "RingPowerCentre", "SlowMoveToggle", "Music", "FhShMenuMusic", "FhShTrainingMusic",
+            "FhShMatchMusic", "FhShObjects", "SmoothMenus", "SmoothTextures", "RedrawArt", "TrooperSkin", "SyluxSkin", "ThirdPerson",
+            "ThirdPersonLeft", "MatchThirdPerson", "MapDetailed", "MapPrime", "LogbookAllScans", "CampaignAltHop", "GuardianWeaponSkins", "PrimeHud",
+            "CampaignRadar", "RadarPickups", "HudSway", "ScreenShake", "ShotIndicator", "HelmetOpacity", "VisorOpacity", "ReadoutOpacity",
             "ReadoutOpacityLocked", "HorizontalFov", "Gyro", "GyroSensitivity", "GyroAxis", "GyroButton", "PadGyroAxis",
             "GyroPitchSensitivity", "GyroInvertPitch", "GyroInvertYaw", "GyroDeadband", "GyroSmoothing", "GyroAccel",
-            "GyroZoomPaired", "GyroZoomSensitivity", "PadLayout", "TouchControls", "TouchAim", "TouchSens", "TouchZoomPaired",
-            "TouchZoomSens", "TouchPitchPercent", "TouchFireAim", "TouchLayouts", "TouchOpacity", "HudLayouts",
+            "GyroZoomPaired", "GyroZoomSensitivity", "PadLayout", "PadInBackground", "TouchControls", "TouchAim", "TouchSens", "TouchZoomPaired",
+            "TouchZoomSens", "TouchPitchPercent", "TouchFireAim", "TouchLayouts", "TouchOpacity", "TouchPictures", "HudLayouts", "HudReticles", "HudStyles", "HudPerHunter", "HudSharedParts",
             "GameControlType", "GameSensitivity", "GameLookInvert", "GameLookInvertX", "MouseInvertY", "MouseInvertX",
             "TouchInvertY", "TouchInvertX", "AimPitchPercent", "MousePitchPercent", "MouseSens", "ZoomSensPaired",
             "ZoomSensitivity", "ZoomMouseSens", "ZoomStep", "ZoomReadyIcon", "DroneDialsSwapped", "TryActiveBots", "PadBinds",

@@ -120,6 +120,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         PlayLog.Start();
         MphRecomp.Holiday.HolidaySnow.Apply(s.HolidayMode); // HOLIDAY MODE's snow, live (Core Holiday/HolidaySnow.cs)
         MphRecomp.Holiday.HolidayBells.Apply(); // its sleigh bells' outdoor check, after the snow's frame (Core Music/HolidayBells.cs)
+        MphRecomp.Holiday.HolidaySteps.Apply(); // its snow footsteps on the ground snow (Core Holiday/HolidaySteps.cs)
         try { MphRecomp.Holiday.HolidayGround.CacheRoot = AppPlatform.CacheDir; } catch (Exception) { } // the ground snow's saved copies, and every arena's built ahead in the background (HolidayGround.Prebuild)
         MphRecomp.Holiday.HolidayGround.Prebuild();
         MphRead.Entities.PlayerEntity.HostDeathOrbs = s.DeathVanillaOrbs; // DEATH's VANILLA ORBS, live (PlayerDeathAnim.cs)
@@ -142,8 +143,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
         ApplyCameraSetting(s);
         // SETTINGS > LOOK > DISPLAY (CampaignSmoothFrames.cs); off in a public build (owner 2026-10-18: not in the next release)
         _smoothFrames = s.SmoothFrames && !MphRecomp.Config.RecompSettings.PublicBuild;
-        // the charge shake held over the in-between step (PlayerCamera.cs): off in the fixes-only release until the owner has checked it
-        CameraInfo.HostHoldShake = !MphRecomp.Config.RecompSettings.PublicBuild;
+        // the charge shake held over the in-between step (PlayerCamera.cs): every build since 0.6.0-beta (owner passed it, Beta 6 walk 3)
+        CameraInfo.HostHoldShake = true;
         // SETTINGS > LOOK > VIEW "aim view" (CampaignLookAhead.cs); public builds too
         _aimView = s.AimView ?? "instant";
         // CONTROLS > AIM > MOVE "stick curve" (Core Input/StickCurve.cs): a part tilt of the move stick walks and rolls gentler
@@ -158,15 +159,20 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _campaignRadar = s.CampaignRadar; // SECOND HUNT SETTINGS "campaign radar"
         // SETTINGS > GAME > CAMPAIGN "alt form hop": read before the first room loads; the pads follow it per room load
         MphRead.SceneSetup.CampaignAltHop = s.CampaignAltHop;
+        MphRead.SceneSetup.GuardianWeaponSkins = s.GuardianWeaponSkins; // "guardian skins": story Guardians' colours by weapon, per room load
         _radarPickups = s.RadarPickups; // SECOND HUNT SETTINGS "radar pickups"
         ApplyHudViewSettings(s);
         _keyboardMouse?.LoadBinds(s);
     }
 
     // SECOND HUNT SETTINGS > LOOK > HUD / VIEW (thread I 10-23, GitHub #1): all draw only (replays don't compare them)
+    // (the HUD editor's helmet + visor parts show their change at once)
+    internal static void ApplyHudView(MphRecomp.Config.RecompSettings s) => ApplyHudViewSettings(s);
+
     static void ApplyHudViewSettings(MphRecomp.Config.RecompSettings s)
     {
         MphRead.Features.HudSway = s.HudSway;
+        CameraInfo.HostNoShake = !s.ScreenShake; // "screen shake" off: no camera shake drawn (owner 2026-12-04)
         MphRead.Features.DamageIndicator = s.ShotIndicator != "off";
         MphRead.Features.DamageTrueDirection = s.ShotIndicator is not ("ds" or "off");
         MphRead.Features.DamageDiagonals = false; // DS = vanilla's 4-way pick (the 8-way look was dropped, owner 10-27)
@@ -174,8 +180,11 @@ internal sealed partial class CampaignRenderer : IGlScreen
         // 100% = the DS's half-clear visor glass (MphRead's default 0.5); the scan visor keeps its own (PlayerHud)
         MphRead.Features.VisorOpacity = 0.5f * Math.Clamp(s.VisorOpacity, 0, 100) / 100f;
         MphRead.Entities.PlayerEntity.HostScanVisorOpacity = 0.5f;
-        // the health, ammo and beam readouts: their own, or the visor's when locked
-        MphRead.Features.HudOpacity = Math.Clamp(s.ReadoutOpacityLocked ? s.VisorOpacity : s.ReadoutOpacity, 0, 100) / 100f;
+        // the health, ammo and beam readouts: their own, or the visor's when locked. Where CUSTOMIZE HUD ships (not a public
+        // build), each part's OPACITY in the HUD editor does this, so LOOK's READOUT OPACITY rows are gone and it's full
+        // strength (owner 2026-12-01 "readout opacity under look is redundant now isnt it?", as helmet/visor 2026-11-23:
+        // "so there's not multiple places"; a left-over 0 had blanked ENERGY, AMMO and the radar in the editor)
+        MphRead.Features.HudOpacity = 1; // (every build since 0.6.0-beta, which ships CUSTOMIZE HUD)
         // the view's width in degrees on a 16:9 screen (the slider, 110 = the game's own) as a factor on tan(fov / 2) of the
         // height, which the game keeps fixed: the zoom keeps its magnification
         const float Wide = 16f / 9f;
@@ -226,6 +235,14 @@ internal sealed partial class CampaignRenderer : IGlScreen
         return _touchInvertX ? new(-aim.X, aim.Y) : aim;
     }
 
+    // the turn the stylus drag still waiting would give (smooth frames' aim preview, CampaignLookAhead.cs; nothing changes)
+    System.Numerics.Vector2 StylusAimPreview(System.Numerics.Vector2 pending)
+    {
+        float sens = MphRecomp.Input.ZoomAim.StylusSens(_touchSens, _aimLevel, AimZoomed);
+        System.Numerics.Vector2 aim = _stylusAim.Preview(pending, sens, _touchInvertY);
+        return _touchInvertX ? new(-aim.X, aim.Y) : aim;
+    }
+
     // the mouse's own sensitivity (Config/MouseScale.cs: MphRead units per mouse count) and look invert
     System.Numerics.Vector2 PointerAim(System.Numerics.Vector2 pointer) =>
         new System.Numerics.Vector2(_mouseInvertX ? -pointer.X : pointer.X, (_mouseInvertY ? -pointer.Y : pointer.Y) * _mouseY)
@@ -242,6 +259,13 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _character = character;
         _characterSkin = TrooperSkinFromSettings() ?? SyluxFileSkin(skin);
     }
+
+    // the file's colour (CampaignSaveFile.Colour, the file select's colour box; launch arg colour): the lobby's 0-7.
+    // MphRead's palette is colour % 4 (CampaignHost.Start), the 5th-8th's sets and the suits' / characters' tints go on
+    // through the one-seat stand-in (MatchSkins.CampaignCharacterSeat, ColourPick) and DrawSuit
+    int _colour;
+    public void PlayColour(int colour) => _colour = Math.Clamp(colour, 0, MphRecomp.Multiplayer.LookAlikes.Colours - 1);
+    int CampaignRecolor => _colour % 4;
 
     // the Trooper's type is SECOND HUNT SETTINGS' TROOPER TYPE (owner 2026-10-28: a picker like SAMUS SUIT), when that one
     // is imported here; null = not a Trooper file, or the setting isn't imported (the file's own skin stays)
@@ -550,6 +574,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
         PlayerEntity.HostShowMainBiped = on && _thirdPerson && !ShipOpen && _host?.Player.HostSeated != true; // (the seat: first person)
         PlayerEntity.HostInstantWeaponIcon = on; // the HUD's weapon icon changes with the weapon, no spin (owner 2026-10-08)
         PlayerEntity.HostWeaponRing = on; // the weapon menu as a full ring in the middle (owner queue #9, PlayerWeaponRing.cs)
+        PlayerEntity.HostRingPowerCentre = on && _weaponRing.PowerCentre; // POWER BEAM IN RING CENTRE (owner 2026-11-30)
+        PlayerEntity.HostRingOmegaPicked = on && _weaponRing.OmegaPicked; // (the Omega Cannon's top sector picked: it lights)
         PlayerEntity.HostWallClingPose = on; // the Trooper on Weavel's DS model folds into a cling pose (PlayerWallCling.cs)
         // the radar (PlayerPrimeHud.cs): a multiplayer match's shows when the SHOW HUNTERS ON RADAR rule is on or the
         // "radar pickups" setting is (owner 2026-10-26: vanilla's touch radar is always up in a match, the rule only adds the
@@ -570,6 +596,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
     {
         if (!SuitShown || scene != _host!.Scene) return;
         PlayerEntity p = _host.Player;
+        TintCampaignSuit(_suit!); // the file's colour (MatchSkins.cs)
         if (p.IsAltForm)
         {
             if (_suit!.HasBall && p.Flags2.TestFlag(PlayerFlags2.DrawnThirdPerson)) _suit.DrawBall(p, SmoothView(p, scene), scene.PerspectiveMatrix, pass, alpha: p.CurAlpha);
@@ -690,7 +717,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             && !RecompSettings.PublicBuild;
         // a full room load (a portal, a checkpoint respawn) makes a new main player whose camera is all zeros until it
         // spawns: nothing to offset yet. Inverting that gave NaN, which _tpDist's easing then kept forever (black screen)
-        if (!PlayerEntity.HostThirdPersonOffset(scene, p.CameraInfo.SteadyView, _tpLeft, ref _tpDist, out Vector3 offset)) // (unshaken: the charge shake turns the view, not the camera)
+        if (!PlayerEntity.HostThirdPersonOffset(scene, p.CameraInfo.UnshakenView, _tpLeft, ref _tpDist, out Vector3 offset)) // (unshaken, as true aim's: the charge shake turns the view, not the camera)
         {
             _tpDist = float.MaxValue; // straight out again once it has a camera
             scene.HostCameraOffset = Vector3.Zero;
@@ -715,7 +742,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
 
     // LineVao/LineVbo/LineCount: the polygons' outlines, built the first time the mesh is drawn as a wireframe (-1 = not yet)
     sealed class GpuMesh { public int Vao, Vbo, Count, LineVao, LineVbo, LineCount = -1; public long LastUsed; }
-    sealed class GpuTexture { public int Tex, Version; public long LastUsed; }
+    sealed class GpuTexture { public int Tex, Version; public long LastUsed; public bool Ramp; } // Ramp: TEXTURE FILTER keeps it pixel (CampaignRenderer.TextureFilter.cs)
     readonly Dictionary<int, GpuMesh> _meshes = new();
     readonly Dictionary<int, GpuTexture> _textures = new();
     readonly int[] _samplers = new int[9]; // [xRepeat * 3 + yRepeat]
@@ -731,6 +758,19 @@ internal sealed partial class CampaignRenderer : IGlScreen
     readonly Dictionary<RenderItem, (int First, int Count)> _quadIndex = new(ReferenceEqualityComparer.Instance);
     readonly float[] _mtx = new float[16];
     long _frame;
+
+    // the effect programs a match otherwise builds on their first draw, mid-match (public 0.5.3 Mining Plaza 2026-12-06: the
+    // fitted ice compiled in 20.7 ms when a body first froze). Built (or read from their saved binaries, ~0.3 ms each) here
+    // at the match's load, so the lazy calls find them in CampaignGlCache. Not for the menus' backdrop (the menus wait).
+    void WarmLateFxPrograms()
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        SuitIce.WarmProgram();
+        CampaignGlCache.Program(FxVert, FxFrag, "Prime effects (drone)");
+        CampaignGlCache.Program(FxVert, HyperGradeFrag, "Hyper Beam grade");
+        CampaignGlCache.Program(ParaVert, ParaFrag, "Brawl effects (Paralyzer)");
+        Log.Info("MPHPerf", $"late effect programs warmed at load in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms");
+    }
 
     public void OnSurfaceCreated()
     {
@@ -757,9 +797,11 @@ internal sealed partial class CampaignRenderer : IGlScreen
         PauseMenu?.OnSurfaceCreated();
         ShipGlReset(); // CampaignShip.cs
         MapGlReset(); // CampaignMap.cs
+        ExportGlReset(); // MatchReplay.Export.cs
         ReplayHudGlReset(); // MatchReplay.cs: the playback HUD bar (R4)
         VoiceHudGlReset(); // MatchVoiceHud.cs: the speaking pop-up (voice C4)
         SpeedrunGlReset(); // SpeedrunTimer.cs
+        HudReticleGlReset(); // CampaignRenderer.HudReticle.cs
         ViewGlReset(); // CampaignView.cs
         ArenaGlReset(); // CampaignArena.cs
         // (the saved binaries: a match's start and the menus' arena backdrop skip the compile + link, CampaignGlCache)
@@ -767,6 +809,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             ? sp : Link(SceneShaderSource.EsVertex, SceneShaderSource.EsFragment);
         _hudProgram = CampaignGlCache.Program(HudVertexShader, HudFragmentShader, "hud") is int hp and not 0
             ? hp : Link(HudVertexShader, HudFragmentShader);
+        if (!_menuBackdrop) WarmLateFxPrograms();
         {
             var hid = new int[1];
             GLES30.GlGenVertexArrays(1, hid, 0); _hudVao = hid[0];
@@ -865,7 +908,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
                 if (!TryStartFirstHunt(width, height) && !TryStartMatch(width, height) && !TryStartAtShip())
                 {
                     _host = CampaignHost.Start(_room, setupSave: _allWeapons ? GiveAllWeapons : null, hunter: _hunter,
-                        collectDrawItems: true, viewWidth: width, viewHeight: height, character: _character);
+                        collectDrawItems: true, viewWidth: width, viewHeight: height, character: _character, recolor: CampaignRecolor);
                     StartDevEscape();
                 }
                 Log.Info("MPHCampaign", $"started {_room} in {sw.ElapsedMilliseconds} ms ({width}x{height})"
@@ -910,7 +953,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _aimShipWasOpen = ShipOpen;
         double now = _clock.Elapsed.TotalSeconds;
         double frameInterval = now - _lastTime;
-        double dt = Math.Min(frameInterval, 0.1);
+        double dt = _pacing.Advance(frameInterval); // the clock locked to the refresh (FramePacing.cs)
         _lastTime = now;
         _perfSimMs = 0; _perfSteps = 0;
         _perfMeshN = 0; _perfMeshMs = 0; _perfTexN = 0; _perfTexMs = 0;
@@ -939,6 +982,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             while (_pauseInput.TryDequeue(out _)) { }
         }
         ReassertSfxHost(); // CampaignAudio.cs
+        ExportFrame(); // a video export's saved file (MatchReplay.Export.cs)
         UpdateAudioPause(_paused || menuOpen || ReplayHeld || PhotoOpen); // a replay paused by the viewer (MatchReplay.cs)
         MapFrame(); // Select's pause map opens / closes (CampaignMap.cs)
         MenuShotPickFrame(); // the menu shot picker opens photo mode by itself (CampaignRenderer.MenuShotPick.cs)
@@ -972,7 +1016,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             // MphRead's simulation runs at 60 steps per second (its frame counters assume it); a replay's pause / speed
             // scales the clock (MatchReplay.cs: 1 otherwise)
             double rate = ReplayRate(); // first: a replay seek resets _accum (MatchReplay.cs)
-            _accum += dt * rate;
+            _accum = ExportAccum(_accum, rate, dt); // real time, or a replay's video export's fixed clock (MatchReplay.Export.cs)
             int steps = 0;
             var sim = Stopwatch.StartNew();
             long simAlloc = GC.GetAllocatedBytesForCurrentThread();
@@ -1018,6 +1062,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
                     break;
                 }
             }
+            ExportAfterSteps(); // MatchReplay.Export.cs
             if (_host.Ended) StopPillarFx(); // TickSkins stops at the match's end, so the gate's loops stop here
             if (steps == 0 && ReplayFreeCam && !_host.Ended && _error == null)
             {
@@ -1035,6 +1080,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             }
             _paceSimAlloc += GC.GetAllocatedBytesForCurrentThread() - simAlloc;
             _paceFrameSim = sim.Elapsed.TotalMilliseconds;
+            if (rate == 1) CadenceCount(steps); // how evenly the steps were shown (CampaignSmoothFrames.cs, MPHSmooth)
             if (steps > 0)
             {
                 _simMs = sim.Elapsed.TotalMilliseconds / steps;
@@ -1063,6 +1109,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         var draw = Stopwatch.StartNew();
         long drawAlloc = GC.GetAllocatedBytesForCurrentThread();
         GpuTimerBegin();
+        ExportBeginPicture(); // a video export draws at the video's size into its own target (MatchReplay.Export.cs)
         Scene? smoothScene = ViewScene;
         SmoothBegin(smoothScene); // a picture between steps: the carried view (CampaignSmoothFrames.cs)
         try
@@ -1073,6 +1120,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         {
             SmoothEnd(smoothScene);
         }
+        ExportEndPicture(); // ... read back there, shown letterboxed (MatchReplay.Export.cs)
         PhotoCapture(); // a screenshot of the picture so far, no overlays or menus (CampaignRenderer.PhotoMode.cs)
         LeaveCapture(); // QUIT's YES pressed: this picture stays up while the game hands over (CampaignRenderer.LeaveForMenus.cs)
         CpuMark(CpuSegOverlays);
@@ -1085,6 +1133,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         }
         if (MapOpen) MapDraw(); // Select's pause map (CampaignMap.cs)
         if (PhotoOpen) { } // photo mode's own help instead (PhotoHudDraw below)
+        else if (ExportShowing) ExportHudDraw(_width, _height); // a video export's progress (MatchReplay.Export.cs)
         else if (ReplayPlaying) ReplayHudDraw(_width, _height); // the playback bar (MatchReplay.cs; R4)
         else VoiceHudDraw(_width, _height); // who is speaking, online (MatchVoiceHud.cs; voice C4)
         if (!PhotoOpen) SpeedrunDraw(_width, _height); // the speedrun timer, a HUD editor element (SpeedrunTimer.cs)
@@ -1095,6 +1144,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         }
         // new rooms' meshes/textures up ahead of their first draw, after this frame's (CampaignRenderer.RoomWarm.cs)
         if (!MovieShowing && ViewScene is Scene warmScene) RoomWarmGl(warmScene);
+        GcPointFrame(PauseMenu?.IsOpen == true); // the nursery emptied where nobody sees it (CampaignRenderer.GcPoints.cs)
         GpuTimerEnd();
         _drawMs = draw.Elapsed.TotalMilliseconds;
         _paceDrawAlloc += GC.GetAllocatedBytesForCurrentThread() - drawAlloc;
@@ -1335,6 +1385,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         // (each step its own 1/60 s of the drag while the finger is down, PadState.TakeStylusAimPaced; the rest on a lift)
         System.Numerics.Vector2 stylusAim = StylusAimDelta(input.TouchDown,
             input.TouchDown ? pad.TakeStylusAimPaced((long)(Math.Max(_accum, 0) * 1e9)) : pad.TakeStylusAim());
+        _lookStylus = input.TouchDown; // the aim preview turns by the drag still waiting while the finger is down (CampaignLookAhead.cs)
         // a PC's keyboard and mouse on MphRead's own PC controls (KeyboardMouseInput.cs; null on a device without them)
         KeyboardMouseInput? km = KeyboardMouse;
         bool yesNo = _host.Dialog == DialogType.YesNo;
@@ -1389,7 +1440,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             if (!menuHeld) _ringTouch = false;
             System.Numerics.Vector2 ring = _weaponRing.Step(wheel, new System.Numerics.Vector2(pad.Rx, -pad.Ry), p, TakeRingTap());
             _ringOpen = wheel; // (a tap on it picks a slot: CampaignRenderer.WeaponRingTouch.cs)
-            if (_weaponRing.CentrePick != BeamType.None) input.SelectWeapon = _weaponRing.CentrePick; // the ring's middle: Omega (T4 N15)
+            if (_weaponRing.CentrePick != BeamType.None) input.SelectWeapon = _weaponRing.CentrePick; // the ring's middle: Omega (T4 N15), or the Power Beam / the top's Omega (POWER BEAM IN RING CENTRE)
             if (TakeTouchOmega()) input.SelectWeapon = BeamType.OmegaCannon; // touch OMEGA (CampaignRenderer.WeaponSelect.cs)
             if (tapZoom)
             {
@@ -1454,9 +1505,16 @@ internal sealed partial class CampaignRenderer : IGlScreen
                     if (_host.Match == null) buttons |= CampaignButtons.ScanVisor;
                     else input.SelectWeapon = BeamType.PowerBeam;
                 }
-                // missiles (D-down; owner 2026-10-17, C9: the controller's only weapon button, as before the keyboard's
-                // per-weapon keys)
-                if (binds.Pressed(ControlBinds.Missiles)) input.SelectWeapon = BeamType.Missile;
+                // a button per weapon (missiles on D-down; the others unbound until the player gives them one, owner
+                // 2026-12-03, triage item 19; as the keyboard's WEAPON KEYS: KeyboardMouseInput)
+                foreach ((string id, int beam) in ControlBinds.WeaponPicks)
+                {
+                    if (binds.Pressed(id))
+                    {
+                        input.SelectWeapon = (BeamType)beam;
+                        break;
+                    }
+                }
                 bool prevWeapon = binds.Pressed(ControlBinds.PrevWeapon), nextWeapon = binds.Pressed(ControlBinds.NextWeapon);
                 if ((prevWeapon || nextWeapon) && input.SelectWeapon == BeamType.None)
                 {
@@ -1763,18 +1821,20 @@ internal sealed partial class CampaignRenderer : IGlScreen
         GLES30.GlDisable(CullFaceCap);
         GpuMark(GpuSegSuit);
         DrawArenaUnderwater(scene); // the view's tint inside Echoes water (CampaignArena.cs)
+        DrawQuarryFlash(); // Main Quarry's exploding crate's flash (CampaignRenderer.QuarryFx.cs)
         if (waterPickups) DrawWaterPickups(scene); // item pickups over the water and its tint (CampaignArena.cs)
         // the HD suit's see-through and glowing parts, over everything else in the room
         DrawSuit(scene, SuitPass.Translucent);
         DrawSuit(scene, SuitPass.Additive);
         DrawSkins(scene, SuitPass.Translucent);
         DrawSkins(scene, SuitPass.Additive);
+        DrawArenaGlass(scene); // the imported arena props' see-through parts (the lenses), last (CampaignArena.cs)
         GLES30.GlDepthMask(true);
         GLES30.GlDepthFunc(GLES30.GlLess);
         if (viewWarp) EndViewWarp(scene); // the Panini warp onto the screen, under the HUD (CampaignView.cs)
         GpuMark(GpuSegHud);
-        if (!ShipOpen && !PhotoOpen && !_menuBackdrop) DrawDisruption(scene); // a disrupting hit's wobble, under the HUD (CampaignRenderer.Disruption.cs)
-        if (!ShipOpen && !PhotoOpen && !_menuBackdrop) DrawHud(scene); // the cockpit view under the in-ship menu has no HUD (CampaignShip.cs)
+        if (!ShipOpen && !PhotoOpen && (!_menuBackdrop || HudPreview)) DrawDisruption(scene); // a disrupting hit's wobble, under the HUD (CampaignRenderer.Disruption.cs)
+        if (!ShipOpen && !PhotoOpen && (!_menuBackdrop || HudPreview)) DrawHud(scene); // (the menus' HUD preview: its HUD) the cockpit view under the in-ship menu has no HUD (CampaignShip.cs)
         if (PlayerEntity.SideViewOn) DrawSideViewBubbles(scene); // side view's bubbles over the HUD's rings (SideView/SideViewArena.cs)
         if (!ShipOpen && !PlayerEntity.HostNoViewer) DrawTurretHud(scene); // Shooting Gallery's turret seat HUD (CampaignRenderer.TurretHud.cs)
         if (!ShipOpen && !PlayerEntity.HostNoViewer) DrawGrappleHud(scene); // the Echoes grapple point icon (CampaignRenderer.GrappleHud.cs)
@@ -1797,13 +1857,15 @@ internal sealed partial class CampaignRenderer : IGlScreen
         GLES30.GlBindSampler(0, _samplers[0]);
         GLES30.GlBindSampler(1, _samplers[0]);
         bool maskBound = false;
-        int hudItems = scene.HudItemCount; // (a replay's HIDE hides only its own bar, owner 2026-10-27; free cam records none)
+        int hudItems = ExportNoHud ? 0 : scene.HudItemCount; // (a replay's HIDE hides only its own bar, owner 2026-10-27; free cam records none)
         bool reticleMoves = LookReticleShift(scene, out float reticleDx, out float reticleDy); // the aim view (CampaignLookAhead.cs)
         bool hudLayout = HudLayoutPrepare(scene); // the custom HUD (CampaignRenderer.HudLayout.cs; dev only)
+        HudReticlePrepare(scene, reticleMoves, reticleDx, reticleDy); // a custom reticle (CampaignRenderer.HudReticle.cs; dev only)
         for (int i = 0; i < hudItems; i++)
         {
             Scene.HostHudItem item = scene.GetHudItem(i);
             if (MapLiftsHelmet(item, scene)) continue; // the PRIME map draws the helmet itself, unblurred (CampaignMap.cs)
+            if (HudReticleSkips(i)) continue; // (drawn as the player's own layers below)
             float l = item.Left, r = item.Right, t = item.Top, b = item.Bottom, a = item.Alpha;
             if (hudLayout && !HudLayoutItem(i, ref l, ref r, ref t, ref b, ref a)) continue; // (hidden)
             bool textured;
@@ -1835,6 +1897,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             }
             DrawHudQuad(l, r, t, b);
         }
+        HudReticleDraw();
         float fade = PlayerEntity.HostNoViewer ? 0 : scene.HostFadeAmount; // a replay's free cam: not the main player's eyes
         if (fade > 0)
         {
@@ -2050,7 +2113,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         bool textured = item.HasTexture && BindTexture(item.TextureBindingId, scene);
         if (textured)
         {
-            GlNative.BindSampler(0, _samplers[(int)item.XRepeat * 3 + (int)item.YRepeat]);
+            GlNative.BindSampler(0, ItemSampler((int)item.XRepeat * 3 + (int)item.YRepeat, _boundRamp)); // TEXTURE FILTER (CampaignRenderer.TextureFilter.cs)
             GlNative.Uniform1i(U("u_texgen"), (int)item.TexgenMode);
             SetMatrix(U("u_texMatrix"), item.TexcoordMatrix);
         }
@@ -2703,12 +2766,14 @@ internal sealed partial class CampaignRenderer : IGlScreen
         {
             long upload = Stopwatch.GetTimestamp();
             UploadPixels(src.Pixels, src.Width, src.Height);
+            tex.Ramp = HasAlphaRamp(src.Pixels, src.Width * src.Height); // TEXTURE FILTER (CampaignRenderer.TextureFilter.cs)
             tex.Version = src.Version;
             _perfTexN++;
             _perfTexMs += Stopwatch.GetElapsedTime(upload).TotalMilliseconds;
         }
         GlNative.ActiveTexture(GLES30.GlTexture0);
         tex.LastUsed = _frame;
+        if (unit == 0) _boundRamp = tex.Ramp;
         return true;
     }
 
@@ -2798,6 +2863,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
 
     void ShutdownOnce()
     {
+        ExportAbort("left"); // MatchReplay.Export.cs
         EndReplay(complete: false); // MatchReplay.cs: a match left early keeps its recording, marked incomplete
         MphRecomp.Mods.LiveMods.Detach(); // the game's mods stop and keep their saved values (CampaignLaunch.Create)
         StopMovie();

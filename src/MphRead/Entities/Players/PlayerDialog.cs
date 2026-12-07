@@ -64,8 +64,10 @@ namespace MphRead.Entities
         public DialogType DialogType { get; set; } = DialogType.None;
         private string? _overlayMessage1 = null;
         private string? _overlayMessage2 = null;
-        private readonly char[] _overlayBuffer1 = new char[128];
-        private readonly char[] _overlayBuffer2 = new char[512];
+        // room for fan-translated text too (the 2008 PT-BR patch: a 143-character message, 586-character scans; the game's
+        // own longest are 52 and 441), which used to overflow 128 and 512
+        private readonly char[] _overlayBuffer1 = new char[256];
+        private readonly char[] _overlayBuffer2 = new char[1024];
         private string? _dialogValue1 = null;
         private string? _dialogValue2 = null;
         private float _overlayTimer = 0;
@@ -168,7 +170,7 @@ namespace MphRead.Entities
                 if (ch == '\n')
                 {
                     line++;
-                    if (line == 4)
+                    if (line == 4 && page < _dialogPageLengths.Length - 1)
                     {
                         _dialogPageLengths[page++] = length;
                         length = 0;

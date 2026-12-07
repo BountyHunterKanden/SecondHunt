@@ -10,14 +10,14 @@ internal sealed class HolidayBellsOverlay : IStreamOverlay
     readonly HolidayBells.Voices _bells;
     int _rate;
 
-    HolidayBellsOverlay(HolidayBells.Song song, int rate)
+    HolidayBellsOverlay(HolidayBells.Song song, int seqId, int rate)
     {
-        _bells = new HolidayBells.Voices(song);
+        _bells = new HolidayBells.Voices(song, seqId); // follows the live mix of this song file
         _rate = rate;
     }
 
     public static HolidayBellsOverlay? For(int seqId, int rate) =>
-        HolidayBells.ForSeq(seqId) is HolidayBells.Song song ? new HolidayBellsOverlay(song, rate) : null;
+        HolidayBells.ForSeq(seqId) is HolidayBells.Song song ? new HolidayBellsOverlay(song, seqId, rate) : null;
 
     public void Restart(long sequenceTicks, long frame)
     {

@@ -23,6 +23,21 @@ internal sealed partial class CampaignRenderer
     public static CampaignRenderer ForMenuBackdrop(string filesDir) =>
         new(filesDir, "", ControlLayout.Prime, Hunter.Samus, gunDir: null) { _menuBackdrop = true };
 
+    // The main-menu CUSTOMIZE HUD's view (owner 2026-11-23; Frontend/MenuHudPreview.cs): one hunter's HUD for the HUD editor
+    // to edit from the menus. No map since 2026-11-29 (owner: "why do we have to load a map? ... just have these elements
+    // on a blank screen with the menu in the background blurred"; and a GAME OVER came up mid-edit): the hunter stands
+    // in a scene with no room (CampaignHost.StartHudView: no match rules, no clock, no room music), and only its HUD is
+    // drawn (RenderHudOnly), over the blurred menus MenuHudPreview lays down first. Silent as the backdrop
+    Hunter? _hudPreviewHunter;
+    public bool HudPreview => _hudPreviewHunter != null;
+    internal HudLayout HudLayoutState => _hudLayout;
+
+    // (mode: the editor's MODE pick, that match's HUD parts)
+    GameMode _hudPreviewMode = GameMode.Battle;
+
+    public static CampaignRenderer ForHudPreview(string filesDir, Hunter hunter, GameMode mode = GameMode.Battle) =>
+        new(filesDir, "", ControlLayout.Prime, hunter, gunDir: null) { _menuBackdrop = true, _hudPreviewHunter = hunter, _hudPreviewMode = mode };
+
     System.Threading.Tasks.Task<CampaignHost>? _backdropLoad;
     long _backdropLoadStart;
 
@@ -48,13 +63,19 @@ internal sealed partial class CampaignRenderer
             MphRecomp.Holiday.HolidayBells.Apply();
             try { MphRecomp.Holiday.HolidayGround.CacheRoot ??= AppPlatform.CacheDir; } catch (Exception) { }
         }
+        if (_hudPreviewHunter is Hunter hudHunter)
+        {
+            // the HUD editor's view: no room, no render target (it draws its HUD straight onto the menus' screen)
+            _backdropLoad = CampaignHost.BeginHudView(hudHunter, width, height, _hudPreviewMode);
+            return;
+        }
         _backdropLoad = started ?? CampaignHost.BeginMenuBackdrop(arena, width, height);
         // the offscreen target it always draws into (CampaignRenderScale.cs), and its picked shot's depth of field
         // (CampaignRenderer.Dof.cs: the program, and textures for the target), made now as the scene's own programs
         // are (OnSurfaceCreated), so its first frame makes nothing
         int pct = RenderScalePct();
         (int w, int h) = RenderScaleSize(pct);
-        bool dof = MenuBackdropShots.DofFor(arena).Blur > 0 && EnsureDof();
+        bool dof = !HudPreview && MenuBackdropShots.DofFor(arena).Blur > 0 && EnsureDof();
         if (dof && !AllocRenderScaleTarget(w, h, pct, textures: true))
         {
             _dofBroken = true;
@@ -82,9 +103,29 @@ internal sealed partial class CampaignRenderer
             Music.RoomHost = null;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             // (no shot: always the first spawn's view; a picked or built-in shot, with its FOV and depth of field, wins)
-            _backdropShot = MenuBackdropShots.For(arena, _host.SpawnPoints(), rng,
-                spawn >= 0 ? spawn : MenuBackdropShots.HasShot(arena) ? -1 : 0);
-            _backdropDof = MenuBackdropShots.DofFor(_backdropShot);
+            if (HudPreview)
+            {
+                // the HUD as the player has it set (SECOND HUNT SETTINGS hud / radar rows, LOOK's view rows): as a match reads them
+                if (SettingsPath != null)
+                {
+                    var s = MphRecomp.Config.RecompSettings.Load(SettingsPath);
+                    _primeHud = s.PrimeHud;
+                    _campaignRadar = s.CampaignRadar;
+                    _radarPickups = s.RadarPickups;
+                    _aimView = s.AimView ?? "instant";
+                    ApplyHudViewSettings(s);
+                }
+                _backdropDof = default;
+                _backdropAccum = 1 / 60.0;
+                Log.Info("MPHMenu", $"HUD view: {_hudPreviewHunter} with no map ({CampaignHost.LoadTimes}, taken {built:0} ms after it started)");
+                return true;
+            }
+            else
+            {
+                _backdropShot = MenuBackdropShots.For(arena, _host.SpawnPoints(), rng,
+                    spawn >= 0 ? spawn : MenuBackdropShots.HasShot(arena) ? -1 : 0);
+                _backdropDof = MenuBackdropShots.DofFor(_backdropShot);
+            }
             FinishArenaHdNow(); // an Echoes arena opens finished (CampaignArena.cs)
             long hdMs = sw.ElapsedMilliseconds;
             // a Prime 1 room's own snow (Shorelines; CampaignRenderer.Prime1Fx.cs), read now and its flake up, so the
@@ -162,21 +203,42 @@ internal sealed partial class CampaignRenderer
         var (music, roomMusic) = (MusicPlayer.Host, Music.RoomHost);
         MusicPlayer.Host = null;
         Music.RoomHost = null;
-        PlayerEntity.HostNoViewer = true; // nobody's eyes: no fade, turret or grapple HUD
+        PlayerEntity.HostNoViewer = !HudPreview; // nobody's eyes: no fade, turret or grapple HUD
+        bool spawnAtOnce = PlayerEntity.HostSpawnAtOnce;
         try
         {
             _backdropAccum = Math.Min(_backdropAccum + dt, 4 / 60.0);
             while (_backdropAccum >= 1 / 60.0)
             {
-                _host.Scene.SetHostCamera(_backdropShot.Eye, _backdropShot.Target, Vector3.UnitY, _backdropShot.Fov);
-                _host.StepBackdrop();
+                if (HudPreview)
+                {
+                    // the HUD preview's player: spawned at once (no FIRE prompt), then standing, no input; the match's
+                    // own hooks on while it steps, as a match frame's
+                    PlayerEntity.HostSpawnAtOnce = true;
+                    SetPlayerHooks(true);
+                    try { _host.Step(default); }
+                    finally { SetPlayerHooks(false); }
+                }
+                else
+                {
+                    _host.Scene.SetHostCamera(_backdropShot.Eye, _backdropShot.Target, Vector3.UnitY, _backdropShot.Fov);
+                    _host.StepBackdrop();
+                }
                 // the falling snow's clocks, as a match's TickSkins steps them: a Prime 1 room's own snow, holiday
                 // mode's (owner 2026-11-22: the menus' arenas had ground snow but no snow falling)
-                TickPrime1Fx();
-                TickHolidaySnow();
+                if (!HudPreview)
+                {
+                    TickPrime1Fx();
+                    TickHolidaySnow();
+                }
                 _backdropAccum -= 1 / 60.0;
             }
             GLES30.GlViewport(0, 0, width, height);
+            if (HudPreview)
+            {
+                RenderHudOnly(); // (no room: its HUD alone, over what the screen has)
+                return;
+            }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Render();
             if (_backdropFramesTimed < 3)
@@ -197,10 +259,23 @@ internal sealed partial class CampaignRenderer
             MusicPlayer.Host = music;
             Music.RoomHost = roomMusic;
             PlayerEntity.HostNoViewer = false;
+            PlayerEntity.HostSpawnAtOnce = spawnAtOnce;
         }
     }
 
     public bool BackdropAlive => _host != null;
+
+    // the HUD editor's view: the HUD pass alone onto the screen as it is (the blurred menus under it), no world or gun
+    void RenderHudOnly()
+    {
+        Scene scene = _host!.Scene;
+        GLES30.GlBindFramebuffer(GLES30.GlFramebuffer, 0);
+        GLES30.GlBindSampler(0, _samplers[0]);
+        GLES30.GlBindSampler(1, _samplers[0]);
+        DrawHud(scene);
+        GLES30.GlBindVertexArray(0);
+        GLES30.GlDisable(GLES30.GlBlend);
+    }
 
     // GL thread: the scene and its GPU copies go (before a match starts, or when the menus close)
     public void BackdropDispose()

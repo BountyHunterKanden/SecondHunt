@@ -17,6 +17,13 @@ namespace MphRead
 
         public static bool HostHudElementsOn { get; set; }
 
+        // the main-menu HUD editor's view (MphRecomp CampaignHost.StartHudView, owner 2026-11-29: "our editor ... needs to be
+        // able to edit elements specific to other game modes"): a scene with no room, so no nodes, octoliths or pickups.
+        // While set, PlayerHud draws each mode part that would need them (control points, the octolith, the prime hunter's
+        // crown, double damage, cloak, the clock) with stand-in values, so the editor can show and pick them. Display only,
+        // and only that scene sets it.
+        public bool HostHudStandIn { get; set; }
+
         private readonly List<HostHudElementRange> _hudElementRanges = new();
         private string? _hudElementOpen;
         private int _hudElementStart;

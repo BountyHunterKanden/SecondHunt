@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using MphRead;
 using MphRead.Entities;
 using MphRecomp.Arenas;
@@ -8,8 +7,8 @@ using OpenTK.Mathematics;
 
 namespace MphRecomp.App;
 
-// HOLIDAY MODE's presents (owner 2026-11-20): Echoes' weapon crates and Main Quarry's breakable crates draw as wrapped
-// presents (ArenaHdDraw.DrawPresents) and burst into paper and ribbon bits when they break. Draw only: the crates' sim
+// HOLIDAY MODE's presents (owner 2026-11-20; 2026-11-30 every breakable crate: Mining Plaza's sand crates, Main Quarry's,
+// Monitor Station's): Echoes' weapon crates and the rooms' breakable crates draw as wrapped presents (ArenaHdDraw.DrawPresents) and burst into paper and ribbon bits when they break. Draw only: the crates' sim
 // (collision, hits, break timing, drops, the Echoes crates' own death effect) is untouched, and the bits fly on their
 // own Random and the wall clock, so matches, replays and netcode are the same with it on or off.
 internal sealed partial class CampaignRenderer
@@ -30,21 +29,38 @@ internal sealed partial class CampaignRenderer
         public bool Ribbon;
     }
 
-    const string MainQuarryKey = "P1_MainQuarry";   // MainQuarry.Key (Mining Plaza's sand crates are plants, not presents)
-
-    bool IsMainQuarry() => _host != null && EchoesArena.All.FirstOrDefault(d => d.Id == _host.RoomId)?.Key == MainQuarryKey;
-
     // a present in the crate's place: its pass's model box, through the crate's matrix; its wrapping picked by where it
     // stands (the same present every match)
-    void AddPresent(ArenaHdDraw hd, Matrix4 model, int pass, bool flash, CrateLight? light, float fade, Vector3 at)
+    // (regular: a room crate, made the regular cube when its model isn't one; see RegularBox)
+    void AddPresent(ArenaHdDraw hd, Matrix4 model, int pass, bool flash, CrateLight? light, float fade, Vector3 at, bool regular = false)
     {
         (Vector3 lo, Vector3 hi) = hd.PassBox(pass);
+        if (regular) (lo, hi) = RegularBox(lo, hi, model);
         // (and by its pass: one Main Quarry crate is a stack of pieces, each its own present)
         int style = (int)(((uint)MathF.Round(at.X * 7) * 73856093u) ^ ((uint)MathF.Round(at.Z * 7) * 19349663u) ^ ((uint)MathF.Round(at.Y * 7) * 83492791u)
             ^ ((uint)pass * 2654435761u));
         _presents.Add(new ArenaHdDraw.Present(model, lo, hi, flash, light, fade, style));
         Vector3 size = Vector3.TransformVector(hi - lo, model);
         _presentSizes[at] = MathF.Max(0.2f, MathF.Min(MathF.Abs(size.X), MathF.Abs(size.Z)));
+    }
+
+    // a crate whose model isn't about a cube (Mining Plaza's sand crates are plants, ~2.2 units tall) is the regular
+    // crate's present instead (owner 2026-11-30: "the same presents as the regular cube like crates from other maps"):
+    // a 1-unit cube (Prime 1's crates are 1.02 tall) standing where the model stands, whatever the spot's own scale
+    const float RegularPresent = 1f;
+
+    static (Vector3 Lo, Vector3 Hi) RegularBox(Vector3 lo, Vector3 hi, Matrix4 model)
+    {
+        // (sizes in the world: the box through the matrix it's drawn with, node scale and the spot's own scale and all)
+        float sx = MathF.Max(1e-4f, Vector3.TransformVector(Vector3.UnitX, model).Length);
+        float sy = MathF.Max(1e-4f, Vector3.TransformVector(Vector3.UnitY, model).Length);
+        float sz = MathF.Max(1e-4f, Vector3.TransformVector(Vector3.UnitZ, model).Length);
+        Vector3 d = (hi - lo) * new Vector3(sx, sy, sz);
+        float most = MathF.Max(d.X, MathF.Max(d.Y, d.Z)), least = MathF.Min(d.X, MathF.Min(d.Y, d.Z));
+        if (most <= least * 1.3f) return (lo, hi);
+        var foot = new Vector3((lo.X + hi.X) / 2, lo.Y, (lo.Z + hi.Z) / 2);
+        float h = RegularPresent / 2;
+        return (foot + new Vector3(-h / sx, 0, -h / sz), foot + new Vector3(h / sx, RegularPresent / sy, h / sz));
     }
 
     // a present breaking: paper squares and ribbon strips thrown up and out, tumbling, drifting down, fading

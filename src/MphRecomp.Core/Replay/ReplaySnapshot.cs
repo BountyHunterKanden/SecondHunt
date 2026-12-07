@@ -425,6 +425,44 @@ namespace MphRecomp.Replay
             }
         }
 
+        // ---- part restore (bot move solver, 12-04: a cheap reset before every try of a link) ----
+        // which of this snapshot's objects a later one (taken with this one as its previous) holds a changed copy of
+        public int[] ChangedIn(SimSnapshot later)
+        {
+            var index = new Dictionary<object, int>(_objects.Length, ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < _objects.Length; i++) index[_objects[i]] = i;
+            var changed = new List<int>();
+            for (int j = 0; j < later._objects.Length; j++)
+            {
+                if (index.TryGetValue(later._objects[j], out int i)
+                    && (!ReferenceEquals(later._fields[j], _fields[i]) || !ReferenceEquals(later._arrays[j], _arrays[i])))
+                {
+                    changed.Add(i);
+                }
+            }
+            return changed.ToArray();
+        }
+
+        // only those objects back as they were (ChangedIn's numbers), and every static field
+        public void Restore(int[] objects)
+        {
+            for (int i = 0; i < _statics.Length; i++)
+            {
+                (FieldInfo f, object? v) = _statics[i];
+                if (!f.IsInitOnly) f.SetValue(null, v);
+            }
+            foreach (int i in objects)
+            {
+                object o = _objects[i];
+                if (_arrays[i] is Array copy)
+                {
+                    Array.Copy(copy, (Array)o, copy.Length);
+                    continue;
+                }
+                Info(o.GetType()).Set(o, _fields[i]!);
+            }
+        }
+
         // the walked objects by type, biggest first (for tuning what's left out)
         public IEnumerable<(string Type, int Count, long Bytes)> Census()
         {

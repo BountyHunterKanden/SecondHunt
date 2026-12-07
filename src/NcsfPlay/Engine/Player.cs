@@ -106,6 +106,7 @@ public sealed partial class Player
         var first = this.TakeLane();
         first.Data = sseq.Data;
         first.Pos = 0;
+        first.Slot = 0;
         this.slots[0] = first;
 
         if (ReadU8(first) == 0xFE)
@@ -114,7 +115,10 @@ public sealed partial class Player
             for (int j = 1; mask != 0; j++)
             {
                 if ((mask & 1) != 0)
+                {
                     this.slots[j] = this.TakeLane();
+                    this.slots[j]!.Slot = j;
+                }
                 mask >>= 1;
             }
         }

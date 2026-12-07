@@ -40,12 +40,14 @@ internal sealed partial class CampaignRenderer
     {
         s_renderScaleArg = int.TryParse(args.Get("renderscale"), out int pct)
             && Array.IndexOf(MphRecomp.Config.RecompSettings.RenderScales, pct) >= 0 ? pct : 0;
+        ConfigureTextureFilters(args); // dev arg texturefilter 0|1 (CampaignRenderer.TextureFilter.cs)
     }
 
     // ReloadAimFromSettings: at launch and after the pause menu
     void LoadRenderScale(MphRecomp.Config.RecompSettings s)
     {
         _renderScalePct = Array.IndexOf(MphRecomp.Config.RecompSettings.RenderScales, s.RenderScale) >= 0 ? s.RenderScale : 100;
+        LoadTextureFilters(s); // TEXTURE / HUD FILTER (CampaignRenderer.TextureFilter.cs)
     }
 
     // this frame's scale: the dev arg over the settings, 100 in a build without the row (no stray saved value); logged
@@ -129,7 +131,9 @@ internal sealed partial class CampaignRenderer
     {
         _rsOn = false;
         _rsLine = 1;
-        GLES30.GlGetIntegerv(GLES30.GlScissorTest, _rsScissor, 0);
+        // (a blit obeys the scissor. Read from GLES30's tracked state, no glGet every frame: that made the CPU wait for the
+        // GPU, 0.25 -> 2.1 ms GL work a picture at 50% on the GTX 1650, 2026-12-03)
+        _rsScissor[0] = GLES30.ScissorOn() ? 1 : 0;
         if (_rsScissor[0] != 0) GLES30.GlDisable(GLES30.GlScissorTest);
         if (_rsDofOn)
         {
@@ -138,17 +142,21 @@ internal sealed partial class CampaignRenderer
         else
         {
             GLES30.GlBindFramebuffer(GLES30.GlReadFramebuffer, _rsFbo);
-            GLES30.GlBindFramebuffer(GLES30.GlDrawFramebuffer, 0);
+            GLES30.GlBindFramebuffer(GLES30.GlDrawFramebuffer, _screenFb);
             GLES30.GlBlitFramebuffer(0, 0, _rsW, _rsH, 0, 0, _width, _height, GLES30.GlColorBufferBit, GLES30.GlLinear);
         }
         _rsDofOn = false;
         _rsScene = null;
-        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, _screenFb);
         GLES30.GlViewport(0, 0, _width, _height);
         if (_rsScissor[0] != 0) GLES30.GlEnable(GLES30.GlScissorTest);
     }
 
     bool RenderScaleActive => _rsOn;
+
+    // the framebuffer the frame ends up in: the screen (0), or a replay's video export's own target at the video's size
+    // (MatchReplay.Export.cs), for whatever draws back onto "the screen" (this stretch, the depth of field, Panini)
+    int _screenFb;
 
     (int, int) RenderScaleSize(int pct)
     {
@@ -230,7 +238,7 @@ internal sealed partial class CampaignRenderer
             GLES30.GlFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _rsDepth);
         }
         int status = GLES30.GlCheckFramebufferStatus(GL_FRAMEBUFFER);
-        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLES30.GlBindFramebuffer(GL_FRAMEBUFFER, _screenFb);
         _rsTex = textures;
         if (status != GL_FRAMEBUFFER_COMPLETE)
         {

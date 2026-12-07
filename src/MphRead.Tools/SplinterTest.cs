@@ -68,7 +68,174 @@ namespace MphRead
             if (mode == "spawn") { Spawn(args); return; }
             if (mode == "render") { Render(args); return; }
             if (mode == "grenchler") { Grenchler(args); return; }
-            Console.WriteLine("usage: -splintertest survey|events|import|parts|spawn|render|grenchler [disc=] [out=] [png=] [ROOM]");
+            if (mode == "fxbench") { FxBench(args); return; }
+            if (mode == "hitch") { Hitch(args); return; }
+            Console.WriteLine("usage: -splintertest survey|events|import|parts|spawn|render|grenchler|fxbench [disc=] [out=] [png=] [ROOM]");
+        }
+
+        // the effects' CPU cost and a hash of everything they draw (fx=<folder of .part> [echoes=1] [p1=1] [mp3=1 retro=1]
+        // [frames=600] [reps=10]): every effect in the folder from a fixed seed, riding a moving transform, stepped and
+        // collected each frame. A speed-up of RetroParticles must keep the hash (the same particles drawn the same);
+        // "rerolls" counts the effects whose second Collect without a step differs (render-time RAND)
+        static void FxBench(string[] args)
+        {
+            string dir = Arg(args, "fx") ?? Path.Combine(Out(args), "MP2Splinter", "body", "fx");
+            bool echoes = Arg(args, "echoes") == "1", mp3 = Arg(args, "mp3") == "1";
+            RetroParticles lib = RetroParticles.Load(dir, mp3: mp3, echoes: echoes);
+            lib.Prime1Rules = Arg(args, "p1") == "1";
+            lib.RetroRules = Arg(args, "retro") == "1";
+            int frames = int.Parse(Arg(args, "frames") ?? "600"), reps = int.Parse(Arg(args, "reps") ?? "10");
+            var ids = new List<uint>();
+            foreach (string f in Directory.GetFiles(dir, "*.part"))
+            {
+                if (uint.TryParse(Path.GetFileNameWithoutExtension(f), System.Globalization.NumberStyles.HexNumber, null, out uint id)) ids.Add(id);
+            }
+            ids.Sort();
+            if (Arg(args, "kinds") == "1")
+            {
+                // each effect's drawn elements as trees of kinds (what Collect evaluates per particle)
+                static string Tree(Part.Elem? e, int depth) => e == null ? "-" : e.Kids.Length == 0 || depth > 3 ? e.Kind
+                    : e.Kind + "(" + string.Join(",", e.Kids.Select(k => Tree(k, depth + 1))) + ")";
+                foreach (uint id in ids)
+                {
+                    Part pt = lib.Get(id)!;
+                    Console.WriteLine($"{id:x8}: SIZE {Tree(pt["SIZE"], 0)} COLR {Tree(pt["COLR"], 0)} ROTA {Tree(pt["ROTA"], 0)} POFS {Tree(pt["POFS"], 0)} TEXR {Tree(pt["TEXR"], 0)}");
+                }
+            }
+            var perId = new Dictionary<uint, int>();
+            var boards = new List<RetroBillboard>();
+            var again = new List<RetroBillboard>();
+            ulong hash = 14695981039346656037UL;
+            void Mix(uint v) { hash = (hash ^ v) * 1099511628211UL; }
+            void MixF(float f) => Mix(BitConverter.SingleToUInt32Bits(f));
+            Matrix4 At(int f) => Matrix4.CreateScale(1.3f) * Matrix4.CreateRotationZ(f * 0.013f) * Matrix4.CreateTranslation(f * 0.01f, 2, 0.5f);
+            long stepTicks = 0, collectTicks = 0, stepMin = long.MaxValue, collectMin = long.MaxValue;
+            int drawn = 0, rerolls = 0, againBad = 0, orderBad = 0;
+            // draws=2: two draws a step (the Odin's 120 Hz), again=1 through CollectAgain (the hash holds for draws=1 only)
+            int draws = int.Parse(Arg(args, "draws") ?? "1");
+            bool useAgain = Arg(args, "again") == "1";
+            for (int rep = 0; rep < reps; rep++)
+            {
+                bool first = rep == 0;
+                long s0 = stepTicks, c0 = collectTicks;
+                foreach (uint id in ids)
+                {
+                    for (int follow = 0; follow < 2; follow++)
+                    {
+                        var sys = new RetroParticleSystem(lib, id, At(0), follow: follow == 1, seed: 1234);
+                        var check = first ? new RetroParticleSystem(lib, id, At(0), follow: follow == 1, seed: 1234) : null;
+                        var reused = first ? new RetroParticleSystem(lib, id, At(0), follow: follow == 1, seed: 1234) : null;
+                        bool rerolled = false;
+                        for (int f = 0; f < frames; f++)
+                        {
+                            sys.Transform = At(f);
+                            if (f == frames / 2) sys.Emitting = false;
+                            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            sys.Step();
+                            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            for (int d = 0; d < draws; d++)
+                            {
+                                boards.Clear();
+                                if (useAgain) sys.CollectAgain(boards);
+                                else sys.Collect(boards);
+                            }
+                            long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            stepTicks += t1 - t0;
+                            collectTicks += t2 - t1;
+                            if (!first) continue;
+                            drawn += boards.Count;
+                            perId[id] = perId.GetValueOrDefault(id) + boards.Count;
+                            Mix((uint)boards.Count);
+                            foreach (RetroBillboard b in boards)
+                            {
+                                MixF(b.Position.X); MixF(b.Position.Y); MixF(b.Position.Z); MixF(b.Size); MixF(b.Rotation);
+                                MixF(b.Color.X); MixF(b.Color.Y); MixF(b.Color.Z); MixF(b.Color.W); Mix(b.Texture);
+                                MixF(b.Uv.X); MixF(b.Uv.Y); MixF(b.Uv.Z); MixF(b.Uv.W); Mix((uint)b.Mode); MixF(b.Glow);
+                                Mix(b.DepthWrite ? 1u : 0); MixF(b.Fore.X); MixF(b.Fore.Y); MixF(b.Fore.Z); MixF(b.Width);
+                                MixF(b.LineEnd.X); MixF(b.LineEnd.Y); MixF(b.LineEnd.Z); MixF(b.LineWidthPx); Mix(b.AlphaFrom); Mix(b.Sorted ? 1u : 0);
+                            }
+                            // the twin: a second Collect after each step (as a 120 Hz draw does)
+                            check!.Transform = At(f);
+                            if (f == frames / 2) check.Emitting = false;
+                            check.Step();
+                            boards.Clear(); again.Clear();
+                            check.Collect(boards);
+                            check.Collect(again);
+                            if (!rerolled && !boards.SequenceEqual(again)) rerolled = true;
+                            // DrawDroneFx's index sort on keys must give List.Sort's order (CampaignRenderer.SortFxBoards' copy)
+                            if (!SameOrder(boards, new Vector3(f * 0.02f, -3, 1), Vector3.Normalize(new Vector3(0.3f, 1, -0.2f)))) orderBad++;
+                            // CollectAgain must give what Collect gives, both draws (the twin's two Collects)
+                            reused!.Transform = At(f);
+                            if (f == frames / 2) reused.Emitting = false;
+                            reused.Step();
+                            var r1 = new List<RetroBillboard>();
+                            var r2 = new List<RetroBillboard>();
+                            reused.CollectAgain(r1);
+                            reused.CollectAgain(r2);
+                            if (!r1.SequenceEqual(boards) || !r2.SequenceEqual(again)) againBad++;
+                        }
+                        if (rerolled) rerolls++;
+                    }
+                }
+                if (!first)
+                {
+                    stepMin = Math.Min(stepMin, stepTicks - s0);
+                    collectMin = Math.Min(collectMin, collectTicks - c0);
+                }
+            }
+            double us(long t) => t * 1e6 / System.Diagnostics.Stopwatch.Frequency / reps;
+            Console.WriteLine($"fxbench {dir}: {ids.Count} effects x 2 (follow), {frames} frames, {drawn} boards drawn");
+            Console.WriteLine($"  hash {hash:x16}; rerolls {rerolls} of {ids.Count * 2}; CollectAgain frames differing from Collect: {againBad}; index sort orders differing: {orderBad}");
+            if (Arg(args, "kinds") == "1") Console.WriteLine("  boards by effect: " + string.Join(", ", perId.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key:x8} {kv.Value}")));
+            double one(long t) => t * 1e6 / System.Diagnostics.Stopwatch.Frequency;
+            Console.WriteLine($"  per run: step {us(stepTicks):0} us, collect {us(collectTicks):0} us (mean of {reps}); fastest after the first: step {one(stepMin):0}, collect {one(collectMin):0}");
+        }
+
+        // List.Sort with DrawDroneFx's old comparison vs its index sort on precomputed keys (CampaignRenderer.SortFxBoards)
+        static bool SameOrder(List<RetroBillboard> src, Vector3 cam, Vector3 fwd)
+        {
+            var a = new List<RetroBillboard>(src);
+            a.Sort((a, b) => a.Mode.Adds() != b.Mode.Adds() ? (a.Mode.Adds() ? 1 : -1)
+                : a.Mode != b.Mode ? a.Mode.CompareTo(b.Mode)
+                : a.Texture != b.Texture ? a.Texture.CompareTo(b.Texture)
+                : a.AlphaFrom != b.AlphaFrom ? a.AlphaFrom.CompareTo(b.AlphaFrom)
+                : a.Sorted != b.Sorted ? a.Sorted.CompareTo(b.Sorted)
+                : a.Sorted ? Vector3.Dot(b.Position - cam, fwd).CompareTo(Vector3.Dot(a.Position - cam, fwd)) : 0);
+            int n = src.Count;
+            var ord = new int[n];
+            var mode = new byte[n]; var tex = new uint[n]; var alpha = new byte[n]; var sorted = new bool[n]; var depth = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                RetroBillboard b = src[i];
+                ord[i] = i; mode[i] = (byte)b.Mode; tex[i] = b.Texture; alpha[i] = b.AlphaFrom; sorted[i] = b.Sorted;
+                depth[i] = b.Sorted ? Vector3.Dot(b.Position - cam, fwd) : 0;
+            }
+            Comparison<int> cmp = (x, y) =>
+            {
+                var ma = (RetroBlend)mode[x];
+                var mb = (RetroBlend)mode[y];
+                return ma.Adds() != mb.Adds() ? (ma.Adds() ? 1 : -1)
+                    : ma != mb ? mode[x].CompareTo(mode[y])
+                    : tex[x] != tex[y] ? tex[x].CompareTo(tex[y])
+                    : alpha[x] != alpha[y] ? alpha[x].CompareTo(alpha[y])
+                    : sorted[x] != sorted[y] ? sorted[x].CompareTo(sorted[y])
+                    : sorted[x] ? depth[y].CompareTo(depth[x]) : 0;
+            };
+            ord.AsSpan().Sort(cmp);
+            for (int i = 0; i < n; i++) if (!a[i].Equals(src[ord[i]])) return false;
+            // ... and the packed key (CampaignRenderer.FxSortKey's copy, 2026-11-28): the same order
+            var key = new ulong[n];
+            var ord2 = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                ord2[i] = i;
+                RetroBlend m = (RetroBlend)mode[i];
+                key[i] = (m.Adds() ? 1UL << 49 : 0) | (ulong)mode[i] << 41 | (ulong)tex[i] << 9 | (ulong)alpha[i] << 1 | (sorted[i] ? 1UL : 0);
+            }
+            Comparison<int> cmp2 = (x, y) => key[x] != key[y] ? key[x].CompareTo(key[y]) : (key[x] & 1) != 0 ? depth[y].CompareTo(depth[x]) : 0;
+            ord2.AsSpan().Sort(cmp2);
+            for (int i = 0; i < n; i++) if (ord2[i] != ord[i]) return false;
+            return true;
         }
 
         static int _fails;
@@ -138,10 +305,12 @@ namespace MphRead
             Check(s.Vulnerability(EchoesSplinter.VDark) == 200 && s.Vulnerability(EchoesSplinter.VLight) == 50, "Dark 200, Light 50 (from the disc)");
 
             int hp0 = host.Player.Health;
-            float minY = spot.Value.Y, maxY = spot.Value.Y, closest = to.Length, flat = to.Xz.Length;
+            float minY = spot.Value.Y, maxY = spot.Value.Y, closest = to.Length, flat = to.Xz.Length, shoved = 0;
+            Vector3 stood = host.Player.Position;
             var clips = new List<string>();
             Steps(host, 60 * 15, () =>
             {
+                shoved = MathF.Max(shoved, (host.Player.Position.Xz - stood.Xz).Length);
                 minY = MathF.Min(minY, s.Position.Y);
                 maxY = MathF.Max(maxY, s.Position.Y);
                 closest = MathF.Min(closest, (host.Player.Position - s.Position).Length);
@@ -158,6 +327,8 @@ namespace MphRead
             Check(closest < 3, $"reached the player ({closest:0.00})");
             Check(flat > 0.3f, $"stopped at the player's side, not inside them ({flat:0.00} across)");
             Check(s.DamageDealt > 0 && host.Player.Health < hp0, $"hurt the player ({s.DamageDealt})");
+            // Echoes' lunge pushes nobody (its knockback power is 0; owner 11-28 "do the no push", after the code check)
+            Check(shoved < 0.05f, $"didn't shove the standing player ({shoved:0.000} moved)");
 
             Console.WriteLine("== damage");
             float hp = s.Hp;
@@ -169,6 +340,14 @@ namespace MphRead
             Check(s.Dying && s.Clip == EchoesSplinter.Death && Alive(scene, s), $"dead after {s.Hits} hits, plays {s.Clip}");
             Steps(host, 60 * 6);
             Check(!Alive(scene, s), "removed once the death clip ends");
+
+            // placed with the placer's default NEAR well out of its reach, it's there as the room runs (owner 11-28: "they
+            // should already be there and have agro")
+            Console.WriteLine("== placed");
+            var spawner = new PlacedRetroSpawner(31500, "MP2Splinter", cfg, spot.Value, 0, total: 1, limit: 1, count: 1, "near", radius: 1, scene);
+            scene.AddEntity(spawner);
+            Steps(host, 2);
+            Check(spawner.SpawnedCount == 1, $"NEAR radius 1 at {(spot.Value - start).Length:0.0} away: spawned {spawner.SpawnedCount} at once (1)");
             Console.WriteLine(_fails == 0 ? "== ALL OK" : $"== {_fails} FAILED");
         }
 
@@ -203,6 +382,98 @@ namespace MphRead
         static string PakArg(string[] args) => Arg(args, "pak") ?? "Metroid1.pak";
         static uint AncsArg(string[] args) => Arg(args, "ancs") is string a ? Convert.ToUInt32(a, 16) : 0xb46550b0u;
         static string Out(string[] args) => Arg(args, "out") ?? Path.Combine(Path.GetTempPath(), "splintertest");
+
+        // the Odin's dev run (CampaignActivity room UNIT2_LAND hardmode 1 startat -30,0.5,0.5,90) on the PC: the Hard Mode
+        // placements of data=<dir> (campaigns/hardmode, enemies), the landing movie skipped as the Odin's host does, the
+        // warp 60 steps on (CampaignDevStartAt), then each step timed. Prints the slow steps (over 3x the median) with the
+        // Splinters' state and clip changes and the methods JIT-compiled in them ("first run" code), and every state change
+        // from step 120 to 200 after the warp (the Odin's one 31 ms step lands ~2.75 s = ~165 steps after it)
+        static void Hitch(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction()) return;
+            string data = Arg(args, "data") ?? throw new ArgumentException("data=<dir with campaigns/hardmode and enemies>");
+            int after = int.Parse(Arg(args, "steps") ?? "400");
+            using var jit = new HitchJit();
+            RetroEnemies.Root = Path.Combine(data, "enemies");
+            EnemyPlacement.Install(Path.Combine(data, "campaigns", "hardmode"));
+            Scene.HostPlaysMovies = true;
+            Scene.HostPredecodeTextures = true;
+            RoomEntity.HostTransitionGc = false;
+            try
+            {
+                using CampaignHost host = CampaignHost.Start("UNIT2_LAND");
+                Scene scene = host.Scene;
+                var input = new CampaignInput();
+                int pre = 0, serial = 0;
+                while (pre < 60)
+                {
+                    if (scene.MoviePlaying && scene.HostMovieSerial != serial) { serial = scene.HostMovieSerial; scene.SkipMovie(); }
+                    host.Step(input);
+                    if (!scene.MoviePlaying) pre++;
+                }
+                var at = new Vector3(-30, 0.5f, 0.5f);
+                float yaw = MathHelper.DegreesToRadians(90);
+                host.Player.Teleport(at, new Vector3(MathF.Sin(yaw), 0, -MathF.Cos(yaw)), scene.GetNodeRefContaining(at));
+                host.Player.PrevPosition = at;
+                var last = new Dictionary<EnemyInstanceEntity, string>();
+                var log = new List<(int Step, double Ms, DateTime From, DateTime To, List<string> Changes)>();
+                for (int i = 0; i < after; i++)
+                {
+                    DateTime from = DateTime.UtcNow;
+                    long t = System.Diagnostics.Stopwatch.GetTimestamp();
+                    host.Step(input);
+                    double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+                    var changes = new List<string>();
+                    foreach (EnemyInstanceEntity e in scene.GetEnemyInstanceEntities())
+                    {
+                        string now = e is EchoesSplinter s ? $"{s.Brain.StateName}/{s.Clip}" : e.GetType().Name;
+                        if (!last.TryGetValue(e, out string? was) || was != now) changes.Add($"{e.GetType().Name}#{e.Id} {was ?? "(new)"} -> {now}");
+                        last[e] = now;
+                    }
+                    log.Add((i, ms, from, DateTime.UtcNow, changes));
+                }
+                System.Threading.Thread.Sleep(1500); // the runtime's events reach the listener in batches
+                double median = log.Select(l => l.Ms).OrderBy(x => x).ElementAt(log.Count / 2);
+                Console.WriteLine($"== {after} steps after the warp: median {median:0.00} ms, worst {log.Max(l => l.Ms):0.00} ms");
+                foreach (var l in log)
+                {
+                    bool slow = l.Ms > Math.Max(1, median * 3);
+                    if (!slow && !(l.Step >= 120 && l.Step <= 200 && l.Changes.Count > 0)) continue;
+                    Console.WriteLine($"  +{l.Step,4} ({l.Step / 60.0:0.00} s) {l.Ms,7:0.00} ms{(slow ? "  SLOW" : "")}");
+                    foreach (string c in l.Changes) Console.WriteLine($"        {c}");
+                    if (!slow) continue;
+                    List<string> methods;
+                    lock (jit.Methods) methods = jit.Methods.Where(m => m.Time >= l.From && m.Time <= l.To).Select(m => m.Method).ToList();
+                    Console.WriteLine($"        {methods.Count} methods JIT-compiled; by type:");
+                    foreach (var g in methods.GroupBy(m => m.Split("::")[0]).OrderByDescending(g => g.Count()).Take(15))
+                        Console.WriteLine($"          {g.Count(),4} {g.Key}: {String.Join(", ", g.Select(m => m.Split("::")[1]).Distinct().Take(8))}");
+                }
+            }
+            finally
+            {
+                Scene.HostPlaysMovies = false;
+                Scene.HostPredecodeTextures = false;
+                RoomEntity.HostTransitionGc = true;
+                EnemyPlacement.Install(null);
+            }
+        }
+
+        sealed class HitchJit : System.Diagnostics.Tracing.EventListener
+        {
+            public readonly List<(DateTime Time, string Method)> Methods = new();
+            protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource source)
+            {
+                if (source.Name == "Microsoft-Windows-DotNETRuntime")
+                    EnableEvents(source, System.Diagnostics.Tracing.EventLevel.Verbose, (System.Diagnostics.Tracing.EventKeywords)0x10);
+            }
+            protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs e)
+            {
+                if (e.EventName?.StartsWith("MethodLoadVerbose") != true || e.Payload == null || e.PayloadNames == null) return;
+                string ns = e.Payload[e.PayloadNames.IndexOf("MethodNamespace")]?.ToString() ?? "";
+                string name = e.Payload[e.PayloadNames.IndexOf("MethodName")]?.ToString() ?? "";
+                lock (Methods) Methods.Add((e.TimeStamp.ToUniversalTime(), ns + "::" + name));
+            }
+        }
 
         // the enemies kind's export of recipes/enemies/MP2Splinter.json from the disc, then its files checked
         static void Import(string[] args)

@@ -55,10 +55,11 @@ namespace MphRecomp.Frontend
                 uint entry = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(o));
                 if (entry == 0) break;
                 uint offset = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)entry));
-                ushort length = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan((int)entry + 8));
-                int end = Array.IndexOf(data, (byte)0, (int)offset, length);
+                // read to the terminator, not the entry's length (+8): in the game's own files the two agree, but fan
+                // translations write longer text than the length says (the 2008 PT-BR patch: 82 of 728 menu strings)
+                int end = Array.IndexOf(data, (byte)0, (int)offset);
                 // Latin-1 keeps each byte as one char, so the game's two-byte (0x80) sequences survive for the font
-                list.Add(Encoding.Latin1.GetString(data, (int)offset, (end == -1 ? length : end - (int)offset)));
+                list.Add(Encoding.Latin1.GetString(data, (int)offset, (end == -1 ? data.Length : end) - (int)offset));
             }
             return new MenuStrings(list);
         }

@@ -172,9 +172,7 @@ namespace MphRecomp.Frontend
             }
             FileCheck check = Check(json);
             if (check == FileCheck.Signed) return JsonSerializer.Deserialize<HunterLicense>(json)!;
-            // (not in the fixes-only release: a public build takes any file that reads, as before, until the owner has
-            // checked the signature; its saves are signed all the same, so the check finds a signed file when it comes)
-            if (RecompSettings.PublicBuild && check is FileCheck.Unsigned or FileCheck.Edited) return JsonSerializer.Deserialize<HunterLicense>(json)!;
+            // (every build checks the signature since 0.6.0-beta: the owner passed it, Beta 6 walk 6)
             if (check == FileCheck.Unsigned)
             {
                 if (!(TryReadText(path + ".bak", out string bak) && Check(bak) == FileCheck.Signed))

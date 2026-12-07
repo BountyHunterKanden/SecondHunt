@@ -92,7 +92,7 @@ namespace MphRecomp.Frontend
             if (MultiplayerMenu.IsSetupPage(page)) return Setup(modePage: page.Index == MultiplayerMenu.ModePage);
             if (MultiplayerMenu.IsCardPage(page)) return License();
             if (RecompMenus.IsReplaysPage(page)) return Replays();
-            if (RecompMenus.IsOnlinePage(page)) return Replays(); // ONLINE PLAY's pages: the same widened setup look (OnlineMenus.cs)
+            if (RecompMenus.IsOnlinePage(page)) return Replays(online: true); // ONLINE PLAY's pages: the same widened setup look (OnlineMenus.cs)
             if (RecompMenus.IsSectionMenuPage(page)) return Replays(); // CONTROLS' and SECOND HUNT SETTINGS' section pages (RecompMenus.Controls.cs)
             // the credits (6-12) and the ending's results (49 / 50) as one screen each (owner 2026-10-07, Reports R3 / R6)
             if (page.Index is >= GameEnding.CreditsPage and <= 12) return Credits();
@@ -246,16 +246,22 @@ namespace MphRecomp.Frontend
         // touch screen widened to x -60..316 (the CREATE OR JOIN panel stretched across it) in the middle at the setup
         // pages' touch scale, the back arrow and the record-replays setting in the bottom corners as HUNTER LICENSE's
         // footer. Kind Setup: the same backdrop over the whole canvas. Below its width it all shrinks to fit.
-        public static MenuLayout Replays()
+        public static MenuLayout Replays(bool online = false)
         {
             const float scale = 1.1f, margin = 4;
-            return new(LayoutKind.Setup, new[]
+            var regions = new List<LayoutRegion>
             {
                 // (back ends at y -164: the online 8-seat lobby's bottom-left TEAM box, centre y -158, stays with its card)
                 new LayoutRegion { Name = "back", X0 = 0, Y0 = -192, X1 = 64, Y1 = -164, AnchorX = 0, AnchorY = 1, PivotX = 0, PivotY = 1, OffsetX = 6, OffsetY = -4, Scale = 0.9f },
                 new LayoutRegion { Name = "corner", X0 = 330, Y0 = -200, X1 = 462, Y1 = -182, AnchorX = 1, AnchorY = 1, PivotX = 1, PivotY = 1, OffsetX = -6, OffsetY = -4, Scale = scale },
                 new LayoutRegion { Name = "rows", X0 = -60, Y0 = -188, X1 = 316, Y1 = -4, Scale = scale },
-            }, needWidth: 376 * scale + 2 * margin);
+            };
+            // ONLINE PLAY's hub: MAP LIST's button (frame x 238..312, y -185..-198) left of HUNTER HUB, placed exactly as the
+            // corner (the same origin x 462 / y -200, anchor, offset and scale; PivotX 2.32 = (462 - 230) / 100). Only
+            // below the rows (y < -188), where nothing else had a region, so no other item moves (9.3 L1 [60dd39ce])
+            if (online)
+                regions.Add(new LayoutRegion { Name = "corner-left", X0 = 230, Y0 = -200, X1 = 330, Y1 = -188, AnchorX = 1, AnchorY = 1, PivotX = 2.32f, PivotY = 1, OffsetX = -6, OffsetY = -4, Scale = scale });
+            return new(LayoutKind.Setup, regions.ToArray(), needWidth: 376 * scale + 2 * margin);
         }
 
         // IMPORT GAMES as five game cards (RecompMenus.ImportCards.cs; owner 2026-10-08, mockup B): the touch screen widened

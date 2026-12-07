@@ -86,6 +86,7 @@ public static class LogFormat
         ["MPHFrontend"] = ["menu"], ["MPHPause"] = ["menu"], ["MPHMenu"] = ["menu"],
         ["MPHSave"] = ["app", "save"], ["MPHUpdate"] = ["app", "update"], ["MPHCrash"] = ["app", "crash"], ["MPHLog"] = ["app"],
         ["MPHRun"] = ["app"], ["MPHDesktop"] = ["app"], ["MPHExtract"] = ["app", "import"], ["MPHMods"] = ["mods"],
+        ["MapMaker"] = ["editor"],
         ["MPHPlace"] = ["editor"], ["MPHPhoto"] = ["capture"], ["MPHMovie"] = ["capture", "sound"],
     };
 
@@ -158,7 +159,8 @@ public static class LogFormat
     static readonly string[] _key =
     {
         nameof(RecompSettings.FrameRate), nameof(RecompSettings.FpsLimit), nameof(RecompSettings.SmoothFrames),
-        nameof(RecompSettings.RenderScale), nameof(RecompSettings.HorizontalFov), nameof(RecompSettings.AimView),
+        nameof(RecompSettings.RenderScale), nameof(RecompSettings.SmoothTextures),
+        nameof(RecompSettings.HorizontalFov), nameof(RecompSettings.AimView),
         nameof(RecompSettings.PrimeHud), nameof(RecompSettings.Gyro), nameof(RecompSettings.PadLayout),
         nameof(RecompSettings.TouchControls), nameof(RecompSettings.RecordReplays), nameof(RecompSettings.PrepareReplays),
         nameof(RecompSettings.Speakers), nameof(RecompSettings.DeveloperMode),

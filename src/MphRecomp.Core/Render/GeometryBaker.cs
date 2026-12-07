@@ -22,7 +22,7 @@ namespace MphRecomp.Render
     {
         public const int StrideWorld = 11, StrideSkinned = 12;
 
-        public sealed class Batch { public int[]? Pixels; public int W, H; public bool Texgen; public bool Metallic; public bool Unlit; public bool Textured; public bool MultiTex; public int MatKind; public bool CombineSwap; public float LerpScale = 2f; public float ReflScale = 2f; public float UnlitScale = 1f; public float[]? ColB; public float[] Ambient = { 1f, 1f, 1f }; public int[]? IncandPixels; public int IncandW, IncandH; public int[]? SpecPixels; public int SpecW, SpecH; public int[]? ReflPixels; public int ReflW, ReflH; public bool AlphaCutout; public int[]? OpacityPixels; public int OpacityW, OpacityH; public bool Additive; public bool Translucent; public MphRecomp.Assets.GxMaterial? Gx; public float[]? GxAux; public int[]?[]? GxPixels; public int[]? GxW; public int[]? GxH; public int[]? GxTexGen; public bool Jiggle; public float JigTop, JigBot; public bool Skinned; public int Stride => Skinned ? StrideSkinned : StrideWorld; public readonly List<float> Verts = new(); }
+        public sealed class Batch { public int[]? Pixels; public int W, H; public bool Texgen; public bool Metallic; public bool Unlit; public bool Textured; public bool MultiTex; public int MatKind; public bool CombineSwap; public float LerpScale = 2f; public float ReflScale = 2f; public float UnlitScale = 1f; public float[]? ColB; public float[] Ambient = { 1f, 1f, 1f }; public int[]? IncandPixels; public int IncandW, IncandH; public int[]? SpecPixels; public int SpecW, SpecH; public int[]? ReflPixels; public int ReflW, ReflH; public bool AlphaCutout; public int[]? OpacityPixels; public int OpacityW, OpacityH; public bool Additive; public bool Translucent; public int MatAlpha = 31; /* the lowest material alpha (0-31) baked into it: the map maker draws elements with it */ public MphRecomp.Assets.GxMaterial? Gx; public float[]? GxAux; public int[]?[]? GxPixels; public int[]? GxW; public int[]? GxH; public int[]? GxTexGen; public bool Jiggle; public float JigTop, JigBot; public bool Skinned; public int Stride => Skinned ? StrideSkinned : StrideWorld; public readonly List<float> Verts = new(); }
 
         // x,y,z = bake-pose world position; lx,ly,lz = bone-local position (skinned); nx..nz = bake-pose
         // world normal (0 = none); lnx..lnz = normal in the vertex's own bone frame (skinned); bone = slot.
@@ -149,6 +149,7 @@ namespace MphRecomp.Render
                         }
                         byKey[key] = batch;
                     }
+                    batch.MatAlpha = Math.Min(batch.MatAlpha, mat.Alpha);
                     int tw = batch.W, th = batch.H;
 
                     outv = batch.Verts; // Push writes into this batch

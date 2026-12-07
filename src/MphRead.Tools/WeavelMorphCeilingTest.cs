@@ -25,10 +25,10 @@ namespace MphRead
         public static void Run(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
-            // "public": as a public build (the cap is gated off there until the owner has tested it), must behave like "off"
+            // "public": as a public build (the cap is on there too since 0.6.0-beta, owner 2026-12-07), must behave like "on"
             bool asPublic = Array.IndexOf(args, "public") >= 0;
             if (asPublic) MphRecomp.Config.RecompSettings.PublicBuild = true;
-            bool off = Array.IndexOf(args, "off") >= 0 || asPublic;
+            bool off = Array.IndexOf(args, "off") >= 0;
             bool trace = Array.IndexOf(args, "trace") >= 0;
             int traceSteps = int.TryParse(Environment.GetEnvironmentVariable("WEAVELMORPH_TRACEN"), out int tn) ? tn : 12;
             string room = Environment.GetEnvironmentVariable("WEAVELMORPH_ROOM") ?? "MP9 CRYOCHASM";
@@ -40,7 +40,7 @@ namespace MphRead
             }
             float floorY = float.TryParse(Environment.GetEnvironmentVariable("WEAVELMORPH_Y"), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out float fy) ? fy : 33.981f;
-            MphRecomp.Arenas.EchoesMovement.CeilingPushCap = !off || asPublic; // (applied on each room load; a public build has it off too)
+            MphRecomp.Arenas.EchoesMovement.CeilingPushCap = !off; // (applied on each room load, public builds too)
             var moves = new System.Numerics.Vector2[9];
             for (int i = 0; i < 8; i++) moves[i + 1] = new System.Numerics.Vector2(MathF.Round(MathF.Sin(i * MathF.PI / 4)), MathF.Round(MathF.Cos(i * MathF.PI / 4)));
             int spots = 0, runs = 0, falls = 0, lifted = 0, ledges = 0, hops = 0;

@@ -14,7 +14,33 @@ namespace MphRead.Entities
         private const float _score8RowSpace = 16;
         private const float _score8TeamLineSpace = 14;
 
+        // recomp (2026-12-06, owner's screenshot of 4 teams of 2: the board ran off the top and bottom of the screen and its
+        // first rows sat under the clock): three or four 14 px team lines don't fit with 8 rows, so then the team lines
+        // close up to 10 px (8 px text), and the rows to 15 px (the 15 px rank boxes just meet) only if that's still too
+        // tall. The tallest board (8 seats, 4 teams, GAME OVER) is 186 px; the live one (16 + 10) keeps its first rank
+        // box under the clock. Two teams, or none, are as before.
+        private const float _score8MaxHeight = 186;
+
         private float GetScoreboardHeight8()
+        {
+            (float rowSpace, float teamSpace) = Scoreboard8Spacing();
+            return Scoreboard8Height(rowSpace, teamSpace);
+        }
+
+        private (float Row, float Team) Scoreboard8Spacing()
+        {
+            if (Scoreboard8Height(_score8RowSpace, _score8TeamLineSpace) <= _score8MaxHeight)
+            {
+                return (_score8RowSpace, _score8TeamLineSpace);
+            }
+            if (Scoreboard8Height(_score8RowSpace, 10) <= _score8MaxHeight)
+            {
+                return (_score8RowSpace, 10);
+            }
+            return (15, 10);
+        }
+
+        private float Scoreboard8Height(float rowSpace, float teamSpace)
         {
             float height = _scoreStartSpace;
             if (GameState.MatchState == MatchState.Ending)
@@ -32,10 +58,10 @@ namespace MphRead.Entities
                 // (no -_scoreTeamHeaderSpace before the 2nd team: the game's rows have room for it, these lines don't)
                 if (GameState.Teams && player.TeamIndex != curTeam)
                 {
-                    height += _score8TeamLineSpace;
+                    height += teamSpace;
                     curTeam = player.TeamIndex;
                 }
-                height += _score8RowSpace;
+                height += rowSpace;
             }
             return height;
         }
@@ -63,7 +89,8 @@ namespace MphRead.Entities
         private void DrawScoreboard8()
         {
             GameMode mode = GameState.Mode;
-            float posY = 96 - GetScoreboardHeight8() / 2; // centred on the screen
+            (float rowSpace, float teamSpace) = Scoreboard8Spacing(); // recomp: 3-4 teams close up (above)
+            float posY = 96 - Scoreboard8Height(rowSpace, teamSpace) / 2; // centred on the screen
             if (GameState.MatchState == MatchState.Ending)
             {
                 string text = Strings.GetHudMessage(219); // GAME OVER
@@ -112,14 +139,14 @@ namespace MphRead.Entities
                 if (GameState.Teams && player.TeamIndex != curTeam)
                 {
                     curTeam = player.TeamIndex;
-                    var teamColor = new ColorRgba(player.Team == Team.Orange ? 0x23Fu : 0x2BEAu);
+                    var teamColor = new ColorRgba(Metadata.TeamHudColor(player.TeamIndex)); // recomp: 4 teams
                     float teamY = posY + 1;
                     DrawText2D(46, teamY, Align.Center, 0, $"{teamText} {curTeam + 1}", teamColor, fontSpacing: 8);
                     DrawText2D(160, teamY, Align.Center, 0, Scoreboard8Value1(mode, GameState.TeamTime[curTeam],
                         GameState.TeamPoints[curTeam]), teamColor, fontSpacing: 8);
                     DrawText2D(value2X, teamY, Align.Center, 0, Scoreboard8Value2(mode, GameState.TeamDeaths[curTeam],
                         GameState.TeamKills[curTeam]), teamColor, fontSpacing: 8);
-                    posY += _score8TeamLineSpace;
+                    posY += teamSpace;
                 }
                 string value1 = Scoreboard8Value1(mode, GameState.Time[slot], GameState.Points[slot]);
                 string value2 = Scoreboard8Value2(mode, GameState.Deaths[slot], GameState.Kills[slot]);
@@ -143,7 +170,7 @@ namespace MphRead.Entities
                 DrawText2D(160, posY + 4, Align.Center, 0, value1, color, fontSpacing: 8);
                 DrawText2D(value2X, posY + 4, Align.Center, 0, value2, color, fontSpacing: 8);
                 DrawScoreboardPing(slot, ScoreboardPingRight, posY + 4, pingBarsX); // recomp: online (PlayerScoreboardPing.cs)
-                posY += _score8RowSpace;
+                posY += rowSpace;
             }
         }
     }

@@ -87,7 +87,7 @@ namespace MphRecomp.Frontend
             if (botBoxes) HunterDisc(seat, Mx(cx + BotCard(true).X), My(cy + BotCard(true).Y), Mw(BotCard(true).D), tag);
             else HunterDisc(seat, Mx(cx + 20), My(cy + 16), Mw(120), tag);
             string name = seat.Card != null ? StreamerPrivacy.Display(seat.Card.Name, seat.Card.Tag) : StreamerPrivacy.Name(seat.Player?.Nickname ?? "", seat.Kind == SeatKind.You);
-            TextS(Fit(name.ToLowerInvariant(), 15), Mx(cx + tx), My(cy + 18), 0, White, tag, SizeM);
+            TextS(FitWidth(name, Mw(460 - tx), SizeM), Mx(cx + tx), My(cy + 18), 0, White, tag, SizeM);
             string what = seat.Player != null ? HunterWord(seat.Player) : "";
             if (seat.Host) what += (what.Length > 0 ? "   " : "") + "host";
             if (choosing) TextS("choosing a hunter...", Mx(cx + tx), My(cy + 64), 0, Cyan, tag, SizeX);

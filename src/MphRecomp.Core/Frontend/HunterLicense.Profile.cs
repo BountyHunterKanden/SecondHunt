@@ -118,6 +118,8 @@ namespace MphRecomp.Frontend
                 return $"profile: merged an unsigned or edited license: name and unlocks only (name {Name})";
             }
             int pointsBefore = RankPoints, matchesBefore = Matches;
+            ServerNumbers mineOnline = OnlineNumbers(); // (server 0.13.1: before the counters are summed; HunterLicense.ServerRank.cs)
+            List<PendingRank> minePending = (UnsentRank ?? new()).ToList();
             // every device's share: ours, the ones we knew of, the incoming one's and the ones it knew of; each the larger
             Dictionary<string, Dictionary<string, double>> shares = new();
             void Take(string device, Dictionary<string, double> share)
@@ -156,6 +158,7 @@ namespace MphRecomp.Frontend
             WifiBestKillStreak = Math.Max(WifiBestKillStreak, other.WifiBestKillStreak);
             WirelessBestWinStreak = Math.Max(WirelessBestWinStreak, other.WirelessBestWinStreak);
             WirelessBestKillStreak = Math.Max(WirelessBestKillStreak, other.WirelessBestKillStreak);
+            MergeServerRank(other, mineOnline, minePending); // (server 0.13.1: the newer server copy's plus both sides' changes, HunterLicense.ServerRank.cs)
             Arenas |= other.Arenas;
             Hunters |= other.Hunters;
             BeatGame |= other.BeatGame;

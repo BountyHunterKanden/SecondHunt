@@ -38,13 +38,22 @@ internal sealed partial class CampaignRenderer
         if (CampaignSylux)
         {
             var sylux = new MatchSettings { Mode = GameMode.SinglePlayer, LocalSeat = 0, PirateBlaster = false };
-            sylux.Players.Add(new MatchPlayer { Hunter = _hunter, Skin = CampaignSyluxSkin });
+            sylux.Players.Add(new MatchPlayer { Hunter = _hunter, Skin = CampaignSyluxSkin, ColourPick = _colour });
             return sylux;
         }
         if (_character == null || _hunter != Characters.Trooper.Base
-            || !string.Equals(_character, Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase)) return null;
+            || !string.Equals(_character, Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            // a file in another colour (the file select's colour box, 12-03): the hunter's own seat, so the 5th-8th's sets
+            // go on MPH's model (HunterColours) and the seat's variant is known (Samus's suit: DrawSuit). Her skin stays
+            // null: the campaign's own suit (_suit) draws her, not a seat skin
+            if (_colour <= 0 || _character != null) return null;
+            var plain = new MatchSettings { Mode = GameMode.SinglePlayer, LocalSeat = 0, PirateBlaster = false };
+            plain.Players.Add(new MatchPlayer { Hunter = _hunter, ColourPick = _colour });
+            return plain;
+        }
         var settings = new MatchSettings { Mode = GameMode.SinglePlayer, LocalSeat = 0, PirateBlaster = false };
-        settings.Players.Add(new MatchPlayer { Hunter = _hunter, Character = _character, Skin = _characterSkin });
+        settings.Players.Add(new MatchPlayer { Hunter = _hunter, Character = _character, Skin = _characterSkin, ColourPick = _colour });
         return settings;
     }
 
@@ -53,7 +62,13 @@ internal sealed partial class CampaignRenderer
         // the adventure has no match: a one-seat stand-in when its player is an app character (the Trooper), for the
         // body, arm cannon and drone draws only (never kept as _matchSettings)
         MatchSettings? settings = _matchSettings ?? CampaignCharacterSeat();
-        if (settings == null) return;
+        if (settings == null)
+        {
+            // a campaign file in its default colour: the 5th-8th sets still go on its models, so the pause menu's FILE
+            // COLOUR can change to one of them in play (ChangeColour; owner 2026-12-03). Not a First Hunt level (its own models)
+            if (_matchSettings == null && _fhLevel == null) HunterColours.Install();
+            return;
+        }
         // the 5th-8th seat with the same hunter: four more colours on MPH's models as they load (HunterColours.cs)
         HunterColours.Install();
         // no-import look-alikes (D5, MphRecomp.Core LookAlikes.cs): their palette sets go on MPH's models as they load, worn
@@ -147,6 +162,11 @@ internal sealed partial class CampaignRenderer
         {
             if (_seatLook[i] != LookAlikes.Look.None) wanted.Add((_seatLook[i], _seatVariant[i]));
         }
+        // (a campaign seat's look in every file colour: FILE COLOUR changes it in play, ChangeColour)
+        if (_matchSettings == null && _seatLook[0] != LookAlikes.Look.None)
+        {
+            for (int c = 0; c < LookAlikes.Colours; c++) wanted.Add((_seatLook[0], ColourVariant(c)));
+        }
         if (wanted.Count > 0) LookAlikes.Register(wanted);
         // her morph ball's paint; dev: --es dsball original = her previous ball paint (blue lines B), to compare with her
         // 10-28 repaint (owner 10-28). Her body and ball are built with the skin loads (LoadStandin)
@@ -154,6 +174,7 @@ internal sealed partial class CampaignRenderer
         // and she floats on Samus's rig the way her Echoes / Corruption bodies do (PlayerHostFloat.cs); dev: --es dsfloat off,
         // --es dsfloat hover = the feet riding the bob clear of the floor (default: held, toes just into it, as Corruption)
         _floatOff = !MphRecomp.Config.RecompSettings.PublicBuild && args.Get("dsfloat") == "off";
+        _trooperStandinOff = !MphRecomp.Config.RecompSettings.PublicBuild && args.Get("trooperstandin") == "0"; // (MatchTrooperStandin.cs)
         PlayerEntity.HostFloatFeetPinned = MphRecomp.Config.RecompSettings.PublicBuild || args.Get("dsfloat") != "hover";
         ConfigureDrones(settings); // the Scout Drone's own body (MatchDrones.cs)
         ConfigureArmCannon(args); // the main player's first-person arm cannon (MatchArmCannon.cs)
@@ -209,6 +230,48 @@ internal sealed partial class CampaignRenderer
             new Vector4(c.Ref.Main, c.Ref.Second, c.Ref.Grey, c.Ref.Greys),
             new Vector4(c.Chest.R, c.Chest.G, c.Chest.B, c.Chest.Hue));
     }
+    // the campaign's own suit (_suit, RECOMP SETTINGS' suit) in the file's colour (the file select's colour box, 12-03):
+    // SuitColours' set for the colour's variant, as SuitTint gives a match seat in that colour; none in the default colour
+    // a file colour (0-7, the lobby's) as its variant: First-Fourth, then Fifth-Eighth (LookAlikes.VariantFor)
+    static LookAlikes.Variant ColourVariant(int colour) => colour < 4 ? (LookAlikes.Variant)colour : (LookAlikes.Variant)(colour + 2);
+
+    // the campaign file's colour now (the pause menu's FILE COLOUR row; null outside a campaign file)
+    public int? FileColour() => _matchSettings == null && _fhLevel == null ? _colour : null;
+
+    // ... and who that file plays, for HUNTER COLOUR's colour box (owner 2026-12-07 #14: "the picker like it was")
+    public (Hunter Hunter, string? Character, string? Skin)? FileWho() => FileColour() == null ? null : (_hunter, _character, _characterSkin);
+
+    // the pause menu's FILE COLOUR (owner 2026-12-03 "can the user adjust color or skin at at any time? just not hunter?"):
+    // the file's colour changed in play: MPH's palette (Recolor), the seat's variant (the 5th-8th sets, Trooper / Sylux /
+    // look-alike tints: SetSkinHooks and the body tints read it every frame), the HD suit's tint (DrawSuit), and the file
+    public void ChangeColour(int colour)
+    {
+        int c = Math.Clamp(colour, 0, LookAlikes.Colours - 1);
+        if (c == _colour || FileColour() == null) return;
+        _colour = c;
+        if (_host?.Player is PlayerEntity p) p.Recolor = CampaignRecolor;
+        if (!_seatDevVariant[0]) _seatVariant[0] = ColourVariant(c);
+        Log.Info("MPHCampaign", $"file colour: now colour {c + 1}"); // (written to the file on resume: SaveColour)
+    }
+
+    void TintCampaignSuit(CampaignSuit suit)
+    {
+        LookAlikes.Variant v = ColourVariant(_colour);
+        if (_colour > 0 && SuitColours.IsSuit(suit.Id) && SuitColours.For(suit.Id, v) is { } c)
+        {
+            suit.SeatTint = new Vector4(c.Tint.R, c.Tint.G, c.Tint.B, c.Tint.W);
+            suit.SeatTint2 = new Vector4(c.Second.R, c.Second.G, c.Second.B, 0);
+            suit.SeatTint3 = new Vector4(c.Lights.R, c.Lights.G, c.Lights.B, c.Lights.ChestRef);
+            suit.SeatHue = new Vector4(c.Hue.Main, c.Hue.Second, c.Hue.Third, c.Hue.Lights);
+            suit.SeatRef = new Vector4(c.Ref.Main, c.Ref.Second, c.Ref.Grey, c.Ref.Greys);
+            suit.SeatChest = new Vector4(c.Chest.R, c.Chest.G, c.Chest.B, c.Chest.Hue);
+        }
+        else
+        {
+            suit.SeatTint = suit.SeatTint2 = Vector4.Zero;
+        }
+    }
+
     readonly string?[] _seatName = new string?[16]; // D7: the picked character's name (target health bar, RESULTS)
 
     // the Trooper's barrier in his skin's colour: the ForceField model's palettes (Metadata.DoorPalettes: door type -> palette)
@@ -247,6 +310,7 @@ internal sealed partial class CampaignRenderer
     void StartSkinLoads()
     {
         LoadStandin();
+        StartTrooperStandinLoads(HdRoot, BodiesRoot); // Limoki's no-import Trooper (MatchTrooperStandin.cs)
         // the host-drawn bodies' ice reference (SuitIce.Reference: the reference body posed, read on this thread) now too,
         // not at a skinned seat's first freeze; their fits then run on workers
         if (Array.Exists(_seatSkin, id => id != null))
@@ -359,13 +423,15 @@ internal sealed partial class CampaignRenderer
         if (done != null) foreach (string id in done) _bodyLoads.Remove(id);
     }
 
-    // the seat's native body (its skin's bodies/ folder), or null
+    // the seat's native body (its skin's bodies/ folder; a Trooper seat without one: Limoki's stand-in,
+    // MatchTrooperStandin.cs), or null
     CampaignRetroBody? BodyOf(PlayerEntity p)
     {
         int i = p.SlotIndex;
-        if (i < 0 || i >= _seatSkin.Length || _seatSkin[i] is not string id) return null;
+        if (i < 0 || i >= _seatSkin.Length) return null;
         if (p.IsMainPlayer && SuitShown) return null;
-        return _bodies.TryGetValue(id, out CampaignRetroBody? b) && !b.Failed ? b : null;
+        if (_seatSkin[i] is string id && _bodies.TryGetValue(id, out CampaignRetroBody? b) && !b.Failed) return b;
+        return TrooperStandinOf(i);
     }
 
     CampaignSuit? SkinOf(PlayerEntity p)
@@ -385,6 +451,8 @@ internal sealed partial class CampaignRenderer
             if (p == null) continue;
             CampaignSuit? s = on ? SkinOf(p) : null;
             bool body = s?.HasBody == true || on && BodyOf(p) != null;
+            // (Limoki's no-import Trooper stands in for the body only: the seat keeps its look-alike ball, gun and drone)
+            bool standinBody = on && s?.HasBody != true && IsTrooperStandin(BodyOf(p));
             if (p.SlotIndex >= 0 && p.SlotIndex < _seatShieldRecolor.Length) p.HostShieldRecolor = _seatShieldRecolor[p.SlotIndex];
             p.HostOwnBiped = body;
             // its HD suit falls on the DEATH look's ragdoll (CampaignSuit.RagdollPose) when it rides this hunter's DS rig; a
@@ -393,7 +461,7 @@ internal sealed partial class CampaignRenderer
             CampaignRetroBody? nb = on ? BodyOf(p) : null;
             p.HostOwnRagdoll = nb != null ? nb.Clips.Ragdoll != null : s?.HasBody == true && s.BodyRig == p.Hunter;
             // MphRead's own body / ball in the seat's look-alike colours (only where the skin's own aren't drawn)
-            LookAlikes.Look look = s == null && !body && p.SlotIndex >= 0 && p.SlotIndex < _seatLook.Length ? _seatLook[p.SlotIndex] : LookAlikes.Look.None;
+            LookAlikes.Look look = s == null && (!body || standinBody) && p.SlotIndex >= 0 && p.SlotIndex < _seatLook.Length ? _seatLook[p.SlotIndex] : LookAlikes.Look.None;
             LookAlikes.Variant variant = p.SlotIndex >= 0 && p.SlotIndex < _seatVariant.Length ? _seatVariant[p.SlotIndex] : LookAlikes.Variant.First;
             int phase = LookAlikes.ShimmerPhase(_frame, p.SlotIndex);
             p.HostLookRecolor = LookAlikes.RecolorFor(look, variant, Metadata.HunterModels[p.Hunter][0], phase);
@@ -416,12 +484,14 @@ internal sealed partial class CampaignRenderer
             p.HostDroneLookRecolor = p.SlotIndex >= 0 && p.SlotIndex < _seatLook.Length
                 ? LookAlikes.RecolorFor(_seatLook[p.SlotIndex], variant, Metadata.EnemyModelNames[23]) : -1; // the Psycho Bit stand-in (drawn only without the drone's body)
             // the 5th-8th seat with the same hunter (no character look): HunterColours' sets on its body, alt, gun and bombs
-            int copy = LookAlikes.NewCopy(variant);
-            bool hunterCopy = copy >= 0 && p.SlotIndex >= 0 && p.SlotIndex < _seatKind.Length && _seatKind[p.SlotIndex] == LookAlikes.Look.None;
+            // (and the 3rd/4th team, blue / purple: HunterColours' team sets the same way, 2026-12-03)
+            int copy = LookAlikes.NewCopy(variant), teamSet = LookAlikes.NewTeam(variant);
+            bool hunterCopy = (copy >= 0 || teamSet >= 0) && p.SlotIndex >= 0 && p.SlotIndex < _seatKind.Length && _seatKind[p.SlotIndex] == LookAlikes.Look.None;
+            int CopyRecolor(string model) => teamSet >= 0 ? HunterColours.TeamRecolorFor(model, teamSet) : HunterColours.RecolorFor(model, copy);
             if (hunterCopy)
             {
-                p.HostLookRecolor = HunterColours.RecolorFor(Metadata.HunterModels[p.Hunter][0], copy);
-                p.HostGunLookRecolor = HunterColours.RecolorFor(Metadata.HunterModels[p.Hunter][3], copy);
+                p.HostLookRecolor = CopyRecolor(Metadata.HunterModels[p.Hunter][0]);
+                p.HostGunLookRecolor = CopyRecolor(Metadata.HunterModels[p.Hunter][3]);
             }
             // a dev picture's 1st-4th / team variant on a vanilla body: MPH's pal_01-04 / team palette (a real match gets it
             // from the seat's Recolor, which --lookvariant leaves at the seat order's; the 1st too, owner 11-09: a 1st in
@@ -439,9 +509,10 @@ internal sealed partial class CampaignRenderer
                 int ball = HunterColours.SamusBallFor(Metadata.HunterModels[Hunter.Samus][0], p.HostLookRecolor >= 0 ? p.HostLookRecolor : p.Recolor);
                 if (ball >= 0) p.HostLookRecolor = ball;
             }
-            p.HostBombLookRecolor = hunterCopy && p.Hunter == Hunter.Kanden ? HunterColours.RecolorFor("KandenAlt_TailBomb", copy) : -1;
-            p.HostSyluxTrailRecolor = hunterCopy && p.Hunter == Hunter.Sylux ? HunterColours.RecolorFor(HunterColours.TrailModel, copy) : -1;
-            p.HostSyluxBombColor = hunterCopy && p.Hunter == Hunter.Sylux && HunterColours.SyluxBombColor(copy) is var sc
+            p.HostBombLookRecolor = hunterCopy && p.Hunter == Hunter.Kanden ? CopyRecolor("KandenAlt_TailBomb") : -1;
+            p.HostSyluxTrailRecolor = hunterCopy && p.Hunter == Hunter.Sylux ? CopyRecolor(HunterColours.TrailModel) : -1;
+            p.HostSyluxBombColor = hunterCopy && p.Hunter == Hunter.Sylux
+                && (teamSet >= 0 ? HunterColours.TeamBombColor(teamSet) : HunterColours.SyluxBombColor(copy)) is var sc
                 ? new Vector3(sc.R, sc.G, sc.B) : null;
             p.HostCharacterName = p.SlotIndex >= 0 && p.SlotIndex < _seatName.Length ? _seatName[p.SlotIndex] : null;
             p.HostPortrait = SeatPortrait(p);
@@ -517,6 +588,7 @@ internal sealed partial class CampaignRenderer
         PlaceBlasterFx(scene, pass); // the Pirate Blaster bolts' halos placed with their trails (CampaignRenderer.BlasterFx.cs)
         DrawPrime1Fx(scene, pass); // Prime 1 rooms' snow (CampaignRenderer.Prime1Fx.cs)
         DrawHolidaySnow(scene, pass); // HOLIDAY MODE's falling snow (CampaignRenderer.HolidaySnow.cs)
+        DrawBotPaths(scene, pass); // the placer's Bot paths view, dev builds (PickupPlacer.BotPaths.cs)
         DrawDroneFx(scene, pass); // the Scout Drone's Prime 1 effects (CampaignRenderer.DroneFx.cs)
         DrawBlasterFx(scene, pass); // the Pirate Blaster shots' swooshes (CampaignRenderer.BlasterFx.cs)
         DrawTurretFx(scene, pass); // the turret slot's Echoes arcs (CampaignRenderer.TurretFx.cs)
@@ -531,10 +603,14 @@ internal sealed partial class CampaignRenderer
         DrawSpiderFx(scene, pass); // the spider ball's bolt to the track (CampaignRenderer.SpiderFx.cs)
         DrawDroneFallback(scene, pass); // ... or the fallbacks without the import (CampaignRenderer.DroneFallback.cs)
         DrawLookAlikeFx(scene, pass); // Dark Samus look-alike's phazon glow (CampaignRenderer.LookAlikeFx.cs)
-        DrawRetroEnemies(scene, pass); // imported Retro enemies Hard Mode placed (MatchRetroEnemies.cs)
+        bool enemies = DrawRetroEnemies(scene, pass); // imported Retro enemies Hard Mode placed (MatchRetroEnemies.cs)
         DrawLockjawFx(scene, pass); // Beyond Sylux's Lockjaw orb (CampaignRenderer.LockjawFx.cs)
-        if (_skins.Count == 0 && _bodies.Count == 0 || _host == null || scene != _host.Scene) return;
-        bool drew = false;
+        if (_skins.Count == 0 && _bodies.Count == 0 || _host == null || scene != _host.Scene)
+        {
+            if (enemies) RestoreMphGl();
+            return;
+        }
+        bool drew = enemies; // (an enemy's body needs MphRead's state back too)
         foreach (PlayerEntity p in PlayerEntity.Players)
         {
             if (p == null) continue;
@@ -614,8 +690,12 @@ internal sealed partial class CampaignRenderer
                 if (drone != null) drone.DdTex = 0;
             }
         }
-        if (!drew) return;
-        // MphRead's own drawing state back, as DrawSuit leaves it
+        if (drew) RestoreMphGl();
+    }
+
+    // MphRead's own drawing state back, as DrawSuit leaves it
+    void RestoreMphGl()
+    {
         GLES30.GlUseProgram(_program);
         GLES30.GlBindVertexArray(0);
         GLES30.GlActiveTexture(GLES30.GlTexture0);

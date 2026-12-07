@@ -183,8 +183,82 @@ namespace SecondHunt.Server
         }
 
         // (under _gamesLock) may a new game with this info be served here
-        private bool CanServe(GameInfo info) => _servedVersion != null && !Draining && info.Version == _servedVersion
-            && (!info.ExtraArena || _servedArenas?.Contains(info.Arena) == true) && info.Mods == GameInfo.NoMods && _games.Values.Count(g => g.MatchHost != null) < Served.MaxMatches;
+        private bool CanServe(GameInfo info) => WhyNotServed(info) == null;
+
+        // 9.3 S1: the match host takes custom maps (SHMAP_ tokens) from the lobby's owner (its --arenas says "SHMAP_*")
+        public const string CustomMapsMark = MapBlockNames.TokenPrefix + "*";
+        private bool ServesCustomMaps => _servedArenas?.Contains(CustomMapsMark) == true;
+        // 0.13.0 (9.3 L1): and reads listed maps from --map-store ("SHMAP_*store"; an older one would refuse the option)
+        public const string MapStoreMark = MapBlockNames.TokenPrefix + "*store";
+        private bool ServesMapStore => _servedArenas?.Contains(MapStoreMark) == true;
+
+        // (under _gamesLock) why a new game with this info can't be served here, for the log's "player-hosted (...)" lines
+        // (0.11.2); null = it can
+        private string? WhyNotServed(GameInfo info)
+        {
+            if (_servedVersion == null)
+            {
+                return "served games are off";
+            }
+            if (Draining)
+            {
+                return "the server is draining";
+            }
+            if (info.Version != _servedVersion)
+            {
+                return $"game version {info.Version}, the match host is {_servedVersion}";
+            }
+            if (MapBlockNames.IsToken(info.Arena))
+            {
+                // (0.12.0, docs/MAP_EDITOR.md 9.3 S1: a custom map's match host fetches the file from the lobby's owner;
+                // only a match host that says it can, by "SHMAP_*" in its --arenas)
+                if (!ServesCustomMaps)
+                {
+                    return "custom maps aren't served by this match host";
+                }
+            }
+            else if (info.ExtraArena && _servedArenas?.Contains(info.Arena) != true)
+            {
+                return $"arena {info.Arena} isn't on the server";
+            }
+            if (info.Mods != GameInfo.NoMods)
+            {
+                return "mods on";
+            }
+            int served = _games.Values.Count(g => g.MatchHost != null);
+            return served >= Served.MaxMatches ? $"full: {served}/{Served.MaxMatches} served" : null;
+        }
+
+        // An out-of-date app must update to play online (server 0.11.1, owner 2026-11-23: "i just want them to have to update
+        // instead of use fallback"): a host_game, join_game or find_start whose game version (OnlineMatch.VersionKey,
+        // "<romKey>/<sim>") has an older sim number than the match host's is refused, so old apps can't play each other
+        // phone-hosted any more. The sim number is the app's own (ReplayFile.CurrentSimVersion, the same on every ROM), so
+        // it's compared whatever the romKey: an EU ROM on an old app is just as old. A newer one (a dev build ahead of the
+        // server) still plays phone-hosted, a version that doesn't parse isn't judged, and a hub without a match host
+        // (_servedVersion null) checks nothing. Old apps show the text after "couldn't create the game." / "couldn't search."
+        public const string OutdatedCode = "old_version";
+        public const string OutdatedText = "your game is out of date: update Second Hunt to the newest version to play online.";
+
+        // (under _gamesLock or not: _servedVersion is set once at start) what = the request, for the log (0.11.4: every
+        // refusal is logged, "host_game from <code>: refused, out of date (...)", so they can be counted; owner 2026-11-28)
+        private void CheckUpToDate(string? version, string me, string what)
+        {
+            if (IsOutdated(version))
+            {
+                Console.WriteLine($"{what} from {me}: refused, out of date ({version}; the match host is {_servedVersion})");
+                throw new OnlineException(OutdatedCode, OutdatedText);
+            }
+        }
+
+        public bool IsOutdated(string? version) => SimOf(_servedVersion) is int served && SimOf(version) is int mine && mine < served;
+
+        // the sim number after the last '/' of a game version ("MPH USA/22" -> 22), null = none
+        public static int? SimOf(string? version)
+        {
+            int slash = version?.LastIndexOf('/') ?? -1;
+            return slash >= 0 && int.TryParse(version!.AsSpan(slash + 1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int sim) ? sim : null;
+        }
 
         // (under _gamesLock) the match host for this game on relay slot 0 (null = it didn't start: the game isn't served)
         private MatchHostProcess? StartMatchHost(Game g, Relay.Member slot0, int ownerSlot, IEnumerable<string>? extra = null)
@@ -207,6 +281,19 @@ namespace SecondHunt.Server
             {
                 psi.ArgumentList.Add("--mailbox");
                 psi.ArgumentList.Add(DropDir);
+            }
+            if (ServesCustomMaps && BlockedMapsFile.Length > 0)
+            {
+                // (9.3 S1: the takedown list, which the match host checks a custom map's file against; an older match host
+                // doesn't know the option, and never says it serves custom maps)
+                psi.ArgumentList.Add("--blocked-maps");
+                psi.ArgumentList.Add(Path.GetFullPath(BlockedMapsFile));
+            }
+            if (ServesMapStore && MapDir.Length > 0)
+            {
+                // (0.13.0, 9.3 L1: a map on our list comes from the server's own store, not the owner's device)
+                psi.ArgumentList.Add("--map-store");
+                psi.ArgumentList.Add(Path.GetFullPath(MapDir));
             }
             foreach (string a in (extra ?? []).Concat(Served.NetcodeArgs()).Concat(Served.Extra))
             {
@@ -443,7 +530,7 @@ namespace SecondHunt.Server
                 {
                     rows.Add(new ResultRow
                     {
-                        Code = code, Place = Math.Clamp(x.Place, 0, MatchResultReq.MaxRows - 1), Team = line.Teams && x.Team is 0 or 1 ? x.Team : -1,
+                        Code = code, Place = Math.Clamp(x.Place, 0, MatchResultReq.MaxRows - 1), Team = line.Teams && x.Team is >= 0 and <= 3 ? x.Team : -1, // (teams 0-3: issue 18, 12-03)
                         Stats = x.Stats,
                     });
                 }

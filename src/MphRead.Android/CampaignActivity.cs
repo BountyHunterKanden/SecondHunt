@@ -217,12 +217,14 @@ public class CampaignActivity : Activity
     protected override void OnPause()
     {
         base.OnPause(); _view.OnPause(); _renderer.PauseAudio(); _renderer.Pad.Clear(); MphRecomp.Frontend.FrontendSession.CloudFlush("app paused");
+        _refresh?.Stop(); _refresh = null;
         // leaving for good: the game's scene goes now, with its GL thread paused, not in OnDestroy, which Android runs
         // after the menus are back (owner 11-21: the arena background loaded under the match's teardown, its sound
         // shut down under it, and Samus showed). The next activity's OnResume waits for this
         if (IsFinishing) _renderer.Shutdown();
     }
-    protected override void OnResume() { base.OnResume(); _view.OnResume(); _renderer.ResumeAudio(); }
+    protected override void OnResume() { base.OnResume(); _view.OnResume(); _renderer.ResumeAudio(); _refresh?.Stop(); _refresh = DisplayRefresh.Ask(this, askMode: !BuildFlags.Public); } // (public: no mode ask, as 0.5.3 (issue 13 paused); the refresh read for the paced clock, owner 12-06)
+    DisplayRefresh? _refresh; // the screen's top refresh, and the game clock told what it runs at (DisplayRefresh.cs)
     protected override void OnDestroy() { _padRelease?.Detach(); _renderer.Shutdown(); _renderer.DisposeAudio(); base.OnDestroy(); }
 
     public override void OnWindowFocusChanged(bool hasFocus)
@@ -507,6 +509,15 @@ public class CampaignActivity : Activity
             && TextLine(_status, e.GetX(), e.GetY()) is int statusLine && _renderer.BotSwitchTap(_status!.Text ?? "", statusLine))
         {
             return true;
+        }
+        // a second finger in the pause menu: a pinch (CUSTOMIZE HUD sizes its picked part; PauseOverlay.Pinch)
+        if (e != null && _renderer.PauseMenuOpen && e.PointerCount >= 2
+            && e.ActionMasked is MotionEventActions.PointerDown or MotionEventActions.Move or MotionEventActions.PointerUp)
+        {
+            float span = MathF.Sqrt(MathF.Pow(e.GetX(1) - e.GetX(0), 2) + MathF.Pow(e.GetY(1) - e.GetY(0), 2));
+            int pinch = e.ActionMasked switch { MotionEventActions.PointerDown => 0, MotionEventActions.Move => 1, _ => 2 };
+            _renderer.PauseMenuInput(p => p.Pinch(span, pinch));
+            if (pinch != 1) return true;
         }
         if (e != null && _renderer.PauseMenuOpen && e.ActionMasked is MotionEventActions.Down or MotionEventActions.Move
             or MotionEventActions.Up or MotionEventActions.Cancel)

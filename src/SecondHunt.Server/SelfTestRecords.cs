@@ -99,6 +99,20 @@ namespace SecondHunt.Server
             HeadToHeadInfo? g2h = (await g2.RequestAsync<PlayerMsg>(new GetPlayerReq { Code = h.Me.Code })).Player.Record;
             Check(hg1 is { Rounds: 1 } && g2h is { Rounds: 2, Victories: 0, Last: HeadToHeadInfo.Defeat },
                 "a team match counts across teams only (teammates' record unchanged)");
+            // issue 18 (12-03): teams 2 and 3 (blue, purple) are taken, teammates on them still not counted
+            await h.RequestAsync<OkMsg>(new StartGameReq { Started = false });
+            await h.RequestAsync<OkMsg>(new StartGameReq { Started = true });
+            int g1g2before = (await g1.RequestAsync<PlayerMsg>(new GetPlayerReq { Code = g2.Me.Code })).Player.Record?.Rounds ?? 0;
+            var four = Result(id, (h, 0), (g1, 1), (g2, 1));
+            four.Teams = true;
+            four.Rows[0].Team = 2;
+            four.Rows[1].Team = 3;
+            four.Rows[2].Team = 3;
+            OkMsg fourOk = await h.RequestAsync<OkMsg>(four);
+            HeadToHeadInfo? g1g2four = (await g1.RequestAsync<PlayerMsg>(new GetPlayerReq { Code = g2.Me.Code })).Player.Record;
+            hg1 = (await h.RequestAsync<PlayerMsg>(new GetPlayerReq { Code = g1.Me.Code })).Player.Record;
+            Check(fourOk.Done && hg1 is { Rounds: 2 } && (g1g2four?.Rounds ?? 0) == g1g2before,
+                $"teams 2 and 3 count (blue over purple; purple teammates' record unchanged): done {fourOk.Done}, h-g1 {hg1?.Rounds}, g1-g2 {g1g2before} -> {g1g2four?.Rounds}");
             Check((await h.RequestAsync<PlayerMsg>(new GetPlayerReq { Code = s.Me.Code })).Player.Record == null,
                 "no record with someone never played");
 

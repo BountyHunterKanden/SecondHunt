@@ -25,8 +25,9 @@ using System.Linq;
 // 2026-10-11, no longer its pause. L3 since 2026-10-24, thread D: no function by default; while it has none it keeps its
 // own, the dev status text and, with R3, the gun-adjust pause, so L3 + R3 as a combo isn't offered.)
 // Weapons (owner 2026-10-15: "bindable keys to each weapon"): on a PC's keyboard a function per weapon, pressed = pick it
-// (as the PC's 1-9 keys always did, now their defaults), the WEAPONS section. A controller has only missiles' D-down (owner
-// 2026-10-17, C9: the per-weapon buttons off the controller, as before 10-15).
+// (as the PC's 1-9 keys always did, now their defaults), the WEAPON KEYS section. A controller's (owner 2026-12-03, triage
+// item 19, overturning 10-17 C9 "no per-weapon rows") are the WEAPON BUTTONS section, unbound by default; its missiles stay
+// in the main list on D-down.
 namespace MphRecomp.Config
 {
     public static class ControlBinds
@@ -54,7 +55,8 @@ namespace MphRecomp.Config
             PirateBlaster = "pirateblaster", ZoomIn = "zoomin", ZoomOut = "zoomout", Spider = "spider",
             Gyro = "gyro", SlowMove = "slowmove", AltHop = "althop";
 
-        // the weapon functions (the keyboard's WEAPONS section) and the weapon each picks (MphRead BeamType's number)
+        // the weapon functions (the keyboard's WEAPON KEYS, the controller's WEAPON BUTTONS + missiles) and the weapon each
+        // picks (MphRead BeamType's number)
         public static readonly (string Id, int Beam)[] WeaponPicks =
         {
             (PowerBeam, 0), (Missiles, 2), (VoltDriver, 1), (Battlehammer, 3), (Imperialist, 4), (Judicator, 5), (Magmaul, 6),
@@ -90,6 +92,17 @@ namespace MphRecomp.Config
             new(PrevWeapon, "previous\nweapon", "the previous weapon you have with ammo.", new[] { "DpadLeft" }),
             new(NextWeapon, "next\nweapon", "the next weapon you have with ammo.", new[] { "DpadRight" }),
             new(MissileToggle, "missiles /\npower", "switches between missiles and the power beam.", new[] { "R1" }),
+            // a button per weapon (owner 2026-12-03, triage item 19 "Overturn": the controller gets them too; the customizer's
+            // WEAPON BUTTONS section; missiles keep their D-down in the main list): no default buttons
+            new(PowerBeam, "power\nbeam", "picks the power beam.", Array.Empty<string>()),
+            new(VoltDriver, "volt\ndriver", "picks the volt driver, when you have it.", Array.Empty<string>()),
+            new(Battlehammer, "battle-\nhammer", "picks the battlehammer, when you have it.", Array.Empty<string>()),
+            new(Imperialist, "imperialist", "picks the imperialist, when you have it.", Array.Empty<string>()),
+            new(Judicator, "judicator", "picks the judicator, when you have it.", Array.Empty<string>()),
+            new(Magmaul, "magmaul", "picks the magmaul, when you have it.", Array.Empty<string>()),
+            new(ShockCoil, "shock\ncoil", "picks the shock coil, when you have it.", Array.Empty<string>()),
+            new(OmegaCannon, "omega\ncannon", "picks the omega cannon, when you have it.", Array.Empty<string>()),
+            new(PirateBlaster, "pirate\nblaster", "picks the pirate blaster, when you have it.", Array.Empty<string>()),
             // (no default button: owner 2026-10-11, Select is the live scoreboard; chat is also in the pause menu; its "chat
             // mode" row comes after it, RecompMenus.Controls.cs)
             new(Chat, "chat", "online quick messages: point the right stick at one, or tap to type.", Array.Empty<string>(), Common),
@@ -288,6 +301,10 @@ namespace MphRecomp.Config
         public static bool IsDefaultOne(RecompSettings s, bool keys, string id)
             => Find(keys, id) is not Function f || Get(s, keys, id).SequenceEqual(f.Defaults);
 
+        // The saved lists in today's layout (PadBindings.Load, KeyboardMouseInput.LoadBinds and the customizer call it; it
+        // only changes anything once): from before C10 (BindsVersion 0), scan / zoom (pad), zoom / scan and bombs / scan
+        // (keys) become their functions, keeping what each button did (a custom scan / zoom button: scan and zoom, the
+        // weapon menu's tap zoom kept), and a custom map / scoreboard button does both. Always: ids no longer listed go, and a function keeps its first two buttons or combos (owner 2026-10-17).
         public static void Tidy(RecompSettings s)
         {
             if (s.BindsVersion < Version)

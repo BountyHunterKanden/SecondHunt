@@ -27,7 +27,7 @@ namespace MphRecomp.Frontend
     {
         // our callback ids (the game's are below 1000)
         private const int OpenMods = 1000, OpenSettings = 1001;
-        private const int PauseResume = 1010, PauseSettings = 1011, PauseModSettings = 1012, PauseQuit = 1013, PauseChatCall = 1014, PauseQuitDesktop = 1015, PausePhoto = 1016;
+        private const int PauseResume = 1010, PauseSettings = 1011, PauseModSettings = 1012, PauseQuit = 1013, PauseChatCall = 1014, PauseQuitDesktop = 1015, PausePhoto = 1016, PauseMapInfo = 1018;
         private const int DeleteAllCall = 1020; // a rows page's DELETE ALL button (RowsPage.DeleteAll)
         // RowNext / RowPrev: A / Start and the touch arrows; RowRight / RowLeft: the D-pad (a value row steps, an
         // action row ignores it); RowTap: a tap on the value box (an action row runs; a value row ignores it); RowDelete:
@@ -69,7 +69,12 @@ namespace MphRecomp.Frontend
         public int ModsPage => _modsRows?.Page ?? -1;
         public int ModSettingsPage => _modSettingRows?.Page ?? -1;
         // the in-game pause menu's page: an online match's has CHAT (PauseChat, OnlineMenus.Chat.cs)
-        public int PausePage => PauseChat != null && _pauseChatPage >= 0 ? _pauseChatPage : InNetMatch && _pauseNetPage >= 0 ? _pauseNetPage : _pausePage;
+        public int PausePage => MphRecomp.Arenas.Editor.MapShare.IsToken(PauseArena) && _pauseMapPages[PauseKind] >= 0 ? _pauseMapPages[PauseKind] // (9.2 F: + MAP INFO)
+            : PauseChat != null && _pauseChatPage >= 0 ? _pauseChatPage : InNetMatch && _pauseNetPage >= 0 ? _pauseNetPage : _pausePage;
+        private int PauseKind => PauseChat != null ? 1 : InNetMatch ? 2 : 0;
+        // the match's arena (PauseOverlay.Open): a custom map's pause has MAP INFO, its card (docs/MAP_EDITOR.md 9.2 F)
+        public string? PauseArena { get; set; }
+        private readonly int[] _pauseMapPages = { -1, -1, -1 }; // (as _pausePage, _pauseChatPage, _pauseNetPage, + MAP INFO)
         // (_pausePage has PHOTO MODE under RESUME: campaign, bot matches, replays; a LAN match runs on under the menu, so its page has none)
         private int _pausePage = -1, _pauseChatPage = -1, _pauseNetPage = -1;
         internal int PauseChatPageForTools => _pauseChatPage; // (MphRead.Tools -feflow FE_START=pausechat)
@@ -120,6 +125,12 @@ namespace MphRecomp.Frontend
         // any other hunter. There CAMPAIGN TROOPER/SYLUX TYPE follow that file alone (owner 2026-11-09: a Samus file doesn't
         // get the Sylux row because file B plays Sylux); unset (the front end) = any file counts
         public Func<string?>? CampaignPlays { get; set; }
+        // ... and that file's suit colour (0 default, 1-7 the lobby's colours 2-8) and a new one for it, for FILE COLOUR
+        // (owner 2026-12-03 "can the user adjust color or skin at at any time? just not hunter?"). Unset or null: no row
+        public Func<int?>? CampaignColour { get; set; }
+        public Action<int>? CampaignColourSet { get; set; }
+        // ... and who the file plays (its hunter, the Trooper's / Sylux's id, the skin), for HUNTER COLOUR's colour box
+        public Func<(MphRead.Hunter Hunter, string? Character, string? Skin)?>? CampaignWho { get; set; }
 
         public event Action<FrontendRequestKind>? Requested;
 
@@ -396,8 +407,26 @@ namespace MphRecomp.Frontend
         private string? HdRoot => MultiplayerMenu.CharacterHdRoot
             ?? (_settingsPath != null ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_settingsPath) ?? "", "hd") : null);
 
-        // the chooser's entry for the setting: original, shuffle, the picked suit, else the one the recipe's order gives
+        // the chooser's entry for the setting: original, shuffle, the picked suit, else the one the recipe's order gives; kept
+        // a second while the setting stays (owner 2026-12-07: LOOK's MENU ART row asked each frame, for its value and its hint,
+        // which read the suits recipe and listed the suit folders every time)
+        private (bool Hd, string Suit, string? Root, long At, string? Choice) _artChoice;
+
         private string MenuArtChoice()
+        {
+            long now = Environment.TickCount64;
+            string? root = HdRoot;
+            (bool Hd, string Suit, string? Root, long At, string? Choice) c = _artChoice;
+            if (c.Choice != null && c.Hd == _settings.MenuArtHd && c.Suit == _settings.MenuArtSuit && c.Root == root && now - c.At < 1000)
+            {
+                return c.Choice;
+            }
+            string choice = MenuArtChoiceNow();
+            _artChoice = (_settings.MenuArtHd, _settings.MenuArtSuit, root, now, choice);
+            return choice;
+        }
+
+        private string MenuArtChoiceNow()
         {
             if (!_settings.MenuArtHd) return MphRecomp.Multiplayer.Characters.Original;
             if (_settings.MenuArtSuit == RecompSettings.MenuArtShuffle) return MultiplayerMenu.ShuffleChoice;
@@ -416,6 +445,24 @@ namespace MphRecomp.Frontend
             string c = MenuArtChoice();
             return MphRecomp.Multiplayer.Characters.IsOriginal(c) ? "ORIGINAL" : c == MultiplayerMenu.ShuffleChoice ? "SHUFFLE"
                 : StandinPictures.MenuArtValue(c) ?? SuitValue(c);
+        }
+
+        // HUNTER COLOUR's press (owner 2026-12-07, #14): the colour box (MultiplayerMenu.AskCampaignColour) on the file's
+        // colour now; a pick re-tints live (CampaignColourSet). With no box to show (no menu, no file look: a test) it steps
+        private void OpenHunterColour(int step)
+        {
+            if (CampaignColour?.Invoke() is not int now) return;
+            if (_stepMenu is { } menu && Multiplayer != null && CampaignWho?.Invoke() is { } who)
+            {
+                Multiplayer.AskCampaignColour(menu, who.Hunter, who.Character, who.Skin, now, "choose your\nhunter colour.", pick =>
+                {
+                    if (pick is not int c || c == now) return;
+                    CampaignColourSet?.Invoke(c);
+                    RefreshSettingsPages();
+                });
+                return;
+            }
+            CampaignColourSet?.Invoke(((now + (step < 0 ? -1 : 1)) % 8 + 8) % 8);
         }
 
         private void OpenMenuArt()
@@ -556,6 +603,9 @@ namespace MphRecomp.Frontend
             _pausePage = BuildPausePage(controls, options, chat: false, photo: !RecompSettings.PublicBuild); // (photo mode: after the fixes-only release)
             _pauseChatPage = BuildPausePage(controls, options, chat: true);
             _pauseNetPage = BuildPausePage(controls, options, chat: false);
+            _pauseMapPages[0] = BuildPausePage(controls, options, chat: false, photo: !RecompSettings.PublicBuild, map: true);
+            _pauseMapPages[1] = BuildPausePage(controls, options, chat: true, map: true);
+            _pauseMapPages[2] = BuildPausePage(controls, options, chat: false, map: true);
             AddOptionsButtons(options);
 
             InstallReplays(); // REPLAYS (RecompMenus.Replays.cs; the multiplayer menu's REPLAYS button)
@@ -653,6 +703,8 @@ namespace MphRecomp.Frontend
                     Value = () => _settings.RedrawArt ? "SMOOTH" : "PIXEL",
                     Step = _ => _settings.RedrawArt = !_settings.RedrawArt
                 },
+                // (HUD FILTER, issue #17's comment 2026-12-03, removed: owner 2026-12-06 "i dont like smooth hud lets get rid of
+                // that"; the HUD keeps the DS pixels)
                 // DISPLAY (owner 2026-10-18, high frame rate): the PC's frame rate, and smooth frames on every device
                 new()
                 {
@@ -679,6 +731,17 @@ namespace MphRecomp.Frontend
                         + "gpu; higher is sharper but heavier. the hud and menus always draw at full resolution.",
                     Value = () => $"{_settings.RenderScale}%",
                     Step = s => _settings.RenderScale = Next(RecompSettings.RenderScales, _settings.RenderScale, s)
+                },
+                // TEXTURE FILTER (GitHub issue #21, 2026-12-03): the DS models' textures nearest (the DS's pixels) or bilinear;
+                // live (CampaignRenderer.TextureFilter.cs). The HD imports always filter. Every build since 0.6.0-beta (owner
+                // passed Beta 6 walk #15, 2026-12-06): VISUALS > GRAPHICS
+                new()
+                {
+                    Label = "texture\nfilter",
+                    Description = "pixel: the ds textures' own pixels, as on the ds. smooth: bilinear filtering, no blocky "
+                        + "pixels up close. hd imports are always smooth.",
+                    Value = () => _settings.SmoothTextures ? "SMOOTH" : "PIXEL",
+                    Step = _ => _settings.SmoothTextures = !_settings.SmoothTextures
                 },
                 // OPTIONS > AUDIO's volumes here too (owner 2026-10-17: "we should also get all the sound settings from the
                 // audio menu in here as well. the sfx volume, music volume, and quality"), steps 0-9 as that page's, heard
@@ -790,6 +853,17 @@ namespace MphRecomp.Frontend
                     Value = () => MphRecomp.Multiplayer.Characters.Label(ShownSylux()),
                     Step = s => _settings.SyluxSkin = Next(_syluxSkins.ToArray(), ShownSylux(), s)
                 },
+                // owner 2026-12-03: the campaign file's suit colour, changed in its pause (CampaignColour). Owner 2026-12-07
+                // (#14): a new file starts in the default colour; this row is HUNTER COLOUR ("make it hunter color not file
+                // color") and opens the colour box the new file used to ask in ("i want 14 to be the picker like it was")
+                new()
+                {
+                    Label = "hunter\ncolour",
+                    Description = "the colour your hunter wears on this campaign file: the multiplayer lobby's colours. pick one in the colour box and the file keeps it.",
+                    Value = () => CampaignColour?.Invoke() is int c && c > 0 ? $"COLOUR {c + 1}" : "DEFAULT",
+                    Step = s => OpenHunterColour(s),
+                    Action = true
+                },
                 new()
                 {
                     Label = "camera",
@@ -845,6 +919,14 @@ namespace MphRecomp.Frontend
                     Value = () => _settings.CampaignAltHop ? "ON" : "OFF",
                     Step = _ => _settings.CampaignAltHop = !_settings.CampaignAltHop
                 },
+                // owner 2026-12-03: story Guardians in the game's unused recolours, picked by weapon (SceneSetup.GuardianWeaponSkins)
+                new()
+                {
+                    Label = "guardian\nskins",
+                    Description = "the colours the campaign's guardians wear.", // (per value: SettingHints guardianskins.*)
+                    Value = () => _settings.GuardianWeaponSkins ? "BY WEAPON" : "VANILLA",
+                    Step = _ => _settings.GuardianWeaponSkins = !_settings.GuardianWeaponSkins
+                },
                 // SAVES: vanilla DS saves in and out (RecompMenus.DsSave.cs, owner 2026-10-26 / 10-28)
                 DsSaveTransferRow(),
                 // the in-play HUD (owner 2026-10-14; MphRead PlayerPrimeHud.cs): live, the game reads it back after the pause
@@ -881,6 +963,14 @@ namespace MphRecomp.Frontend
                     Description = "on: the hud trails your aim as on the ds. off: it stays put.",
                     Value = () => _settings.HudSway ? "ON" : "OFF",
                     Step = _ => _settings.HudSway = !_settings.HudSway
+                },
+                // the camera shake, draw only (owner 2026-12-04: "did we add any way to disable the shake")
+                new()
+                {
+                    Label = "screen\nshake",
+                    Description = "on: the view shakes as on the ds (a held charge, landings, hits, blasts). off: it stays still.",
+                    Value = () => _settings.ScreenShake ? "ON" : "OFF",
+                    Step = _ => _settings.ScreenShake = !_settings.ScreenShake
                 },
                 new()
                 {
@@ -1299,6 +1389,15 @@ namespace MphRecomp.Frontend
                     Value = () => _settings.FirstHuntMenuLayout == "sidebyside" ? "TWO" : "ONE",
                     Step = s => _settings.FirstHuntMenuLayout = Next(RecompSettings.MenuLayouts, _settings.FirstHuntMenuLayout, s)
                 },
+                // the map maker (owner 2026-11-23: ships with Wave 1b): the PC's editor, opened from the menus
+                new()
+                {
+                    Label = "map\nmaker",
+                    Description = "build your own arena from blocks, play it, then publish it to play with friends over lan or online.",
+                    Value = () => "OPEN",
+                    Step = _ => Requested?.Invoke(FrontendRequestKind.MapMaker),
+                    Action = true
+                },
                 new()
                 {
                     Label = "credits",
@@ -1393,6 +1492,12 @@ namespace MphRecomp.Frontend
             // a public build leaves out the rows for what it doesn't ship: imported HD suits, the HD menu art and the
             // developer tools (the music quality row stays: owner 2026-10-05, all four modes are the game's own music)
             if (RecompSettings.PublicBuild) rows.RemoveAll(r => HiddenInPublic.Contains(r.Label));
+            // where CUSTOMIZE HUD ships, the helmet + visor opacity are its HELMET FRAME and VISOR TINT parts (owner
+            // 2026-11-23: "move the existing settings into hud editing so there's not multiple places"; same settings), and
+            // the readouts fade per part there (owner 2026-12-01 "readout opacity under look is redundant now isnt it?";
+            // CampaignRenderer keeps them at full strength)
+            // (a public build too since 0.6.0-beta, which ships CUSTOMIZE HUD)
+            rows.RemoveAll(r => r.Label is "helmet\nopacity" or "visor\nopacity" or "readout\nopacity" or "lock readouts\nto visor");
             if (!fhOffered)
             {
                 rows.RemoveAll(r => r.Label == "extras" || FirstHuntRows.Contains(r.Label));
@@ -1405,6 +1510,7 @@ namespace MphRecomp.Frontend
             }
             if (!RecompSettings.DesktopHost) rows.RemoveAll(r => r.Label == "frame\nrate"); // Android: the display picks
             if (!RenderScaleOffered) rows.RemoveAll(r => r.Label == "render\nscale");
+            if (!MapMakerOffered) rows.RemoveAll(r => r.Label == "map\nmaker");
             if (DataFolderPlace() == null) rows.RemoveAll(r => r.Label == "data\nfolder");
             if (!_settings.DeveloperMode) rows.RemoveAll(r => r.Label == "dev\ntools" || r.Label == "status\ntext");
             if (!_settings.SkipBootLogos) rows.RemoveAll(r => r.Label == "skip\nintro");
@@ -1417,6 +1523,8 @@ namespace MphRecomp.Frontend
             if (_trooperSkins.Count == 0 || !HasTrooperFile()) rows.RemoveAll(r => r.Label == "campaign trooper\ntype");
             // no Sylux skin imported, or no Sylux campaign file yet (owner 2026-11-08: the same rule as the Trooper's)
             if (_syluxSkins.Count == 0 || !HasSyluxFile()) rows.RemoveAll(r => r.Label == "campaign sylux\ntype");
+            // FILE COLOUR only in a campaign file's pause (owner 2026-12-03)
+            if (CampaignColour?.Invoke() == null) rows.RemoveAll(r => r.Label == "hunter\ncolour");
             // (in categories, each its own page: RecompMenus.SettingsPages.cs)
             return rows;
         }
@@ -1425,7 +1533,7 @@ namespace MphRecomp.Frontend
         // out of the importers in every build since Reports R8: see ImportGames.Offered and CampaignRenderer.StartGearLoad)
         private static readonly HashSet<string> HiddenInPublic = new(StringComparer.Ordinal)
         {
-            "developer", "dev\ntools", "controls\npage", "customize\nhud",
+            "developer", "dev\ntools", "controls\npage", // (CUSTOMIZE HUD: public since 0.6.0-beta, owner passed it 2026-12-01)
             // the campaign's Prime radar + mini map (owner 2026-10-17: map work, not in the next release; a
             // multiplayer match's radar comes with the SHOW HUNTERS ON RADAR rule instead, every build)
             "hud",
@@ -1437,13 +1545,21 @@ namespace MphRecomp.Frontend
             // not in the fixes-only release (owner 2026-11-17: the fixes first, the features right after; a public
             // build keeps each at its default, which is the old behaviour): the arena menu background, holiday mode,
             // the third-person camera's side, the profile pack and cloud save, the per-game song lists
-            "arena\nbackground", "holiday\nmode", "camera\nside", "export\nprofile", "import\nprofile", "cloud save",
+            // (ARENA BACKGROUND and HOLIDAY MODE: public since 0.6.0-beta, owner 2026-12-03; CAMERA SIDE too, Beta 6 walk 2)
+            "export\nprofile", "import\nprofile", "cloud save",
             "arena\nsongs", "menu\nsongs",
+            // GUARDIAN SKINS (issue 16, 2026-12-03): not in 0.6.0-beta (ReleaseSwitches.GuardiansInMatches)
+            "guardian\nskins",
         };
 
         // RENDER SCALE's row, and the renderer reading the saved value (CampaignRenderScale.cs): dev builds until the owner
-        // picks (2026-11-16), so a public build draws at 100% whatever the file says
+        // picks (2026-11-16; still open 2026-12-07, issue log render-scale, Wave 2), so a public build draws at 100% whatever
+        // the file says. (TEXTURE FILTER, the other graphics option, ships in every build since 0.6.0-beta; HUD FILTER is gone)
         public static bool RenderScaleOffered => !RecompSettings.PublicBuild;
+
+        // MULTIPLAYER > MAP MAKER: the PC only (the editor has no touch or pad controls yet), and a dev build until the
+        // owner has tested it for Wave 1b (owner 2026-11-23); the map sharing it feeds has the same gate (MapShare.On)
+        public static bool MapMakerOffered => RecompSettings.DesktopHost && !RecompSettings.PublicBuild;
 
         // the FIRST HUNT tab's pieces (shown only when First Hunt is imported, as "extras")
         private static readonly HashSet<string> FirstHuntRows = new(StringComparer.Ordinal)
@@ -1921,7 +2037,7 @@ namespace MphRecomp.Frontend
             });
         }
 
-        // QUIT TO DESKTOP (Windows): the same ask as QUIT TO MAIN MENU's, from the pause list and the title's corner button
+        // QUIT TO DESKTOP (PC: Windows, Linux): the same ask as QUIT TO MAIN MENU's, from the pause list and the title's corner button
         public void AskQuitToDesktop()
         {
             if (Import.Popup == null) Requested?.Invoke(FrontendRequestKind.QuitToDesktop);
@@ -1933,7 +2049,7 @@ namespace MphRecomp.Frontend
 
         // PAUSED: the Controls page's four control-type boxes, centred, as a list of four choices. chat: an online match's,
         // CHAT under RESUME (the lobby's CHAT page: OnlineMenus.Chat.cs), five boxes at the same spacing, centred on the old four
-        private int BuildPausePage(MenuPage controls, MenuPage options, bool chat, bool photo = false)
+        private int BuildPausePage(MenuPage controls, MenuPage options, bool chat, bool photo = false, bool map = false)
         {
             MenuPage page = _file.AddPage(index => new MenuPage
             {
@@ -1953,9 +2069,9 @@ namespace MphRecomp.Frontend
             // sit on the first row (higher is the top screen's strip), and an online match runs on under this menu anyway)
             int n = _p.ChoiceBoxes.Length;
             float step = n >= 2 ? _p.ChoiceBoxes[n - 1].Y - _p.ChoiceBoxes[n - 2].Y : 0; // (one box to the next)
-            bool desktop = OperatingSystem.IsWindows(); // QUIT TO DESKTOP: Windows only, under QUIT TO MAIN MENU
+            bool desktop = !OperatingSystem.IsAndroid(); // QUIT TO DESKTOP: PC only (Windows, Linux), under QUIT TO MAIN MENU
             // (rows past the ROM's four; a public build has no MOD SETTINGS, so CHAT or QUIT TO DESKTOP takes its row)
-            int extra = Math.Max(0, (chat ? 1 : 0) + (photo ? 1 : 0) + (desktop ? 1 : 0) - (RecompSettings.PublicBuild ? 1 : 0));
+            int extra = Math.Max(0, (chat ? 1 : 0) + (photo ? 1 : 0) + (map ? 1 : 0) + (desktop ? 1 : 0) - (RecompSettings.PublicBuild ? 1 : 0));
             float up = -step * extra;
             foreach (MenuItem it in _p.Frame.Where(it => HasWidget(it, "blackdrop") || HasWidget(it, "topdrop"))) // backdrop, top band
             {
@@ -1975,6 +2091,7 @@ namespace MphRecomp.Frontend
             if (RecompSettings.PublicBuild) choices.RemoveAll(c => c.Call == PauseModSettings);
             if (chat) choices.Insert(1, ("chat", PauseChatCall));
             if (photo) choices.Insert(1, ("photo\nmode", PausePhoto)); // (CampaignRenderer.PhotoMode.cs)
+            if (map) choices.Insert(choices.FindIndex(c => c.Call == PauseQuit), ("map\ninfo", PauseMapInfo)); // (9.2 F: a custom map's card)
             if (desktop) choices.Add(("quit to\ndesktop", PauseQuitDesktop));
             const float dx = 66; // the boxes span x 8..116 on the Controls page; centred on the touch screen
             float shift = up;
@@ -2491,6 +2608,9 @@ namespace MphRecomp.Frontend
                     // (the game hands over to the menus during YES's flash: CampaignRenderer.LeaveForMenus.cs)
                     if (yes) Requested?.Invoke(FrontendRequestKind.QuitPressed);
                 });
+                return true;
+            case PauseMapInfo:
+                MapListLink.ShowCard(Import.Popup, PauseArena, "pause"); // (9.2 F; 9.3 L2: its YES reports the map)
                 return true;
             case PausePhoto:
                 Requested?.Invoke(FrontendRequestKind.PhotoMode);

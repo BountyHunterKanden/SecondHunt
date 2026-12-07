@@ -46,10 +46,13 @@ namespace MphRead.Text
                 // todo?: are those not supposed to be parsed? (e.g. boost)
                 if (entry.Offset < bytes.Length)
                 {
-                    string value = Read.ReadStringTable(bytes, entry.Offset, entry.Length);
+                    // read to the terminator, not the entry's length: in the game's own tables the two always agree, but fan
+                    // translations write longer text than the length says (the 2008 PT-BR patch: 75 strings, e.g. "não"
+                    // under a 2-byte length, which cut a two-byte character in half)
+                    string value = Read.ReadStringTable(bytes, entry.Offset, bytes.Length - (int)entry.Offset);
                     value = value.Replace("$", "");
                     char prefix = '\0';
-                    if (name == StringTables.GameMessages)
+                    if (name == StringTables.GameMessages && value.Length > 0)
                     {
                         prefix = value[0];
                         value = value[1..];
@@ -302,8 +305,8 @@ namespace MphRead.Text
                 }
                 else
                 {
-                    int index = value[++i] & 0x3F | ((c & 0x1F) << 6);
-                    if (index >= 128 && index - 128 <= _nonAscii.Count)
+                    int index = NextChar(value, ref i);
+                    if (index >= 128 && index - 128 < _nonAscii.Count)
                     {
                         sb.Append(_nonAscii[index - 128]);
                     }
@@ -314,6 +317,19 @@ namespace MphRead.Text
                 }
             }
             return sb.ToString();
+        }
+
+        // The character at text[i], advancing i past it: a byte with the top bit set combines with the next one (the
+        // game's two-byte characters). A lead byte at the very end stands alone instead of reading past the text, which
+        // fan-translated tables can end with.
+        public static int NextChar(ReadOnlySpan<char> text, ref int i)
+        {
+            int ch = text[i];
+            if ((ch & 0x80) != 0 && i + 1 < text.Length)
+            {
+                ch = text[++i] & 0x3F | ((ch & 0x1F) << 6);
+            }
+            return ch;
         }
     }
 
@@ -347,6 +363,14 @@ namespace MphRead.Text
         public IReadOnlyList<int> Offsets { get; private set; } = null!;
         public IReadOnlyList<byte> CharacterData { get; private set; } = null!;
         public int MinCharacter { get; private set; }
+
+        // The glyph for character ch, if the font has one. Malformed text (stray bytes in fan translations) can name a
+        // character past the end of the font; drawing skips it rather than reading outside the font's tables.
+        public bool TryGlyph(int ch, out int index)
+        {
+            index = ch - MinCharacter;
+            return index >= 0 && index < Widths.Count && index < Offsets.Count;
+        }
 
         public void SetData(byte[] widths, byte[] offsets, byte[] chars, int minChar, bool packed = true)
         {

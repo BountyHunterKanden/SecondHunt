@@ -45,9 +45,9 @@ namespace MphRead
                 .Select(c => ContentKeys.HunterKey(c.Id, c.Base.ToString())).ToList();
             Check(picks.All(k => ContentKeys.Find(ContentKeys.Hunter, k) != null),
                 "every picked character (TROOPER, DARK SAMUS...) has a known key: " + string.Join(" ", picks));
-            // each hunter's alt-form kills count as its own alt form (Guardian has none), and a served match's seats (the
+            // each hunter's alt-form kills count as its own alt form (Guardian: Samus's ball, issue 16), and a served match's seats (the
             // match host sets no HostCharacterName) count as their picked character: MatchResults.Read's path
-            var alts = Enum.GetValues<Hunter>().Where(h => h is not (Hunter.Random or Hunter.Guardian))
+            var alts = Enum.GetValues<Hunter>().Where(h => h is not Hunter.Random)
                 .Select(h => ContentKeys.HunterKey(null, h.ToString())).Concat(picks)
                 .Select(k => (k, alt: ContentKeys.AltFormKey(k))).ToList();
             Check(alts.All(a => a.alt != ContentKeys.AltForm && ContentKeys.Find(ContentKeys.Weapon, a.alt) != null),

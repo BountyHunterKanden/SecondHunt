@@ -54,6 +54,9 @@ internal sealed class Voice(int number)
     internal ushort BaseTimer;
     internal int Duty;
     internal Track? Owner;
+    // ncsf-change: the slot of the lane that last claimed this voice; kept through release (Owner is cleared then), so a
+    // releasing note stays on its own track's mix bus (Player.MixFrameLanes)
+    internal int Bus = -1;
 
     // output state
     internal bool Enabled;

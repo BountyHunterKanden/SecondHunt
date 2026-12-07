@@ -24,16 +24,95 @@ namespace MphRead.Entities
         {
             _scene.HostHudDialog(true); // a centred 4:3 box: DS pixels stay square, so the ring is round on a wide screen
             int slots = WeaponSlotCount;
+            bool omegaTop = HostRingOmegaTop;
             for (int i = 0; i < slots; i++)
             {
-                float angle = RingSlotAngle(i, slots);
+                float angle = omegaTop ? RingDrawAngle(i, slots) : RingSlotAngle(i, slots);
                 float x = 128 + _weaponRingRadius * MathF.Sin(angle);
                 float y = 96 - _weaponRingRadius * MathF.Cos(angle);
                 DrawRingSlot(_selectBoxInsts[i], x, y);
                 DrawRingSlot(_weaponSelectInsts[i], x, y);
             }
-            DrawRingOmega();
+            if (HostRingPowerCentre)
+            {
+                DrawRingPowerCentre(omegaTop);
+            }
+            else
+            {
+                DrawRingOmega();
+            }
             _scene.HostHudDialog(false);
+        }
+
+        // recomp (owner 2026-11-30): POWER BEAM IN RING CENTRE (the app's setting, set while its sim step runs). The ring's
+        // middle is the Power Beam, lit while no slot is picked: letting go with nothing picked equips it (the app's
+        // WeaponRingInput.CentrePick). The Omega Cannon, when held (the Oubliette's pickup), moves out of the middle to a
+        // sector of its own straight up, the other slots spread evenly clockwise after it in their usual order
+        // (RingDrawAngle; the app's input uses the same layout, WeaponRingInput.LayoutSector). Draw only: the sim still
+        // gets the usual slot directions, so play and replays don't change.
+        public static bool HostRingPowerCentre { get; set; }
+
+        // the app: the Omega Cannon's top sector is the pick (it lights; MphRead's own pick is then nothing)
+        public static bool HostRingOmegaPicked { get; set; }
+
+        // this frame's ring has the Omega Cannon at its top (the main player holds it, Power Beam in the middle)
+        private bool HostRingOmegaTop => HostRingPowerCentre && HostRingOmegaShown;
+
+        private HudObjectInstance? _ringPowerIcon;
+        private HudObjectInstance? _ringPowerBox;
+
+        private void DrawRingPowerCentre(bool omegaTop)
+        {
+            if (omegaTop && SetUpRingOmega())
+            {
+                _ringOmegaBox!.SetIndex(HostRingOmegaPicked ? 2 : 1, _scene);
+                DrawRingSlot(_ringOmegaBox, 128, 96 - _weaponRingRadius);
+                DrawRingSlot(_ringOmegaIcon!, 128, 96 - _weaponRingRadius);
+            }
+            if (!_availableWeapons[BeamType.PowerBeam])
+            {
+                return;
+            }
+            if (_ringPowerIcon == null)
+            {
+                if (SetUpRingIcon(BeamType.PowerBeam) is not { } power)
+                {
+                    return;
+                }
+                (_ringPowerIcon, _ringPowerBox) = power;
+            }
+            bool lit = _hudPreviousWeaponSelection < 0 && !(omegaTop && HostRingOmegaPicked);
+            _ringPowerBox!.SetIndex(lit ? 2 : 1, _scene);
+            DrawRingSlot(_ringPowerBox, 128, 96);
+            DrawRingSlot(_ringPowerIcon, 128, 96);
+        }
+
+        // the ring's slots in clockwise order from straight up (their usual angles), for the Omega Cannon's layout
+        private static readonly int[][] _ringOrder = new int[9][];
+
+        public static int[] RingOrder(int slots)
+        {
+            if (_ringOrder[slots] is { } order)
+            {
+                return order;
+            }
+            order = new int[slots];
+            for (int i = 0; i < slots; i++)
+            {
+                order[i] = i;
+            }
+            Array.Sort(order, (a, b) => Wrap(RingSlotAngle(a, slots)).CompareTo(Wrap(RingSlotAngle(b, slots))));
+            _ringOrder[slots] = order;
+            return order;
+
+            static float Wrap(float a) => a < -0.001f ? a + 2 * MathF.PI : a >= 2 * MathF.PI - 0.001f ? a - 2 * MathF.PI : a;
+        }
+
+        // with the Omega Cannon at the top: slot `slot`'s direction (slots + 1 even sectors, the Omega Cannon's first)
+        public static float RingDrawAngle(int slot, int slots)
+        {
+            int k = Array.IndexOf(RingOrder(slots), slot);
+            return (k + 1) * 2 * MathF.PI / (slots + 1);
         }
 
         // a slot's direction on the ring, radians clockwise from straight up (MphRecomp CampaignHost.WheelDirection's)
@@ -76,14 +155,25 @@ namespace MphRead.Entities
             {
                 return true;
             }
+            if (SetUpRingIcon(BeamType.OmegaCannon) is not { } omega)
+            {
+                return false;
+            }
+            (_ringOmegaIcon, _ringOmegaBox) = omega;
+            return true;
+        }
+
+        // a weapon's ring icon and its box (the weapon menu's own sprites)
+        private (HudObjectInstance Icon, HudObjectInstance Box)? SetUpRingIcon(BeamType beam)
+        {
             HudObject select = HudInfo.GetHudObject(_hudObjects.WeaponSelect);
             HudObject box = HudInfo.GetHudObject(_hudObjects.SelectBox);
             int size = select.Width * select.Height;
-            int frame = PirateBlaster.BaseIndex(BeamType.OmegaCannon);
+            int frame = PirateBlaster.BaseIndex(beam);
             var icon = new HudObjectInstance(select.Width, select.Height);
             if (size > 0 && select.CharacterData.Count >= (frame + 1) * size)
             {
-                icon.SetCharacterData(select.CharacterData, frame, _scene); // the weapon menu's own Omega frame
+                icon.SetCharacterData(select.CharacterData, frame, _scene); // the weapon menu's own frame for it
                 icon.SetPaletteData(select.PaletteData, _scene);
             }
             else
@@ -92,7 +182,7 @@ namespace MphRead.Entities
                 HudObject top = HudInfo.GetHudObject(_hudObjects.WeaponIcon);
                 if (top.AnimParams.Count <= frame)
                 {
-                    return false;
+                    return null;
                 }
                 icon = new HudObjectInstance(top.Width, top.Height);
                 icon.SetCharacterData(top.CharacterData, top.AnimParams[frame].ImageIndex, _scene);
@@ -104,9 +194,7 @@ namespace MphRead.Entities
             boxInst.SetCharacterData(box.CharacterData, _scene);
             boxInst.SetPaletteData(HudInfo.GetHudObject(_hudObjects.SelectIcon).PaletteData, _scene);
             boxInst.Enabled = true;
-            _ringOmegaIcon = icon;
-            _ringOmegaBox = boxInst;
-            return true;
+            return (icon, boxInst);
         }
 
         // the corner arc with seven or eight slots (WeaponSlotCount 7/8, ring off): the DS's six slot spots (PlayerHud's

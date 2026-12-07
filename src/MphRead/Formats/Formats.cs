@@ -194,6 +194,7 @@ namespace MphRead
         public Vector3 CurrentSpecular { get; set; }
         public PolygonMode PolygonMode { get; set; }
         public RenderMode RenderMode { get; set; } // todo: revisit the use as a polygon ID
+        public RenderMode InitRenderMode { get; } // recomp: the file's mode (Renderer.UpdateMaterial keeps a see-through decal a decal)
         public MatAnimFlags AnimationFlags { get; set; }
         public TexgenMode TexgenMode { get; set; }
         public int TexcoordAnimationId { get; set; }
@@ -225,6 +226,7 @@ namespace MphRead
             CurrentSpecular = raw.Specular / 31.0f;
             PolygonMode = raw.PolygonMode;
             RenderMode = raw.RenderMode;
+            InitRenderMode = raw.RenderMode;
             AnimationFlags = (MatAnimFlags)raw.AnimationFlags;
             TexgenMode = raw.TexcoordTransformMode;
             TexcoordAnimationId = raw.TexcoordAnimationId;
@@ -1505,6 +1507,25 @@ namespace MphRead
                     if (split.Length == 2 && _allPaths.ContainsKey(key))
                     {
                         _allPaths[key] = split[1].Trim();
+                    }
+                }
+                // MPH Recomp (GitHub #20): Extract writes each folder as a full path, so a data folder that was renamed,
+                // moved (portable <-> AppData) or carried to another drive letter pointed at nothing and the game wouldn't
+                // start. When a listed folder is gone but Extract's own place for it sits beside this paths.txt
+                // (files\<key>, First Hunt files\<key>\data), use that. In memory only; a listed folder that exists wins.
+                foreach (string key in _allPaths.Keys.ToList())
+                {
+                    string listed = _allPaths[key];
+                    if (listed == "" || key == "Export" || Directory.Exists(listed))
+                    {
+                        continue;
+                    }
+                    string here = key == Ver.AMFE0 || key == Ver.AMFP0
+                        ? Path.GetFullPath(Path.Combine("files", key, "data"))
+                        : Path.GetFullPath(Path.Combine("files", key));
+                    if (Directory.Exists(here))
+                    {
+                        _allPaths[key] = here;
                     }
                 }
             }

@@ -121,7 +121,7 @@ internal sealed partial class CampaignRenderer
         _solo = true;
         ConfigureMenuShotPick(args); // --es menushot 1: the menu background shot picker (CampaignRenderer.MenuShotPick.cs)
         PlayerEntity.HostSelfBodyHits = args.Get("selfbody") == "1";
-        if (args.Get("spawnnow") == "1") PlayerEntity.HostSpawnAtOnce = true;
+        if (args.Get("spawnnow") == "1") PlayerEntity.HostSpawnAtOnce = true; // MAP MAKER play: no FIRE to spawn
         settings.Solo = true;
         settings.Mode = GameMode.Battle;
         // vanilla never plays the expanded Transfer Lock in Battle (MultiplayerMenu's arena table: Bounty, Capture,
@@ -132,6 +132,7 @@ internal sealed partial class CampaignRenderer
             settings.Mode = GameMode.Bounty;
             settings.PointGoal = 99;
         }
+        // MAP MAKER E4: PLAY in a mode the map has markers for (solomode=Capture / Bounty / Nodes / Defender)
         if (System.Enum.TryParse(args.Get("solomode"), out GameMode soloMode))
         {
             settings.Mode = soloMode;
@@ -152,7 +153,7 @@ internal sealed partial class CampaignRenderer
             && float.TryParse(vf[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float vfx)
             && float.TryParse(vf[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float vfz)
             ? new Vector2(vfx, vfz) : null;
-        bool soloBots = args.Get("solobots") == "1";
+        bool soloBots = args.Get("solobots") == "1"; // MAP MAKER Shift+F5 (E3): bots that fight back on a built map
         for (int i = settings.Players.Count - 1; i >= 1; i--)
         {
             if (!(_soloTargets || soloBots) || !settings.Players[i].Bot) settings.Players.RemoveAt(i); // practice targets stay
@@ -459,6 +460,9 @@ internal sealed partial class CampaignRenderer
         // (C20) faint and pulsing, at the foot of the HUD: queued each step, shown for two
         float alpha = 0.32f + 0.18f * MathF.Sin(_tryHintTick++ * (MathF.Tau / 120));
         p.QueueHudMessage(128, TryHintY, MphRead.Hud.Align.Center, 200, 8, new ColorRgba(0x7FFF), alpha, 2 / 60f, 0, "press start to exit");
+        // dev test MPH_DEV_TRYGO=1 (the HUD editor's TRY IT round trip): Start after 5 s
+        if (_tryHintTick == 300 && !MphRecomp.Config.RecompSettings.PublicBuild
+            && Environment.GetEnvironmentVariable("MPH_DEV_TRYGO") == "1") TryLeave();
     }
 
     const float TryHintY = 180;

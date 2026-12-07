@@ -66,7 +66,7 @@ namespace MphRead
                 w.Write(romKey);
                 w.Write((byte)Hunter.Kanden);
                 w.Write("old app");
-                w.Write(MphRecomp.Replay.ReplayFile.CurrentSimVersion);
+                w.Write(MphRecomp.Multiplayer.Net.OnlineMatch.PlayVersion);
                 w.Write((sbyte)-1);
             });
             socket.Send(join, join.Length, host);
@@ -100,7 +100,7 @@ namespace MphRead
                 byte[] join = OldJoin("MPHO", 1, w =>
                 {
                     w.Write(romKey);
-                    w.Write(MphRecomp.Replay.ReplayFile.CurrentSimVersion);
+                    w.Write(MphRecomp.Multiplayer.Net.OnlineMatch.PlayVersion);
                     w.Write((byte)Hunter.Kanden);
                     w.Write("old app");
                     w.Write((sbyte)-1);

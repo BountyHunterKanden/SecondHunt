@@ -838,6 +838,10 @@ namespace MphRecomp.Campaign
             {
                 color = PlayerEntity.Main.Recolor == 0 ? 1 : 0;
             }
+            if (hunter == Hunter.Guardian && SceneSetup.GuardianWeaponSkins) // GUARDIAN SKINS, as SceneSetup's spawners
+            {
+                color = SceneSetup.GuardianWeaponSkin(spawner.Data.Fields.S09.HunterWeapon);
+            }
             PlayerEntity player = PlayerEntity.Players[slot];
             player.IsBot = true;
             player.EnemySpawner = spawner;

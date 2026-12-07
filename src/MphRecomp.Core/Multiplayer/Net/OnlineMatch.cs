@@ -21,6 +21,19 @@ namespace MphRecomp.Multiplayer.Net
     {
         public static OnlineMatch? Current { get; set; }
 
+        // Fruity sync on a player-hosted online match (owner 2026-11-27: "can we get our current netcode to happen for fallback
+        // matches so theyre at least a little better"): when the server can't serve the game (full, mods on, an extra arena it
+        // hasn't got, draining) this device hosts it with MatchSettings.FruitySync on, as the match host would (Net/FruitySync.cs).
+        // Dev builds only until the host-leave fix (phase B) passes the owner's phone test: a host leaving under it leaves the
+        // other guests' inputs dropped (docs/FRUITY_PORT.md "Player-hosted"), so a public build keeps the old netcode
+        // (-releasegatestest checks). LAN never comes here. Override: null = the rule; the Tools set it (MPH_FALLBACK_FRUITY).
+        public static bool? FallbackFruityOverride { get; set; }
+        public static bool FallbackFruity => FallbackFruityOverride ?? FallbackFruityFor(Config.RecompSettings.PublicBuild);
+        public static bool FallbackFruityFor(bool publicBuild) => !publicBuild;
+        // dev builds (the phone tests of the above): this device never asks the server to serve the games it hosts, so it
+        // hosts them itself as the fallback does (Android: a player_host.txt in the external files dir; never in a public build)
+        public static bool DevPlayerHost { get; set; }
+
         public OnlineClient Client { get; }
         public RelayTransport Relay { get; }
         // the match's transport (O5, decision 18): Cloudflare TURN once it's up, the relay meanwhile and as the fallback
@@ -261,7 +274,16 @@ namespace MphRecomp.Multiplayer.Net
         }
 
         // what must match to join (GameInfo.Version): the ROM and the game logic (romKey = LanSession.RomKeyFor)
-        public static string VersionKey(string romKey) => $"{romKey}/{ReplayFile.CurrentSimVersion}";
+        public static string VersionKey(string romKey) => $"{romKey}/{PlayVersion}";
+
+        // the version two apps must share to play together (online lobbies and Find Game, the hub's out-of-date check on the
+        // number after the '/', LAN and online JOIN): the game logic version (ReplayFile.CurrentSimVersion, which old replays
+        // are checked against) plus PlayVersionAhead. Raise PlayVersionAhead when a release changes how matches play but
+        // keeps the replay version, so older apps must update to play online and old replays still play (0.6.0-beta: 23 =
+        // sim 22 + 1, the capped ceiling push and the force-field push-out; owner 2026-12-07 "must be on same version to
+        // play online"). It only ever goes up: a sim bump raises it too
+        public const int PlayVersionAhead = 1;
+        public const int PlayVersion = ReplayFile.CurrentSimVersion + PlayVersionAhead;
 
         // open a game on the server and host its match (template seat 0 = this device, then bots); who sees it: PUBLIC and
         // the host's friends / rivals (all three off = invite only; the ONLINE PLAY menus' WHO CAN JOIN)
@@ -274,7 +296,7 @@ namespace MphRecomp.Multiplayer.Net
             var info = new GameInfo
             {
                 MaxPlayers = maxPlayers, Public = isPublic, Friends = friends, Rivals = rivals, Version = VersionKey(romKey),
-                Served = askServed && client.ServerAtLeast(ServedSinceServer),
+                Served = askServed && !DevPlayerHost && client.ServerAtLeast(ServedSinceServer),
             };
             CardRules(info, template);
             GameMsg game = await client.RequestAsync<GameMsg>(new HostGameReq { Info = info });
@@ -304,6 +326,10 @@ namespace MphRecomp.Multiplayer.Net
             }
             // the match's seats: the people (maxPlayers) and the template's bots (P8: past 4, so a joiner doesn't push a bot out)
             int seatLimit = maxPlayers + template.Players.Count(p => p.Bot);
+            // (a player-hosted game: Fruity sync as a served match has it, while FallbackFruity allows; the lobby's edits change
+            // this same template's rules only, and PLAY AGAIN after the host left hosts again through here)
+            template.FruitySync = FallbackFruity;
+            MatchLog?.Invoke($"player-hosted game {game.Game.Id}: Fruity sync {(template.FruitySync ? "on" : "off")}");
             NetMatchSession host = NetMatchSession.Host(link, template, romKey, seatLimit);
             host.SetSeats(null, maxPlayers); // (its People: the lobby's open seats, and its joiners hear them)
             return new OnlineMatch(client, relay, link, host, game.Game);

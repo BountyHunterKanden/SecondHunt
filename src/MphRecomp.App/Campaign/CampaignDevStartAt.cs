@@ -4,11 +4,12 @@ namespace MphRecomp.App;
 
 internal sealed partial class CampaignRenderer
 {
-    // dev startat x,y,z[,yawDeg]: a second after the room starts, the player is moved there (to show a spot in a room,
-    // e.g. the ROM collision survey's pass-through faces); a public build never honours it
+    // dev startat x,y,z[,yawDeg[,steps]]: a second (or that many steps) after the room starts, the player is moved there
+    // (to show a spot in a room, e.g. the ROM collision survey's pass-through faces; steps past a landing cutscene);
+    // a public build never honours it
     Vector3? _devStartAt;
     Vector3 _devStartFacing = -Vector3.UnitZ;
-    int _devStartAtSteps;
+    int _devStartAtSteps, _devStartAtDelay = 60;
 
     void ConfigureDevStartAt(LaunchArgs args)
     {
@@ -21,11 +22,15 @@ internal sealed partial class CampaignRenderer
             float yaw = MathHelper.DegreesToRadians(v[3]);
             _devStartFacing = new Vector3(MathF.Sin(yaw), 0, -MathF.Cos(yaw));
         }
+        if (v.Length > 4)
+        {
+            _devStartAtDelay = (int)v[4];
+        }
     }
 
     void DevStartAtStep()
     {
-        if (_devStartAt is not Vector3 at || _host?.Player is not MphRead.Entities.PlayerEntity p || ++_devStartAtSteps < 60) return;
+        if (_devStartAt is not Vector3 at || _host?.Player is not MphRead.Entities.PlayerEntity p || ++_devStartAtSteps < _devStartAtDelay) return;
         _devStartAt = null;
         p.Teleport(at, _devStartFacing, _host.Scene.GetNodeRefContaining(at));
         p.PrevPosition = at;

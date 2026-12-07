@@ -75,6 +75,10 @@ namespace MphRecomp.Import
         void Run(ImportContext ctx, ImportRecipe recipe, string outDir, Action<float, string> progress, CancellationToken ct);
         // import retention: files of the source related to the item that no asset id links to, kept whole with its family
         IEnumerable<string> AlsoKeep(ImportRecipe recipe) => Array.Empty<string>();
+        // after the game's import is recorded (its items registered and usable): work that plays the item made, such as the
+        // arenas' bot move solve (12-04, docs/BOT_MOVE_SOLVER.md any-map plan A). Runs for every complete item
+        // (made now or kept), so a solve a stopped import left unfinished is picked up by the next one
+        void After(ImportRecipe recipe, Action<float, string> progress, CancellationToken ct) { }
     }
 
     // what one import has open: the game's file tree (a disc, a folder), and its files / paks / hashes, each read once
@@ -212,6 +216,9 @@ namespace MphRecomp.Import
 
         static GameDef Def(string gameId) => KnownGames.FirstOrDefault(g => g.Id == gameId)
             ?? throw new ArgumentException($"unknown game '{gameId}'", nameof(gameId));
+
+        // a disc ID (ID6) is the game's own disc, the one its recipes were made from (not one of its editions)
+        public static bool IsGameDisc(string gameId, string discId) => Def(gameId).DiscPrefixes.Any(p => discId.StartsWith(p, StringComparison.Ordinal));
 
         public ImportSources AcceptedSources(string gameId) => new()
         {
@@ -474,6 +481,27 @@ namespace MphRecomp.Import
                 report.Seconds = clock.Elapsed.TotalSeconds;
                 WriteState(report, sourceHashes);
             }
+            // each complete item's after-step (IImportKind.After: the arenas' bot move solve), now that it's recorded
+            for (int i = 0; i < recipes.Count; i++)
+            {
+                ImportRecipe r = recipes[i];
+                ImportItemInfo? item = report.Items.FirstOrDefault(x => x.Id == r.Id);
+                if (item?.Status != ItemImportStatus.Complete || !_kinds.TryGetValue(r.Kind, out IImportKind? kind)) continue;
+                ct.ThrowIfCancellationRequested();
+                var afterClock = Stopwatch.StartNew();
+                try
+                {
+                    kind.After(r, (f, msg) => progress?.Report((r.Id, 1, msg)), ct); // (the item's own share is done: its bar stays full)
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception e)
+                {
+                    // (the item itself is fine: its after-step is tried again by the next import)
+                    Console.WriteLine($"import {r.Id}: after-step failed: {e}");
+                }
+                item.Seconds += afterClock.Elapsed.TotalSeconds;
+            }
+            report.Seconds = clock.Elapsed.TotalSeconds;
             return report;
         }
 

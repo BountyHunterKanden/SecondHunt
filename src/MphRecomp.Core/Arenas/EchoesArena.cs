@@ -40,6 +40,10 @@ namespace MphRecomp.Arenas
             public string Game { get; init; } = "mp2";
         }
 
+        // the four arenas new in 0.6.0-beta (Main Quarry, Monitor Station, Phendrana Shorelines, Main Gyro Chamber): true holds
+        // them out of a public build again (Def.Dev), false ships them (2026-12-03 release prep; -releasegatestest checks it)
+        public const bool HeldArenas = false;
+
         public static readonly IReadOnlyList<Def> All = new[]
         {
             new Def("M01_SidehopperStation", 0x02690de1, "ECHOES SIDEHOPPER STATION", "Sidehopper Station", "echoes_m01", 1001),
@@ -50,17 +54,18 @@ namespace MphRecomp.Arenas
             new Def("M06_ShootingGallery", 0xd97a600b, "ECHOES SHOOTING GALLERY", "Shooting Gallery", "echoes_m06", 1006),
             // a story room as an arena (owner 2026-10-31, MiningPlaza.cs): Agon Wastes; public since the 2026-11-01 release
             new Def("M07_MiningPlaza", 0x427fad9a, "ECHOES MINING PLAZA", "Mining Plaza", "echoes_m07", 1007) { Pak = "Metroid3.pak" },
-            // Prime 1's Phazon Mines room (owner 2026-11-15, MainQuarry.cs): dev-only until the owner signs it off
+            // Prime 1's Phazon Mines room (owner 2026-11-15, MainQuarry.cs); the four new arenas below are public from 0.6.0-beta
+            // (owner 2026-12-03, the Wave 1b carve-out: "all of the new prime maps ... with all the same standards that mining plaza has")
             new Def(MainQuarry.Key, 0x643d038f, "PRIME MAIN QUARRY", "Main Quarry", "prime_m01", 1008)
-                { Pak = "metroid5.pak", Game = "mp1", Dev = true, Music = MainQuarry.MusicKey },
+                { Pak = "metroid5.pak", Game = "mp1", Dev = HeldArenas, Music = MainQuarry.MusicKey },
             // Prime 1's Magmoor Caverns and Phendrana Drifts rooms (owner 2026-11-16, Prime1Rooms.cs): dev-only for now
             new Def(Prime1Room.MonitorStationKey, 0x0c57a641, "PRIME MONITOR STATION", "Monitor Station", "prime_m02", 1009)
-                { Pak = "Metroid6.pak", Game = "mp1", Dev = true, Music = Prime1Room.MonitorStationMusic },
+                { Pak = "Metroid6.pak", Game = "mp1", Dev = HeldArenas, Music = Prime1Room.MonitorStationMusic },
             new Def(Prime1Room.ShorelinesKey, 0xf7285979, "PRIME PHENDRANA SHORELINES", "Phendrana Shorelines", "prime_m03", 1010)
-                { Pak = "Metroid3.pak", Game = "mp1", Dev = true, Music = Prime1Room.ShorelinesMusic },
+                { Pak = "Metroid3.pak", Game = "mp1", Dev = HeldArenas, Music = Prime1Room.ShorelinesMusic },
             // Echoes' Sanctuary Fortress room, frozen as the campaign leaves it (owner 2026-11-16, MainGyroChamber.cs): dev-only for now
             new Def(MainGyroChamber.Key, 0x73342a54, "ECHOES MAIN GYRO CHAMBER", "Main Gyro Chamber", "echoes_m08", 1011)
-                { Pak = "Metroid5.pak", Dev = true, Music = MainGyroChamber.MusicKey },
+                { Pak = "Metroid5.pak", Dev = HeldArenas, Music = MainGyroChamber.MusicKey },
         };
 
         public static Def? Find(string keyOrName) => All.FirstOrDefault(d =>
@@ -79,11 +84,13 @@ namespace MphRecomp.Arenas
             MphRead.Entities.JumpPadEntity.HostSameArcBit = ArenaCannons.SameArcBit;
             // (then the owner's baked pickup placements, any arena: PlacedPickups, so the ids before them stay; then
             // Shooting Gallery's turret, after them so their ids stay too: EchoesTurret)
-            SceneSetup.HostExtraEntities = (scene, room, entities) =>
-                MainQuarryCrane.Extra(scene, room, MiningPlazaCrates.Extra(scene, room, MiningPlazaGate.Extra(scene, room, MiningPlazaPillars.Extra(scene, room, EchoesGrapple.Extra(scene, room, EchoesTurret.Extra(scene, room, PlacedPickups.Extra(scene, room, EchoesMovement.Extra(scene, room,
-                    EchoesBreakables.Extra(scene, room, EchoesCrates.Extra(scene, room, EchoesAmmo.Extra(scene, room, entities)))))))))));
-            MphRead.Formats.CollisionDetection.HostEntityCollision = e => e is EchoesBreakableEntity || e is EchoesTurretEntity || e is EchoesTurretBaseEntity || e is MiningPlazaPillarEntity || e is MiningPlazaGateEntity || e is MiningPlazaCrateEntity || e is MainQuarryCraneEntity || e is MainQuarryPanelEntity;
+            SceneSetup.HostExtraEntities = (scene, room, entities) => ModeGlass.Extra(scene, room,   // (a mode's own glass, last: ModeGlass.cs)
+                Prime1Platform.Extra(scene, room, MainQuarryCrane.Extra(scene, room, MiningPlazaCrates.Extra(scene, room, MiningPlazaGate.Extra(scene, room, MiningPlazaPillars.Extra(scene, room, EchoesGrapple.Extra(scene, room, EchoesTurret.Extra(scene, room, PlacedPickups.Extra(scene, room, EchoesMovement.Extra(scene, room,
+                    EchoesBreakables.Extra(scene, room, EchoesCrates.Extra(scene, room, EchoesAmmo.Extra(scene, room, entities)))))))))))));
+            MphRead.Formats.CollisionDetection.HostEntityCollision = e => e is EchoesBreakableEntity || e is EchoesTurretEntity || e is EchoesTurretBaseEntity || e is MiningPlazaPillarEntity || e is MiningPlazaGateEntity || e is MiningPlazaCrateEntity || e is MainQuarryCraneEntity || e is MainQuarryPanelEntity || e is MainQuarryMagnetEntity || e is Prime1PlatformEntity || e is PlacedPropEntity || e is PlacedWallEntity || e is ModeGlassEntity;
             MphRead.Entities.BeamProjectileEntity.HostHitPush = EchoesTurret.Knock;   // (only the turret's shots)
+            // the bots' routes without the pads a match's mode switches off (the placer's "Off in a mode", 12-03)
+            SceneSetup.HostNodeData = ModeNav.Apply;
             // the view before a match's first spawn (these rooms have no intro sequence): the arena picture's lens
             MphRead.Entities.PlayerEntity.HostPreSpawnView = PreSpawnView;
         }
@@ -146,6 +153,9 @@ namespace MphRecomp.Arenas
             // pillars; T6 N3 2026-10-10): drawn in their own passes (EchoesStatics); absent in arenas without them
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public List<StaticSpot>? Statics { get; set; }
+            // the dev placer's props (PlacedProps: Main Gyro Chamber's Cliff Crate, owner 2026-12-01); absent elsewhere
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public List<PlacedProps.PropModel>? Props { get; set; }
             // Shooting Gallery's manned turret and bomb slot (EchoesTurret); absent in arenas without one
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public TurretSpot? Turret { get; set; }
@@ -162,6 +172,9 @@ namespace MphRecomp.Arenas
             public MiningPlazaGate.GateSpot? Gate { get; set; }
             // Main Quarry's crane, the wall it breaks and its scan panel (MainQuarryCrane); absent elsewhere
             public MainQuarryCrane.CraneSpot? Crane { get; set; }
+            // Monitor Station's sinking round platform (Prime1Platform; 12-01); absent elsewhere and in older imports
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public Prime1Platform.PlatformSpot? Platform { get; set; }
             public List<string> Notes { get; set; } = new();
         }
 
@@ -243,6 +256,14 @@ namespace MphRecomp.Arenas
         static readonly ArenaHdWriter.FluidLook Water = new(0x1af6276a, 5, 12, 0x16c37701, 16, 30,
             new[] { 0.486f, 0.631f, 0.553f }, new[] { 0.77f, 1.0f, 0.876f }, 0.7f);
         public static readonly float[] WaterFog = { 0.486f, 0.631f, 0.553f };
+
+        // a sinking platform's collision at its rest place (Prime1Platform.PlatformSpot.Tris: 9 floats a triangle, facing out)
+        static IEnumerable<(Vector3, Vector3, Vector3)> PlatformTris(Prime1Platform.PlatformSpot? p)
+        {
+            if (p == null) yield break;
+            float[] t = p.Tris;
+            for (int i = 0; i + 8 < t.Length; i += 9) yield return (new(t[i], t[i + 1], t[i + 2]), new(t[i + 3], t[i + 4], t[i + 5]), new(t[i + 6], t[i + 7], t[i + 8]));
+        }
 
         // a breakable's box as 12 outward-facing triangles: turned about MPH Y by its yaw as EchoesBreakableEntity turns it
         static IEnumerable<(Vector3, Vector3, Vector3)> GrateTris(BreakSpot b)
@@ -331,8 +352,8 @@ namespace MphRecomp.Arenas
 
         // into the MPH file system under root; the jump pads' launches are solved here when root is the game's own
         public static Info Import(Pak metroid6, Def def, string root, float scale = DefaultScale, Action<string>? log = null, Pak? audio = null, Pak? hud = null,
-            Pak? gunFx = null, Pak? misc = null)
-            => Import(metroid6, def, Layout.FileSystem(root, def), scale, null, log, fsRoot: root, audio: audio, hud: hud, gunFx: gunFx, misc: misc);
+            Pak? gunFx = null, Pak? misc = null, Pak? lockPak = null)
+            => Import(metroid6, def, Layout.FileSystem(root, def), scale, null, log, fsRoot: root, audio: audio, hud: hud, gunFx: gunFx, misc: misc, lockPak: lockPak);
 
         // tuned: the jump pads as a recipe holds them, one per cannon in ArenaCannons.Find's order (what a tuning run
         // left in arena.json's Cannons); null = solve them with MphRead's own player physics, which needs the arena
@@ -344,7 +365,7 @@ namespace MphRecomp.Arenas
         // EchoesSpider.ImportFx; null: the drawn stand-in)
         public static Info Import(Pak metroid6, Def def, Layout files, float scale, IReadOnlyList<ArenaCannons.Cannon>? tuned,
             Action<string>? log = null, Action<float, string>? progress = null, string? fsRoot = null, CancellationToken ct = default,
-            IReadOnlyList<ItemType>? crates = null, Pak? audio = null, Pak? hud = null, Pak? gunFx = null, byte[]? jingle = null, Pak? spiderFx = null, Pak? misc = null)
+            IReadOnlyList<ItemType>? crates = null, Pak? audio = null, Pak? hud = null, Pak? gunFx = null, byte[]? jingle = null, Pak? spiderFx = null, Pak? misc = null, Pak? lockPak = null)
         {
             var info = new Info { Key = def.Key, Scale = scale };
             progress?.Invoke(0, $"{def.InGameName}: collision and objects");
@@ -358,10 +379,16 @@ namespace MphRecomp.Arenas
 
             // collision
             Mrea.Collision col = area.ReadCollision();
+            // Main Gyro Chamber: the two shot-out windows' panes go, collision and look (MainGyroChamber.Panes, owner 12-01)
+            MainGyroChamber.Panes? gyroPanes = gyro ? MainGyroChamber.Panes.Find(area.ReadGeometry()) : null;
             var tris = new List<(Vector3 A, Vector3 B, Vector3 C)>();
             var editors = new List<CollisionDataEditor>();
+            // a Prime room's floor collision made to match its drawn floor in its boxes (DrawnFloor, owner 12-02)
+            DrawnFloor.Result? drawnFloor = Prime1Room.Find(def.Key)?.DrawnFloor is { Count: > 0 } floorBoxes
+                ? DrawnFloor.Find(col, area.ReadGeometry(), Map, floorBoxes) : null;
             for (int t = 0; t < col.TriangleCount; t++)
             {
+                if (drawnFloor != null && drawnFloor.Drop.Contains(t)) continue;
                 Vector3 V(int k) { int i = col.Triangles[3 * t + k]; return Map(col.Vertices[3 * i], col.Vertices[3 * i + 1], col.Vertices[3 * i + 2]); }
                 Vector3 a = V(0), b = V(1), c = V(2);
                 Vector3 n = Vector3.Cross(b - a, c - a);
@@ -370,6 +397,11 @@ namespace MphRecomp.Arenas
                 ulong flags = col.TriangleFlags[t];
                 // Main Gyro Chamber: the Window behind first puzzle's own collision gone, a hole (MainGyroChamber.WindowHole)
                 if (gyro && MainGyroChamber.WindowHole(col, t, Mrea.Collision.SurfaceOf(flags), info.Notes)) continue;
+                if (gyroPanes != null && gyroPanes.DropCollision(col, t, info.Notes))
+                {
+                    gyroPanes.Keep(col, t, a, b, c, TerrainOf(Mrea.Collision.SurfaceOf(flags)));   // (the Capture-only pane: ModeGlass)
+                    continue;
+                }
                 var ed = new CollisionDataEditor { Plane = new Vector4(n, Vector3.Dot(n, a)), LayerMask = (ushort)(4 | PrimaryAxis(n)) };
                 ed.Points.Add(a); ed.Points.Add(b); ed.Points.Add(c);
                 ed.Terrain = TerrainOf(Mrea.Collision.SurfaceOf(flags));
@@ -381,6 +413,20 @@ namespace MphRecomp.Arenas
                 if ((flags & Mrea.SpiderBall) != 0 && !gyro) ed.Flags |= CollisionFlags.SpiderTrack;   // (no spider ball in Main Gyro Chamber)
                 editors.Add(ed);
                 tris.Add((a, b, c));
+            }
+            if (drawnFloor != null)
+            {
+                foreach (var (a, b, c, surface, steep) in drawnFloor.Add)
+                {
+                    Vector3 n = Vector3.Cross(b - a, c - a).Normalized();
+                    var ed = new CollisionDataEditor { Plane = new Vector4(n, Vector3.Dot(n, a)), LayerMask = (ushort)(4 | PrimaryAxis(n)) };
+                    ed.Points.Add(a); ed.Points.Add(b); ed.Points.Add(c);
+                    ed.Terrain = TerrainOf(surface);
+                    if (steep) ed.Flags |= CollisionFlags.Bit12;
+                    editors.Add(ed);
+                    tris.Add((a, b, c));
+                }
+                info.Notes.Add($"drawn floor: {drawnFloor.Drop.Count} collision floors off the drawn one ({drawnFloor.Cells} cells) -> {drawnFloor.Add.Count} drawn triangles");
             }
             bool plaza = def.Key == MiningPlaza.Key, quarry = def.Key == MainQuarry.Key;
             int areaTris = tris.Count;
@@ -395,15 +441,26 @@ namespace MphRecomp.Arenas
             }
             // Mining Plaza's sealed exits: solid as their own actors are (MiningPlaza.Seals)
             if (plaza) MiningPlaza.Seals(metroid6, scripts, Map, Solid, info.Notes);
-            // Main Gyro Chamber: a crate in each morph ball tunnel mouth (found in the area's own collision), then its seals
-            List<float[]> gyroPlugs = gyro ? MainGyroChamber.TunnelPlugs(metroid6, new ArenaRaycaster(tris.GetRange(0, areaTris)), Map, info.Notes) : new();
-            if (gyro) MainGyroChamber.Seals(metroid6, scripts, Map, gyroPlugs, Solid, info.Notes);
+            // Main Gyro Chamber: its seals (the tunnel crates went 12-01, owner)
+            if (gyro) MainGyroChamber.Seals(metroid6, scripts, Map, Solid, info.Notes);
             // the Main Quarry's sealed doors and scenery; its crane, wall and panel in the bots' graph only (MainQuarry.Seals)
             if (quarry) MainQuarry.Seals(metroid6, objs1, Map, Solid, (a, b, c) => tris.Add((a, b, c)), info);
             // more Prime 1 rooms (Prime1Rooms.cs, thread fbb8db): sealed doors, solid platforms, Monitor Station's lava floor
             Prime1Room? p1 = Prime1Room.Find(def.Key);
             p1?.Seals(metroid6, objs1, Map, new ArenaRaycaster(tris.GetRange(0, areaTris)), Solid,
                 (a, b, c) => { Solid(a, b, c, Mrea.Surface.Stone); editors[^1].Terrain = Terrain.Lava; }, info.Notes);
+            // (12-05, owner "shouldnt we cap JUST that?") a flat floor over the ditch in each of the room's marked
+            // boxes, where a player got wedged and fell out of the room's shell (ArenaDitchPlug.cs; Monitor Station)
+            if (p1?.DitchPlugs is { Count: > 0 } plugBoxes)
+            {
+                var plugRay = new ArenaRaycaster(tris);
+                foreach ((Vector3 lo, Vector3 hi) in plugBoxes)
+                {
+                    ArenaDitchPlug.Result plugs = ArenaDitchPlug.Find(plugRay, lo, hi);
+                    foreach ((Vector3 a, Vector3 b, Vector3 c) in plugs.Caps) Solid(a, b, c, Mrea.Surface.Stone);
+                    info.Notes.Add(FormattableString.Invariant($"ditch plug: {plugs.Cells} cells ({plugs.Caps.Count} triangles) capped, within ({plugs.Min.X:0.0} {plugs.Min.Y:0.0} {plugs.Min.Z:0.0})..({plugs.Max.X:0.0} {plugs.Max.Y:0.0} {plugs.Max.Z:0.0})"));
+                }
+            }
             info.CollisionPolygons = editors.Count;
             var ray = new ArenaRaycaster(tris);
             // Mining Plaza's actors are lit by the area's own shape, not shadowed by their own collision
@@ -615,7 +672,10 @@ namespace MphRecomp.Arenas
                 breakLights ??= area.ReadLights()[0];
                 AddStatics(area, scripts, metroid6, Map, tris, lightRay, breakLights, info, placed);
                 if (plaza) MiningPlaza.Looks(metroid6, scripts, Map, lightRay, breakLights, info, placed);
-                if (gyro) MainGyroChamber.Looks(metroid6, scripts, gyroPlugs, Map, lightRay, breakLights, info, placed);
+                if (gyro) MainGyroChamber.Looks(metroid6, scripts, Map, lightRay, breakLights, info, placed);
+                if (gyro) MainGyroChamber.Props(metroid6, Map, lightRay, breakLights, info, placed);   // the dev placer's Cliff Crate (12-01)
+                // Prime's door lock on every sealed Prime door (Prime1DoorLock.cs; lockPak: Metroid3.pak for rooms whose pak lacks it)
+                if (quarry || p1 != null) Prime1DoorLock.Borrow(metroid6, lockPak, info.Notes, def.InGameName);
                 if (quarry) MainQuarry.Looks(metroid6, objs1, Map, lightRay, breakLights, info, placed);
                 if (quarry) MainQuarry.Crates(metroid6, objs1, Map, lightRay, breakLights, info, placed);
                 p1?.Looks(metroid6, objs1, Map, lightRay, breakLights, info, placed);
@@ -634,8 +694,14 @@ namespace MphRecomp.Arenas
             info.Grapples = EchoesGrapple.Import(def.Key, scripts, Map, info.Notes);
             // orb cannons -> jump pads (launch solved below, once the arena loads)
             List<ArenaCannons.Cannon> cannons = ArenaCannons.Find(scripts, ray, Map, scale, info.KillHeight, info.Notes);
-            // Main Gyro Chamber: a pad on each frozen elevator, after the cannon's (MainGyroChamber)
-            if (gyro) cannons.AddRange(MainGyroChamber.ElevatorPads(scripts, ray, Map, info.Notes));
+            // (Main Gyro Chamber's frozen elevators get no pads: the owner places their own, 12-03 "remove the two elevator
+            // replacement pads and let me place them on my own"), and none for the morph ball cannon either (owner 12-03 late,
+            // "please remove the pad that replaces the morph ball cannon and let me add it"); its recipe tunes none
+            if (gyro && cannons.Count > 0)
+            {
+                info.Notes.Add($"Main Gyro Chamber: no pad for the morph ball cannon ({cannons.Count} cannon left padless; the owner places their own)");
+                cannons.Clear();
+            }
             foreach (ArenaCannons.Cannon c in cannons) c.EntityId = id++;
             if (tuned != null) ApplyTuning(def, cannons, tuned);
             info.Cannons = cannons;
@@ -646,8 +712,11 @@ namespace MphRecomp.Arenas
             List<Vector3> anchors = ents.OfType<PlayerSpawnEntityEditor>().Select(e => e.Position).ToList();
             // the grates are solid (CollisionDetection.HostEntityCollision): bots walk on them, so the graph has no nodes on
             // the pool floors under them that a bot on top can't reach
-            ArenaRaycaster navRay = info.Breakables?.Any(b => b.Kind == "grate") == true
-                ? new ArenaRaycaster(tris.Concat(info.Breakables.Where(b => b.Kind == "grate").SelectMany(GrateTris)).ToList()) : ray;
+            // (and Monitor Station's sinking platform, an entity outside the room's collision, is floor at its rest place: a
+            // stepping stone over the lava, owner 12-07 [bot-cook-ship] "treat it as solid ground")
+            var navMore = (info.Breakables?.Where(b => b.Kind == "grate").SelectMany(GrateTris) ?? Enumerable.Empty<(Vector3, Vector3, Vector3)>())
+                .Concat(PlatformTris(info.Platform)).ToList();
+            ArenaRaycaster navRay = navMore.Count > 0 ? new ArenaRaycaster(tris.Concat(navMore).ToList()) : ray;
             // the water's floors are left with the Gravity Boost (ArenaNav version 3)
             List<(Vector3, Vector3)> navWater = (info.Fluids ?? new()).Where(f => f.Kind == "water")
                 .Select(f => (new Vector3(f.Min[0], f.Min[1], f.Min[2]), new Vector3(f.Max[0], f.Max[1], f.Max[2]))).ToList();
@@ -663,21 +732,58 @@ namespace MphRecomp.Arenas
                     .Select(st => new ArenaRaycaster(baseTris.Concat(MiningPlazaPillars.StateTris(pillars, st & ((1 << pillars.Count) - 1)))
                         .Concat(gate != null ? MiningPlazaGate.StateTris(gate, (st >> pillars.Count & 1) != 0) : Enumerable.Empty<(Vector3, Vector3, Vector3)>()).ToList())).ToList();
             }
+            // (the bot paths cook, docs/BOT_MATCH_BEHAVIOUR_PLAN.md steps 2-3, 12-07 [bot-cook-ship]: every spawn, pickup, mode
+            // marker and stand mark is a seed, and the links the PC cook proved ship with the app: ArenaCook.cs)
+            var cookSeeds = new List<(string Kind, string Name, Vector3 Pos)>();
+            List<(Vector3 From, Vector3 To, bool Walk)>? shippedLinks = ArenaCook.Shipped(def.Archive);
             ArenaNav.Graph Nav()
             {
                 var jumps = cannons.Where(c => !c.Dropped).Select(c => (c.PadV, c.TargetV)).ToList();
-                int heavyFrom = jumps.Count;   // the placed pads, which an octolith carrier's routes avoid (owner 2026-11-01)
+                // the pads an octolith carrier is too heavy for go last (from heavyFrom on: the carrier's routes avoid them):
+                // the placed pads (owner 2026-11-01) unless the file lets a carrier ride one, and any of the game's pads the
+                // file makes too heavy (the placer's "Pad octolith rule", owner 2026-12-03)
+                var heavy = new List<(Vector3, Vector3)>();
                 // the shipped placement file's jump pads and spawns (Mining Plaza, owner 2026-11-01: bots ride the placed pads)
                 if (PlacedPickups.Files.TryGetValue(def.Id, out PickupPlacement.FileData? placed))
                 {
                     static Vector3 P(float[] v) => new Vector3(v[0], v[1], v[2]);
-                    jumps.AddRange(placed.JumpPads.Where(j => j.Pos is { Length: 3 } && j.Target is { Length: 3 }).Select(j => (P(j.Pos), P(j.Target))));
+                    heavy.AddRange(jumps.Where(j => PickupPlacement.ArenaHeavy(placed, j.Item1)));
+                    jumps.RemoveAll(j => PickupPlacement.ArenaHeavy(placed, j.Item1));
+                    for (int k = 0; k < placed.JumpPads.Count; k++)
+                    {
+                        PickupPlacement.JumpPadSpotData j = placed.JumpPads[k];
+                        if (j.Pos is not { Length: 3 } || j.Target is not { Length: 3 }) continue;
+                        // (Main Quarry's pad 3 is aimed at the crane's magnet wherever the crane rests, MainQuarryCrane.MagnetPad:
+                        // no bot rides it nor walks onto it, a flight to its own pad; owner 12-07 "Yes, after the install")
+                        Vector3 to = quarry && k == MainQuarryCrane.MagnetPad ? P(j.Pos) : P(j.Target);
+                        (j.Carry == true ? jumps : heavy).Add((P(j.Pos), to));
+                    }
                     anchors.AddRange(placed.Spawns.Where(sp => sp.Pos is { Length: 3 }).Select(sp => P(sp.Pos)));
                 }
-                return stateRays != null ? ArenaNav.BuildSets(stateRays, anchors, info.KillHeight, jumps, navWater, heavyFrom)
-                    : ArenaNav.Build(navRay, anchors, info.KillHeight, jumps, navWater, noBots: p1?.NoBots, human: p1 != null);
+                int heavyFrom = jumps.Count;
+                jumps.AddRange(heavy);
+                // (an arena with placed pads and one room state, Main Gyro Chamber 12-03: the carrier's set too, so a bot with
+                // an octolith rides the cannons and the elevators' pads but never the placed pads it's too heavy for)
+                // (the human scan: the Prime 1 rooms, and Main Quarry, which has its own class; with the old scan Quarry's
+                // walkway had no nodes at all, owner 12-04 "doesn't go up the walkway". BuildSets has no human scan, so
+                // these rooms stay on one set as before)
+                // (any-map plan B, 12-04, docs/BOT_MOVE_SOLVER.md: the human scan on every arena, Echoes rooms too,
+                // through BuildSets for the rooms with state sets; the Prime 1 rooms and Quarry keep their one set as before.
+                // HumanEverywhere is OFF until the owner picks how the solve keeps up with it: Sidehopper 1,053 -> 9,155 links)
+                bool prime = p1 != null || quarry, human = prime || HumanEverywhere;
+                List<ArenaRaycaster>? sets = stateRays ?? (!prime && heavyFrom < jumps.Count ? new List<ArenaRaycaster> { navRay } : null);
+                // (the owner's "bots can stand here" marks from the shipped file, the placer's Bot paths: BotMarks.cs)
+                List<Vector3> stands = BotMarks.Stands(PlacedPickups.Files.GetValueOrDefault(def.Id));
+                cookSeeds = ArenaCook.Seeds(ents.Select(e => (e.Type, e.Position)), PlacedPickups.Files.GetValueOrDefault(def.Id), stands);
+                List<Vector3> seeds = cookSeeds.Select(q => q.Pos).ToList();
+                return sets != null ? ArenaNav.BuildSets(sets, anchors, info.KillHeight, jumps, navWater, heavyFrom, stand: stands, human: human, seeds: seeds, bridges: shippedLinks)
+                    : ArenaNav.Build(navRay, anchors, info.KillHeight, jumps, navWater, noBots: p1?.NoBots, human: human, stand: stands, seeds: seeds, bridges: shippedLinks);
             }
+            var navTime = System.Diagnostics.Stopwatch.StartNew();
             ArenaNav.Graph nav = Nav();
+            // recomp (owner 12-02, a re-import sat minutes here): the time, in the app's log
+            Console.WriteLine($"import {def.InGameName}: bot navigation, {nav.Nodes.Count} nodes, {navTime.ElapsedMilliseconds} ms on {(ArenaNav.Threads ? ArenaNav.Cores : 1)} cores ({ArenaNav.LastTimes})");
+            foreach (string line in ArenaCook.CheckLines(def.InGameName, cookSeeds, nav, shippedLinks?.Count ?? 0)) Console.WriteLine(line);
             info.NavNodes = nav.Nodes.Count;
             info.NavLinks = nav.Links.Count > 0 ? nav.Links : null;
             info.NavVersion = ArenaNav.Version;
@@ -703,8 +809,13 @@ namespace MphRecomp.Arenas
                 List<Mrea.ScriptObject> withGenerated = area.ReadScripts(includeGenerated: true);
                 TurretLook? fxLook = turretLook ?? (EchoesTurret.GrateGenerator(withGenerated) != null ? new TurretLook() : null);
                 List<TurretFx>? turretFx = fxLook != null ? EchoesTurret.ImportFx(metroid6, withGenerated, Map, files.HdDir, info.Notes, placed, fxLook, gratesOnly: turretLook == null) : null;
+                // Main Gyro Chamber's Capture-only pane (ModeGlass): its glass in a pass after every placed one
+                int glassPass = placed.Count == 0 ? ArenaHdWriter.FirstPlacedPass : Math.Max(ArenaHdWriter.FirstPlacedPass, placed.Max(p => p.Pass) + 1);
                 ArenaHdWriter.Result hd = ArenaHdWriter.Write(area, metroid6, Map, files.HdDir, sky,
-                    info.Crates.Count > 0 ? CrateModel : uint.MaxValue, CrateActorScale, placed, fluids);
+                    info.Crates.Count > 0 ? CrateModel : uint.MaxValue, CrateActorScale, placed, fluids, gyroPanes != null ? gyroPanes.DropRender : null,
+                    gyroPanes != null ? (gyroPanes.KeepRender, glassPass) : null);
+                ModeGlass.Write(files.HdDir, gyroPanes?.CapturePaneIn(glassPass) is { } pane && hd.AreaPassTriangles > 0 ? new[] { pane } : null);
+                if (gyroPanes != null) info.Notes.Add(gyroPanes.Note);
                 info.HdTriangles = hd.Triangles;
                 info.Notes.Add($"HD look: {hd.Triangles} triangles in {hd.Batches} batches, {hd.Materials} materials, {hd.Textures} textures"
                     + (hd.Undecoded > 0 ? $" ({hd.Undecoded} not decoded)" : "") + $", mesh {hd.Bytes / 1024} KB"
@@ -782,6 +893,7 @@ namespace MphRecomp.Arenas
             WriteEntities();
             string nodeFile = Path.Combine(files.NodeDir, $"{def.Archive}_Node.bin");
             File.WriteAllBytes(nodeFile, ArenaNav.Write(nav));
+            if (ArenaCook.SaveCook && nav.Cook != null) ArenaCook.WriteCook(dir, nav.Cook);
             File.WriteAllText(infoFile, JsonSerializer.Serialize(info, new JsonSerializerOptions { WriteIndented = true }));
             if (cannons.Count > 0 && tuned == null)
             {
@@ -796,6 +908,7 @@ namespace MphRecomp.Arenas
                     info.NavNodes = nav.Nodes.Count;
                     info.NavLinks = nav.Links.Count > 0 ? nav.Links : null;
                     File.WriteAllBytes(nodeFile, ArenaNav.Write(nav));
+                    if (ArenaCook.SaveCook && nav.Cook != null) ArenaCook.WriteCook(dir, nav.Cook);
                     foreach (ArenaCannons.Cannon c in cannons.Where(c => c.Dropped)) info.Notes.Add($"cannon '{c.Name}': no jump pad (no launch lands on its target)");
                     File.WriteAllText(infoFile, JsonSerializer.Serialize(info, new JsonSerializerOptions { WriteIndented = true }));
                 }
@@ -1080,6 +1193,9 @@ namespace MphRecomp.Arenas
         // lists or starts matches. An arena imported there takes the place of one staged into the game's file system.
         public static string? ImportRoot { get; set; }
 
+        // any-map plan B (12-04): the human nav scan on the Echoes rooms too (Nav()); off for now, see there
+        public const bool HumanEverywhere = false;
+
         public const string ImportKind = "arenas";
 
         public static string ItemDir(string importRoot, Def d) => Path.Combine(importRoot, ImportKind, d.Key);
@@ -1135,8 +1251,12 @@ namespace MphRecomp.Arenas
                 MiningPlazaCrates.SetRoom(d.Id, info);
                 MiningPlazaGate.SetRoom(d.Id, info);
                 MainQuarryCrane.SetRoom(d.Id, info);
+                Prime1Platform.SetRoom(d.Id, info);
                 EchoesStatics.SetRoom(d.Id, info);
+                PlacedProps.SetRoom(d.Id, info);
+                ModeGlass.SetRoom(d.Id, hd);
                 EchoesMovement.SetRoom(d.Id, info);
+                MphRecomp.Holiday.HolidayGround.SetRoom(d.Id, info); // its Dark Water pools: no ground snow on them
                 ArenaNav.SetRoom(d.Id, info);
                 count++;
             }
@@ -1232,8 +1352,11 @@ namespace MphRecomp.Arenas
                 MiningPlazaCrates.SetRoom(d.Id, null);
                 MiningPlazaGate.SetRoom(d.Id, null);
                 MainQuarryCrane.SetRoom(d.Id, null);
+                Prime1Platform.SetRoom(d.Id, null);
                 EchoesStatics.SetRoom(d.Id, null);
+                PlacedProps.SetRoom(d.Id, null);
                 EchoesMovement.SetRoom(d.Id, null);
+                MphRecomp.Holiday.HolidayGround.SetRoom(d.Id, null);
                 ArenaNav.SetRoom(d.Id, null);
             }
             Register(root);

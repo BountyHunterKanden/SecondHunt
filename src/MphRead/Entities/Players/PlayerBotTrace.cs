@@ -1,4 +1,5 @@
 using System;
+using MphRead.Formats;
 using OpenTK.Mathematics;
 
 namespace MphRead.Entities
@@ -26,6 +27,9 @@ namespace MphRead.Entities
             // the move buttons held (X fwd, B back, Y left, A right), L jump, R fire
             public string HostTraceButtons => $"{(_buttons.X.IsDown ? "X" : "-")}{(_buttons.B.IsDown ? "B" : "-")}{(_buttons.Y.IsDown ? "Y" : "-")}"
                 + $"{(_buttons.A.IsDown ? "A" : "-")}{(_buttons.L.IsDown ? "L" : "-")}{(_buttons.R.IsDown ? "R" : "-")}";
+
+            private (int F14, int F1C, int F20, int F24, bool F28, int Type) _navDbg;
+            public string HostNavDebug => $"nav 14:{_navDbg.F14} 1C:{_navDbg.F1C} 20:{_navDbg.F20} 24:{_navDbg.F24} 28:{(_navDbg.F28 ? 1 : 0)} type {_navDbg.Type} n44 {(_node44 is NodeData3 n ? $"{n.Position.X:0.0} {n.Position.Y:0.0} {n.Position.Z:0.0}" : "-")}";
 
             public ItemInstanceEntity? HostTargetItem => Flags2.TestFlag(AiFlags2.TargetItem) ? _itemC8 : null;
             public string HostTraceItem => _itemC8 is ItemInstanceEntity it

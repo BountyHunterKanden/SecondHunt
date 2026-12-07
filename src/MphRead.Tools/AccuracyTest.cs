@@ -202,10 +202,277 @@ namespace MphRead
                     }
                 }
             }
+            else if (test == "zfight" && args.Length >= 3)
+            {
+                // "zfight <ROOM> [maxGap]": Discord 12-01 "flickering scenery" (final area): pairs of the room model's
+                // triangles on different meshes that lie in one plane (normals within ~2.5 deg, gap <= maxGap, default
+                // 0.02) and overlap, i.e. z-fight candidates. Decal-mode materials are skipped (their own draw pass).
+                ZFight(args[2], args.Length >= 4 ? Single.Parse(args[3], _inv) : 0.02f);
+            }
+            else if (test == "tdecals")
+            {
+                // "tdecals": rooms whose model has decal materials drawn see-through (alpha below 31)
+                foreach (string name in MphRead.Metadata.RoomList.Select(r => r.Name))
+                {
+                    try
+                    {
+                        Model model = Read.GetRoomModelInstance(name).Model;
+                        var mats = model.Materials.Where(m => m.RenderMode == RenderMode.Decal && m.Alpha < 31)
+                            .Select(m => $"{m.Name}(a{m.Alpha})").Distinct().ToList();
+                        if (mats.Count > 0)
+                        {
+                            Console.WriteLine($"  TDECAL {name}: {String.Join(", ", mats)}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"  TDECAL {name}: {ex.GetType().Name}");
+                    }
+                }
+            }
+            else if (test == "where")
+            {
+                // "where <ROOM> [steps]": where the player stands and faces after that many steps (no input)
+                using CampaignHost host = CampaignHost.Start(args[2], collectDrawItems: true);
+                int steps = args.Length >= 4 ? Int32.Parse(args[3]) : 1000;
+                for (int i = 0; i < steps; i++)
+                {
+                    host.Step(default);
+                }
+                Console.WriteLine($"  WHERE {args[2]} after {steps}: pos {Fmt(host.Player.Position)} facing {Fmt(host.Player.FacingVector)}");
+            }
+            else if (test == "ride")
+            {
+                // "ride [ROOM] [platformId] [frames]": Discord 12-03 "standing on moving objects moves me a little" /
+                // hud-visuals-audit #14 (Docking Bay slide). Lists the room's platforms; with an id, drops the player onto
+                // it and logs the player's position in the platform's own frame. A rider that's carried keeps that
+                // offset; any drift in it is the nudge.
+                Ride(args.Length >= 3 ? args[2] : "UNIT2_RM8", args.Length >= 4 ? Int32.Parse(args[3]) : -1,
+                    args.Length >= 5 ? Int32.Parse(args[4]) : 600);
+            }
             else
             {
                 Console.WriteLine($"  unknown test '{test}' (jump [trace.csv], walk <trace.csv>, idle [nodraw])");
             }
+        }
+
+        private static void ZFight(string room, float maxGap)
+        {
+            Model model = Read.GetRoomModelInstance(room).Model;
+            var tris = new List<(Vector3 A, Vector3 B, Vector3 C, Vector3 N, float D, int Mesh, string Node, string Mat)>();
+            for (int n = 0; n < model.Nodes.Count; n++)
+            {
+                Node node = model.Nodes[n];
+                if (node.MeshCount == 0 || !node.Enabled)
+                {
+                    continue;
+                }
+                for (int m = node.MeshId / 2; m < node.MeshId / 2 + node.MeshCount; m++)
+                {
+                    Mesh mesh = model.Meshes[m];
+                    Material mat = model.Materials[mesh.MaterialId];
+                    // ZF_ALL=1 also checks decals and different materials on one mesh
+                    if (mat.RenderMode == RenderMode.Decal && Environment.GetEnvironmentVariable("ZF_ALL") == null)
+                    {
+                        continue;
+                    }
+                    var strip = new List<MphRead.Export.Collada.Vertex>();
+                    var list = new List<MphRead.Export.Collada.Vertex>();
+                    MphRead.Export.Collada.ExportDlist(model, mesh.DlistId, strip, list);
+                    for (int v = 0; v + 2 < list.Count; v += 3)
+                    {
+                        Vector3 a = list[v].Position * model.Scale, b = list[v + 1].Position * model.Scale, c = list[v + 2].Position * model.Scale;
+                        Vector3 nrm = Vector3.Cross(b - a, c - a);
+                        if (nrm.Length < 1e-6f)
+                        {
+                            continue;
+                        }
+                        nrm.Normalize();
+                        tris.Add((a, b, c, nrm, Vector3.Dot(nrm, a), m, node.Name, Environment.GetEnvironmentVariable("ZF_ALL") != null ? $"{mat.Name}/{mat.RenderMode}/{mat.PolygonMode}/a{mat.Alpha}/tex{mat.TextureId}:{(mat.TextureId >= 0 && mat.TextureId < model.Recolors[0].Textures.Count ? model.Recolors[0].Textures[mat.TextureId].Format.ToString() : "-")}/anim{mat.TexcoordAnimationId}" : $"{mat.Name}/{mat.RenderMode}/{mat.PolygonMode}"));
+                    }
+                }
+            }
+            Console.WriteLine($"  {room}: {tris.Count} triangles, {model.Meshes.Count} meshes");
+            var found = new Dictionary<string, (int Count, float Area, Vector3 At)>();
+            for (int i = 0; i < tris.Count; i++)
+            {
+                for (int j = i + 1; j < tris.Count; j++)
+                {
+                    var t = tris[i];
+                    var u = tris[j];
+                    // ZF_SAME=1 also checks triangles of one mesh against each other (a mesh folded onto itself)
+                    if (t.Mesh == u.Mesh && Environment.GetEnvironmentVariable("ZF_SAME") == null
+                        && (Environment.GetEnvironmentVariable("ZF_ALL") == null || t.Mat == u.Mat))
+                    {
+                        continue;
+                    }
+                    float dot = Vector3.Dot(t.N, u.N);
+                    if (MathF.Abs(dot) < 0.999f)
+                    {
+                        continue;
+                    }
+                    // u's corners against t's plane
+                    float da = Vector3.Dot(t.N, u.A) - t.D, db = Vector3.Dot(t.N, u.B) - t.D, dc = Vector3.Dot(t.N, u.C) - t.D;
+                    if (MathF.Abs(da) > maxGap || MathF.Abs(db) > maxGap || MathF.Abs(dc) > maxGap)
+                    {
+                        continue;
+                    }
+                    float area = OverlapArea(t.A, t.B, t.C, u.A, u.B, u.C, t.N);
+                    if (area < 0.01f)
+                    {
+                        continue;
+                    }
+                    string key = String.CompareOrdinal(t.Mat, u.Mat) <= 0
+                        ? $"{t.Node}:{t.Mat} <> {u.Node}:{u.Mat}" : $"{u.Node}:{u.Mat} <> {t.Node}:{t.Mat}";
+                    found.TryGetValue(key, out var f);
+                    if (Environment.GetEnvironmentVariable("ZF_ALL") != null)
+                    {
+                        key += $" n {Fmt(t.N)}";
+                    }
+                    found.TryGetValue(key, out f);
+                    found[key] = (f.Count + 1, f.Area + area, f.Count == 0 ? (t.A + t.B + t.C) / 3 : f.At);
+                }
+            }
+            foreach (var kv in found.OrderByDescending(k => k.Value.Area).Take(Environment.GetEnvironmentVariable("ZF_ALL") != null ? 2000 : 30))
+            {
+                Console.WriteLine($"  ZFIGHT area {kv.Value.Area,8:0.00} pairs {kv.Value.Count,4} at {Fmt(kv.Value.At)}  {kv.Key}");
+            }
+            Console.WriteLine($"  ZFIGHT {room}: {found.Count} mesh pairs overlap in one plane (gap <= {maxGap})");
+        }
+
+        // overlap area of two triangles in one plane (projected on the plane's dominant axis), by clipping one by the other
+        private static float OverlapArea(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 e, Vector3 f, Vector3 n)
+        {
+            int ax = MathF.Abs(n.X) > MathF.Abs(n.Y) ? (MathF.Abs(n.X) > MathF.Abs(n.Z) ? 0 : 2) : (MathF.Abs(n.Y) > MathF.Abs(n.Z) ? 1 : 2);
+            Vector2 P(Vector3 v) => ax == 0 ? new Vector2(v.Y, v.Z) : ax == 1 ? new Vector2(v.X, v.Z) : new Vector2(v.X, v.Y);
+            var poly = new List<Vector2> { P(d), P(e), P(f) };
+            Vector2[] clip = { P(a), P(b), P(c) };
+            float sign = Cross2(clip[1] - clip[0], clip[2] - clip[0]) > 0 ? 1 : -1;
+            for (int k = 0; k < 3 && poly.Count > 0; k++)
+            {
+                Vector2 c0 = clip[k], c1 = clip[(k + 1) % 3];
+                var next = new List<Vector2>();
+                for (int q = 0; q < poly.Count; q++)
+                {
+                    Vector2 p0 = poly[q], p1 = poly[(q + 1) % poly.Count];
+                    float s0 = sign * Cross2(c1 - c0, p0 - c0), s1 = sign * Cross2(c1 - c0, p1 - c0);
+                    if (s0 >= 0)
+                    {
+                        next.Add(p0);
+                    }
+                    if (s0 >= 0 != s1 >= 0)
+                    {
+                        next.Add(p0 + (p1 - p0) * (s0 / (s0 - s1)));
+                    }
+                }
+                poly = next;
+            }
+            float area = 0;
+            for (int q = 0; q < poly.Count; q++)
+            {
+                area += Cross2(poly[q], poly[(q + 1) % poly.Count]);
+            }
+            float scale = MathF.Abs(ax == 0 ? n.X : ax == 1 ? n.Y : n.Z);
+            return MathF.Abs(area) / 2 / Math.Max(scale, 0.01f);
+        }
+
+        private static float Cross2(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+
+        private static void Ride(string room, int platformId, int frames)
+        {
+            using CampaignHost host = CampaignHost.Start(room, collectDrawItems: true);
+            for (int i = 0; i < 300; i++)
+            {
+                host.Step(default);
+            }
+            PlatformEntity? target = null;
+            foreach (EntityBase ent in host.Scene.Entities)
+            {
+                if (ent is PlatformEntity plat)
+                {
+                    EntityCollision? col = plat.EntityCollision[0];
+                    Console.WriteLine($"  platform {plat.Id,3} model {plat.Data.ModelId,3} positions {plat.Data.PositionCount}"
+                        + $" at {Fmt(plat.Position)} vel {Fmt(plat.Velocity)} col {(col?.Collision != null ? "yes" : "no")}"
+                        + (col?.Collision != null ? $" center {Fmt(col.CurrentCenter)} r {col.MaxDistance:0.00}" : ""));
+                    if (plat.Id == platformId)
+                    {
+                        target = plat;
+                    }
+                }
+            }
+            if (target == null)
+            {
+                return;
+            }
+            EntityCollision entCol = target.EntityCollision[0]!;
+            // RIDE_OFFSET=x,z (world units) puts her off-centre, e.g. near an edge
+            string[] off = (Environment.GetEnvironmentVariable("RIDE_OFFSET") ?? "0,0").Split(',');
+            var offset = new Vector3(Single.Parse(off[0], CultureInfo.InvariantCulture), 2.5f, Single.Parse(off[1], CultureInfo.InvariantCulture));
+            host.PlacePlayer(entCol.CurrentCenter + offset, Vector3.UnitZ);
+            Vector3? firstLocal = null;
+            int standFrames = 0, lostFrames = 0;
+            float maxDrift = 0, minY = Single.MaxValue, maxY = Single.MinValue;
+            Vector3 prevLocal = default;
+            for (int f = 1; f <= frames; f++)
+            {
+                // RIDE_INPUT=walk: forward held 60 frames from RIDE_AT (200); jump: jump pressed at RIDE_AT and 100 frames later
+                string mode = Environment.GetEnvironmentVariable("RIDE_INPUT") ?? "";
+                int at = Int32.TryParse(Environment.GetEnvironmentVariable("RIDE_AT"), out int a) ? a : 200; // when walk/jump start
+                var input = new CampaignInput();
+                if (mode == "walk" && f >= at && f < at + 60)
+                {
+                    input.Move = new System.Numerics.Vector2(0, 1);
+                }
+                else if (mode == "jump" && (f == at || f == at + 1 || f == at + 100 || f == at + 101))
+                {
+                    input.Buttons = CampaignButtons.Jump;
+                }
+                host.Step(input);
+                Vector3 local = Matrix.Vec3MultMtx4(host.Player.Position, entCol.Transform.Inverted());
+                bool standing = host.Player.Flags1.TestFlag(PlayerFlags1.Standing);
+                bool onEnt = host.Player.Flags1.TestFlag(PlayerFlags1.CollidingEntity);
+                if (standing && onEnt)
+                {
+                    standFrames++;
+                    firstLocal ??= local;
+                }
+                else if (firstLocal != null)
+                {
+                    lostFrames++;
+                    if (mode == "lost")
+                    {
+                        Console.WriteLine($"  {f,4} LOST contact: local {Fmt(local)} stand {(standing ? 1 : 0)} ent {(onEnt ? 1 : 0)}");
+                    }
+                }
+                if (firstLocal != null && mode == "")
+                {
+                    minY = Math.Min(minY, local.Y);
+                    maxY = Math.Max(maxY, local.Y);
+                }
+                if (mode == "trace" && f >= 20 && f <= 60)
+                {
+                    Console.WriteLine($"  {f,4} local {Fmt(local)} speed {Fmt(host.Player.Speed)} stand {(standing ? 1 : 0)} ent {(onEnt ? 1 : 0)}"
+                        + $" plat {Fmt(entCol.Transform.Row3.Xyz)} vel {Fmt(target.Velocity)} root {Fmt(target.Position)}");
+                }
+                if (mode != "" && mode != "trace" && f >= at - 5 && f <= at + 130 && f % 3 == 0)
+                {
+                    Vector3 d = local - prevLocal;
+                    Console.WriteLine($"  {f,4} local {Fmt(local)} step {Fmt(d)} stand {(standing ? 1 : 0)} ent {(onEnt ? 1 : 0)} plat vel {Fmt(target.Velocity)}");
+                }
+                prevLocal = local;
+                float drift = firstLocal == null ? 0 : (local.Xz - firstLocal.Value.Xz).Length;
+                if (firstLocal != null)
+                {
+                    maxDrift = Math.Max(maxDrift, drift);
+                }
+                if (mode == "" && (f % 10 == 0 || f <= 4))
+                {
+                    Console.WriteLine($"  {f,4} pos {Fmt(host.Player.Position)} local {Fmt(local)} drift {drift:0.0000}"
+                        + $" plat {Fmt(entCol.Transform.Row3.Xyz)} stand {(standing ? 1 : 0)} ent {(onEnt ? 1 : 0)}");
+                }
+            }
+            Console.WriteLine($"  RIDE {room} platform {platformId}: standing on it {standFrames}/{frames} frames, lost {lostFrames},"
+                + $" horizontal drift in its frame max {maxDrift:0.0000}, height in its frame {minY:0.0000}..{maxY:0.0000}");
         }
 
         // collectDrawItems = true is how the Android app runs it, and it matters: the draw pass is also where model

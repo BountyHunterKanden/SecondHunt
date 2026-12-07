@@ -98,6 +98,19 @@ namespace MphRead
                 // 7) a plain round trip is unchanged
                 RecompSettings r = RecompSettings.Load(path);
                 Check("round trip", r.FrameRate == 30 && r.Music == "plain" && r.TouchControls == "off");
+
+                // 8) HOLIDAY MODE's default is "auto" since 0.6.0-beta (owner 2026-12-07): a file from before (no
+                // HolidayDefault) switches its saved "off" once; "on" stays; a file saved since keeps a player's OFF
+                string hol = Path.Combine(dir, "holiday.json");
+                Check("holiday: a fresh file is auto", new RecompSettings().HolidayMode == "auto");
+                File.WriteAllText(hol, "{ \"HolidayMode\": \"off\", \"Music\": \"plain\" }");
+                RecompSettings oldOff = RecompSettings.Load(hol);
+                Check("holiday: an old file's off becomes auto", oldOff.HolidayMode == "auto" && oldOff.Music == "plain");
+                File.WriteAllText(hol, "{ \"HolidayMode\": \"on\" }");
+                Check("holiday: an old file's on stays on", RecompSettings.Load(hol).HolidayMode == "on");
+                oldOff.HolidayMode = "off";
+                oldOff.Save(hol);
+                Check("holiday: off picked after the switch stays off", RecompSettings.Load(hol).HolidayMode == "off");
             }
             catch (Exception e)
             {

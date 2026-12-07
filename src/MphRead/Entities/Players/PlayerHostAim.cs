@@ -69,7 +69,8 @@ namespace MphRead.Entities
             }
             // rebuilt from this step's camera each call (UpdateAimVecs runs twice a frame), as the app will after the step
             float dist = (HostTrueAimCam & 0x3FFF) / 4096f;
-            if (!HostThirdPersonOffset(_scene, CameraInfo.ViewMatrix, (HostTrueAimCam & 0x4000) != 0, ref dist, out Vector3 offset)
+            // (the unshaken view, as the app places its camera from: the charge shake turns the view, not the aim)
+            if (!HostThirdPersonOffset(_scene, CameraInfo.UnshakenView, (HostTrueAimCam & 0x4000) != 0, ref dist, out Vector3 offset)
                 || offset == Vector3.Zero)
             {
                 return;
@@ -100,10 +101,36 @@ namespace MphRead.Entities
         }
 
         // the nearest beam stop on p1 -> p2, as BeamProjectileEntity.CheckCollision tests a shot
-        private float HostAimRayHit(Vector3 p1, Vector3 p2)
+        private float HostAimRayHit(Vector3 p1, Vector3 p2) => HostAimRayHit(p1, p2, out _);
+
+        // recomp: the custom reticle's ON ENEMY colour (the HUD editor, owner 2026-11-23): the aim's ray from the eye, out to
+        // twice the aim distance, first meets a campaign enemy or a hunter not on this player's team. Display only (it reads
+        // the scene and sets nothing), so matches and replays play the same.
+        public bool HostAimOnFoe()
+        {
+            if (Health == 0 || IsAltForm || HostSeated)
+            {
+                return false;
+            }
+            Vector3 eye = CameraInfo.Position;
+            Vector3 dir = _aimPosition - eye;
+            float len = dir.Length;
+            if (!(len > 0.01f))
+            {
+                return false;
+            }
+            Vector3 end = eye + dir / len * MathF.Max(len, 2 * Fixed.ToFloat(Values.AimDistance));
+            HostAimRayHit(eye, end, out bool foe, beamBodies: true);
+            return foe;
+        }
+
+        // foe: the nearest thing the ray meets is an enemy or another team's hunter. beamBodies (HostAimOnFoe only): a
+        // standing hunter is the upright cylinder a beam hits (BeamProjectileEntity), not the low sphere true aim uses
+        private float HostAimRayHit(Vector3 p1, Vector3 p2, out bool foe, bool beamBodies = false)
         {
             const float radius = 0.1f;
             float minDist = 1;
+            foe = false;
             CollisionResult res = default;
             if (CollisionDetection.CheckBetweenPoints(p1, p2, TestFlags.Beams, _scene, ref res) && res.Distance < minDist
                 && Vector3.Dot(p1, res.Plane.Xyz) - res.Plane.W >= 0)
@@ -153,6 +180,7 @@ namespace MphRead.Entities
                     && res.Distance < minDist)
                 {
                     minDist = res.Distance;
+                    foe = true;
                 }
             }
             foreach (PlayerEntity player in _scene.GetPlayerEntities())
@@ -162,10 +190,22 @@ namespace MphRead.Entities
                 {
                     continue;
                 }
-                if (CollisionDetection.CheckCylinderOverlapSphere(p1, p2, player.Volume.SpherePosition,
-                    player.Volume.SphereRadius + radius, ref res) && res.Distance < minDist)
+                bool hit;
+                if (beamBodies && !player.IsAltForm)
+                {
+                    float minY = Fixed.ToFloat(player.Values.MinPickupHeight);
+                    hit = CollisionDetection.CheckCylindersOverlap(p1, p2, player.Position.AddY(minY), Vector3.UnitY,
+                        Fixed.ToFloat(player.Values.MaxPickupHeight) - minY, player.Volume.SphereRadius + radius, ref res);
+                }
+                else
+                {
+                    hit = CollisionDetection.CheckCylinderOverlapSphere(p1, p2, player.Volume.SpherePosition,
+                        player.Volume.SphereRadius + radius, ref res);
+                }
+                if (hit && res.Distance < minDist)
                 {
                     minDist = res.Distance;
+                    foe = player.TeamIndex != TeamIndex;
                 }
             }
             return Math.Clamp(minDist, 0, 1);

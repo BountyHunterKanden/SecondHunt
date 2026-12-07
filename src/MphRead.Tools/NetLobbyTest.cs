@@ -61,6 +61,14 @@ namespace MphRead
             int[] teams = host.Settings!.TeamAssignment();
             host.SetTeam(2, 1 - teams[2]);
             Check(Until(() => a.Settings!.TeamAssignment()[2] == 1 - teams[2]), $"SetTeam(2): A sees B on team {1 - teams[2]}");
+            // issue 18 (12-03): the 3rd and 4th teams (blue 2, purple 3) cross the wire too (team modes but Capture)
+            if (host.Settings!.Mode != GameMode.Capture)
+            {
+                host.SetTeam(2, 3);
+                Check(Until(() => a.Settings!.TeamAssignment()[2] == 3), "SetTeam(2, purple): A sees B on team 3");
+                host.SetTeam(1, 2);
+                Check(Until(() => b.Settings!.TeamAssignment()[1] == 2), "SetTeam(1, blue): B sees A on team 2");
+            }
             // start
             host.SendStart();
             Check(Until(() => a.Started && b.Started), "START: both started");

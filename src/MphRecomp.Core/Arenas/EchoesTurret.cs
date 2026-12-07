@@ -314,13 +314,17 @@ namespace MphRecomp.Arenas
         // an Echoes DCLN's first mesh: its vertices (Echoes metres, as stored) and triangles (vertex indices). The collision
         // index layout is the area collision's (Mrea.ReadCollision) after its own 12-byte header. prime1: a Prime 1 DCLN
         // (32-bit materials, no u16 array before the vertices; MainQuarry)
-        internal static (float[] Verts, int[] Tris)? ReadDcln(byte[] s, bool prime1 = false)
+        // wound (12-01, Main Gyro Chamber's ring): each triangle in its own facing (corners swapped where its
+        // material says flipped, as Mrea.ReadCollision does; Echoes meshes only), for callers that keep the mesh's own winding; off, the
+        // corners stay in edge order (what every earlier caller was built and fingerprinted on)
+        internal static (float[] Verts, int[] Tris)? ReadDcln(byte[] s, bool prime1 = false, bool wound = false)
         {
             if (s.Length < 16 || Be.U32(s, 0) == 0 || Be.U32(s, 4) != 0xDEAFBABE) return null;
             int o = 16;
-            int mc = (int)Be.U32(s, o); o += 4 + (prime1 ? 4 : 8) * mc;
+            int mc = (int)Be.U32(s, o); int mats = o + 4; o += 4 + (prime1 ? 4 : 8) * mc;
             o += 4 + (int)Be.U32(s, o);     // vertex materials
             o += 4 + (int)Be.U32(s, o);     // edge materials
+            int triMats = o + 4;
             o += 4 + (int)Be.U32(s, o);     // triangle materials
             int ec = (int)Be.U32(s, o); int edges = o + 4; o += 4 + 4 * ec;
             int ti = (int)Be.U32(s, o); int tris = o + 4; o += 4 + 2 * ti;
@@ -335,6 +339,8 @@ namespace MphRecomp.Arenas
                 int e0 = Be.U16(s, tris + 6 * k), e1 = Be.U16(s, tris + 6 * k + 2);
                 int v0 = Be.U16(s, edges + 4 * e0), v1 = Be.U16(s, edges + 4 * e0 + 2);
                 int w0 = Be.U16(s, edges + 4 * e1), w1 = Be.U16(s, edges + 4 * e1 + 2);
+                if (wound && !prime1 && s[triMats + k] is var m && m < mc
+                    && ((((ulong)Be.U32(s, mats + 8 * m) << 32) | Be.U32(s, mats + 8 * m + 4)) & Mrea.FlippedTri) != 0) (v0, v1) = (v1, v0);
                 t[3 * k] = v0; t[3 * k + 1] = v1; t[3 * k + 2] = w0 != v0 && w0 != v1 ? w0 : w1;
             }
             return (v, t);
@@ -2521,7 +2527,7 @@ namespace MphRecomp.Arenas
             if (_prev[s] is NodeData3 from && PlayerEntity.HostNavLinks?.TryGetValue((from.Id, hop.Id), out int k) == true) kind = k;
             Vector3 h = hop.Position - p.Position;
             int jump = 0;
-            if (h.X * h.X + h.Z * h.Z < JumpFrom * JumpFrom && (kind is 1 or 2 or 3 || h.Y > 1))
+            if (h.X * h.X + h.Z * h.Z < JumpFrom * JumpFrom && (kind is 1 or 2 or 3 or ArenaNav.LinkBridge || h.Y > 1)) // (LinkBridge: a cooked bridge, was LinkDouble)
             {
                 jump = kind == 1 && h.Y < 1.5f ? 1 : 2;
                 Counts[5]++;

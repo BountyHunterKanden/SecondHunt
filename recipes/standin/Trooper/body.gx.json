@@ -1,0 +1,139 @@
+{
+  "source": "Limoki\u0027s low-poly pirate (her paint and glow), on Second Hunt\u0027s own trooper stand-in skeleton",
+  "materials": [
+    {
+      "name": "body0",
+      "konst": [
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "lit": true,
+      "layers": [
+        {
+          "name": "Body",
+          "texmap": 0,
+          "texcoord": 0,
+          "env": false,
+          "scroll": [
+            0,
+            0
+          ],
+          "mtx": [
+            1,
+            0,
+            0,
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "name": "Glow",
+          "texmap": 1,
+          "texcoord": 1,
+          "env": false,
+          "scroll": [
+            0,
+            0
+          ],
+          "mtx": [
+            1,
+            0,
+            0,
+            0,
+            1,
+            0
+          ]
+        }
+      ],
+      "blend": false,
+      "blendSrc": 1,
+      "blendDst": 0,
+      "depthWrite": true,
+      "alphaTest": false,
+      "cull": 0,
+      "stages": [
+        {
+          "c": [
+            15,
+            10,
+            8,
+            15
+          ],
+          "cop": 0,
+          "cbias": 0,
+          "cscale": 0,
+          "cclamp": 1,
+          "cdest": 0,
+          "a": [
+            7,
+            7,
+            7,
+            4
+          ],
+          "aop": 0,
+          "abias": 0,
+          "ascale": 0,
+          "aclamp": 1,
+          "adest": 0,
+          "texmap": 0,
+          "texcoord": 0,
+          "ras": 0,
+          "kc": 0,
+          "ka": 0
+        },
+        {
+          "c": [
+            15,
+            8,
+            9,
+            0
+          ],
+          "cop": 0,
+          "cbias": 0,
+          "cscale": 0,
+          "cclamp": 1,
+          "cdest": 0,
+          "a": [
+            7,
+            7,
+            7,
+            0
+          ],
+          "aop": 0,
+          "abias": 0,
+          "ascale": 0,
+          "aclamp": 1,
+          "adest": 0,
+          "texmap": 1,
+          "texcoord": 1,
+          "ras": 7,
+          "kc": 0,
+          "ka": 0
+        }
+      ]
+    }
+  ]
+}

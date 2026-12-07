@@ -52,7 +52,7 @@ namespace SecondHunt.Server
             List<ResultRow> rows = r.Rows ?? new List<ResultRow>();
             if (rows.Count < 2 || rows.Count > MatchResultReq.MaxRows || r.MatchKey.Length is 0 or > 64
                 || rows.Select(x => x.Code).Distinct().Count() != rows.Count
-                || rows.Any(x => x.Place is < 0 or >= MatchResultReq.MaxRows || x.Team is < -1 or > 1 || _store.Get(x.Code) == null))
+                || rows.Any(x => x.Place is < 0 or >= MatchResultReq.MaxRows || x.Team is < -1 or > 3 || _store.Get(x.Code) == null))
             {
                 throw new OnlineException("bad_result", "not a match result");
             }

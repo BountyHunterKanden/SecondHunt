@@ -183,6 +183,7 @@ namespace SecondHunt.Server
         {
             lock (_gamesLock)
             {
+                CheckUpToDate(info.Version, me, "host_game"); // (an out-of-date app updates instead of hosting: HubServed.cs, 0.11.1)
                 FindMatch? found = null;
                 if (string.IsNullOrEmpty(find) && _matchOf.TryGetValue(me, out FindMatch? mine) && mine.Host == me)
                 {
@@ -194,14 +195,20 @@ namespace SecondHunt.Server
                 }
                 info = Clean(info);
                 CheckMods(info);
+                CheckMapBlocked(info, me, "host_game"); // (0.11.3: a custom map taken down after a report: HubMapBlocks.cs)
                 if (found == null)
                 {
                     FindCancel(me, "hosting"); // (hosting another game ends a search)
                 }
                 LeaveGame(me);
                 // served (0.8.0, HubServed.cs): the match host on slot 0, this player the lobby's owner on slot 1
-                info.Served = info.Served && found == null && CanServe(info);
+                string? notServed = found != null ? "Find Game's player host" : !info.Served ? "the app didn't ask for a served game" : WhyNotServed(info);
+                info.Served = notServed == null;
                 string id = NewId(_games.ContainsKey);
+                if (notServed != null)
+                {
+                    Console.WriteLine($"game {id}: player-hosted ({notServed})"); // (0.11.2: every fallback and its reason)
+                }
                 Relay.Room room = _relay.OpenRoom(id);
                 _relay.Keep(room, true);
                 var g = new Game(id, me, info, room);
@@ -236,6 +243,7 @@ namespace SecondHunt.Server
                 info = Clean(info, g.Slots.Count);
                 info.Served = g.Info.Served; // (decided when it opened)
                 CheckMods(info);
+                CheckMapBlocked(info, me, "update_game"); // (0.11.3: HubMapBlocks.cs)
                 if (info.Mods != g.Info.Mods && g.Slots.Count > 1)
                 {
                     throw new OnlineException("mods", "the mods can't change once players have joined");
@@ -284,6 +292,7 @@ namespace SecondHunt.Server
                     _gameOf[me] = back;
                     return new GameMsg { Game = GameCard(back, me), Relay = RelayFor(again) };
                 }
+                CheckUpToDate(version, me, "join_game"); // (a rejoin above is let back in: the match it left was already running)
                 if (!_games.TryGetValue(id, out Game? g) || !Visible(g, me))
                 {
                     throw new OnlineException("not_found", "that game isn't open");

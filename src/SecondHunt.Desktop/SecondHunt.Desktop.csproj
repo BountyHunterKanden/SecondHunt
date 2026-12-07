@@ -54,7 +54,7 @@
     <DefineConstants>$(DefineConstants);MPH_LINUX</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition=" '$(MphLinux)' == 'true' ">
-    <Compile Remove="GlWindow.cs;DataFolderChoice.cs;AudioOutputWindows.cs" />
+    <Compile Remove="GlWindow.cs;DataFolderChoice.cs;AudioOutputWindows.cs;VideoEncoderWindows.cs" />
     <!-- the Windows build's own obj and bin sit in this folder too -->
     <Compile Remove="obj\**;bin\**" />
     <PackageReference Include="SixLabors.ImageSharp.Drawing" Version="2.1.7" />
@@ -102,5 +102,20 @@
     <None Include="native\linux-x64\libSDL3.so.0" Link="libSDL3.so.0" CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" Condition=" '$(MphLinux)' == 'true' And Exists('native\linux-x64\libSDL3.so.0') " />
   </ItemGroup>
+
+  <!-- Linux: OpenTK 4.9 asks for GLFW as glfw.so.3.3, then libglfw.so.3.3, then libglfw.so.3, each in the game's folder
+       first and then the system's. The game's GLFW 3.4 comes as libglfw.so.3, so a distribution's GLFW 3.3 (Ubuntu / Mint
+       libglfw3 has libglfw.so.3.3) won, and the game crashed on its first 3.4 call (a Mint tester 2026-11-25: no
+       glfwGetPlatform). So the game's own copy also goes beside it under that first name. -->
+  <Target Name="MphLinuxGlfwName" AfterTargets="Build;Publish" Condition=" '$(MphLinux)' == 'true' ">
+    <PropertyGroup>
+      <_MphOut>$([MSBuild]::EnsureTrailingSlash('$(OutDir)'))</_MphOut>
+      <_MphPub>$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))</_MphPub>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_MphOut)libglfw.so.3" DestinationFiles="$(_MphOut)libglfw.so.3.3" SkipUnchangedFiles="true"
+          Condition=" Exists('$(_MphOut)libglfw.so.3') " />
+    <Copy SourceFiles="$(_MphPub)libglfw.so.3" DestinationFiles="$(_MphPub)libglfw.so.3.3" SkipUnchangedFiles="true"
+          Condition=" '$(_IsPublishing)' == 'true' And Exists('$(_MphPub)libglfw.so.3') " />
+  </Target>
 
 </Project>

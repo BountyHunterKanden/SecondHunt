@@ -55,7 +55,7 @@ namespace MphRecomp.Frontend
         public static bool IsOnlinePageIndex(int page) => IsOnline(page);
         private static bool IsOnline(int page) => page >= 0
             && (page == s_onHub || page == s_onBrowse || page == s_onDetail || page == s_onWho || page == s_onLobby || page == s_onFriends
-                || page == s_onAdd || page == s_onLicense || page == s_onSettings || IsFindPage(page) || IsChatPage(page) || IsHubPage(page));
+                || page == s_onAdd || page == s_onLicense || page == s_onSettings || IsFindPage(page) || IsChatPage(page) || IsHubPage(page) || IsMapListPage(page));
 
         // CREATE's setup pages and "change hunter" (FrontendSession)
         public MultiplayerMenu? Multiplayer { get; set; }
@@ -76,6 +76,7 @@ namespace MphRecomp.Frontend
         private const int OnPlayersCall = 2564, OnPlayersLeftCall = 2565, OnPlayersRightCall = 2566;
         private const int OnBotsCall = 2567, OnBotsLeftCall = 2568, OnBotsRightCall = 2569, OnCreateGameCall = 2570;
         private const int OnWhoBackCall = 2571; // WHO CAN JOIN's back arrow: CREATE's SELECT HUNTER, or EDIT LOBBY's lobby
+        private const int OnMapInfoCall = 2572; // a custom map's info card (the GAME panel's arena picture; docs/MAP_EDITOR.md 9.2 F)
         private const int OnSeatCall = 2580; // + the seat
         private const int OnRulesCall = 2588; // the host's EDIT RULES (GAME panel): as its own seat card's tap
         private const int OnLobbyEditCall = 2589; // the host's EDIT LOBBY (GAME panel, beside EDIT RULES): WHO CAN JOIN on its own
@@ -101,6 +102,15 @@ namespace MphRecomp.Frontend
         // the ROM panel (blackdrop) as REPLAYS places it: drawn x -4.3..258.1 before its move; StretchX grows it about its middle
         private const float PanelMid = 126.9f, PanelWidth = 262.4f;
 
+        // the teams (2026-12-03, SecondHunt issue 18: four teams, any split): TEAM steps to the next one the mode has
+        // (Capture two), their card colours and names
+        private static int NextTeam(MatchSettings s, int team) => (team + 1) % MatchSettings.TeamsFor(s.Mode);
+        private static (float R, float G, float B) TeamColour(int team) => team switch
+        {
+            0 => Orange, 2 => (80 / 255f, 140 / 255f, 1f), 3 => (255 / 255f, 90 / 255f, 190 / 255f), _ => Green, // 3: pink (2026-12-05, was purple 200,100,255)
+        };
+        private static string TeamName(int team) => team switch { 0 => "orange", 2 => "blue", 3 => "pink", _ => "green" }; // (4th team pink since 2026-12-05)
+
         private static readonly (float R, float G, float B) Cyan = (90 / 255f, 222 / 255f, 1), Green = (120 / 255f, 236 / 255f, 96 / 255f),
             Red = (236 / 255f, 60 / 255f, 60 / 255f), HeaderBar = (190 / 255f, 178 / 255f, 128 / 255f), Dark = (0.08f, 0.08f, 0.06f),
             OnGrey = (0.6f, 0.6f, 0.6f);
@@ -115,6 +125,7 @@ namespace MphRecomp.Frontend
         private int _wPanel = -1, _wSide = -1, _wTitle = -1, _wPlayers = -1, _wPlayersL = -1, _wPlayersR = -1, _wBots = -1, _wBotsL = -1, _wBotsR = -1, _wCreate = -1;
         private readonly int[] _wRow = { -1, -1, -1, -1 };
         private int _lbPanel = -1, _lbSide = -1, _lbTitle = -1, _lbInvite = -1, _lbStart = -1, _lbRules = -1;
+        private int _lbMapInfo = -1; // (9.2 F: over the arena picture, only for a custom map)
         private int _lbRulesHalf = -1, _lbLobby = -1; // (EDIT RULES | EDIT LOBBY side by side; _lbRules full width without EDIT LOBBY)
         private readonly int[] _lbSeat = { -1, -1, -1, -1 }, _lbTeam = { -1, -1, -1, -1 };
         private int _wLevel = -1, _wLevelL = -1, _wLevelR = -1;
@@ -437,6 +448,7 @@ namespace MphRecomp.Frontend
             _lbRulesHalf = lobby.AddItem(i => Input(i, Mx(1450), My(LbRulesY), Mx(LbHalfL), My(LbRulesY + LbBarH), OnRulesCall)).Index;
             _lbLobby = lobby.AddItem(i => Input(i, Mx(LbHalfR), My(LbRulesY), Mx(1830), My(LbRulesY + LbBarH), OnLobbyEditCall)).Index;
             _lbInvite = lobby.AddItem(i => Input(i, Mx(1450), My(LbInviteY), Mx(1830), My(LbInviteY + LbBarH), OnInviteCall)).Index;
+            _lbMapInfo = lobby.AddItem(i => Input(i, Mx(1458), My(256), Mx(1822), My(530), OnMapInfoCall)).Index; // (9.2 F: map info card)
             _lbStart = lobby.AddItem(i => Input(i, Mx(1446), My(LbStartY), Mx(1836), My(LbStartY + 88), OnStartCall)).Index;
 
             // ---- FRIENDS AND RIVALS, FIND A HUNTER (OnlineMenus.Friends.cs) ----
@@ -450,6 +462,7 @@ namespace MphRecomp.Frontend
             InstallResultNames(Touch);
             InstallResultFriends(Input, Touch); // (OnlineMenus.ResultsFriend.cs: ADD FRIEND on RESULTS)
             InstallHub(AddFramePage, Input, Panel, Back, title, hub); // (GAMING HUB, LEADERBOARDS, the license's STATS: OnlineMenus.Hub.cs)
+            InstallMapList(AddFramePage, Input, Panel, Back, title, hub); // (9.3 L1: MAP LIST, OnlineMenus.MapList.cs)
             _pageSnap = ReadOnlinePages();
             OnlineIdentity.Preload(ProfileDir); // (the friend code's key derivation, off the UI thread: it hitched the ONLINE SETTINGS entry)
             if (prevPages != null) WriteOnlinePages(prevPages); // (building a second copy must not move the first one's pages)
@@ -535,6 +548,7 @@ namespace MphRecomp.Frontend
             for (int k = 0; k < LobbySeats8; k++) Like(s_onLobby, _lbSeat8[k], MultiplayerMenu.CreateJoinPage, _soundListRow);
             for (int k = 0; k < LobbySeats8; k++) Like(s_onLobby, _lbTeam8[k], OptionBoxPage, _soundToggle);
             Like(s_onLobby, _lbInvite, MultiplayerMenu.CreateJoinPage, _soundListRow);
+            Like(s_onLobby, _lbMapInfo, MultiplayerMenu.CreateJoinPage, _soundListRow);
             Like(s_onLobby, _lbRules, MultiplayerMenu.CreateJoinPage, _soundListRow);
             Like(s_onLobby, _lbRulesHalf, MultiplayerMenu.CreateJoinPage, _soundListRow);
             Like(s_onLobby, _lbLobby, MultiplayerMenu.CreateJoinPage, _soundListRow);
@@ -543,6 +557,7 @@ namespace MphRecomp.Frontend
             ApplyFriendsSounds(Like);
             ApplyLicenseSounds(Like);
             ApplyHubSounds(Like);
+            ApplyMapListSounds(Like);
             ApplySettingsSounds(Like);
             ApplyFindSounds(Like);
             ApplyChatSounds(Like);
@@ -604,7 +619,7 @@ namespace MphRecomp.Frontend
             if (!online)
             {
                 // (FIND A HUNTER's name keyboard keeps it too)
-                bool typing = (_typingName || _chatTyping) && page == MultiplayerMenu.NamePage;
+                bool typing = (_typingName || _chatTyping || _mlTyping) && page == MultiplayerMenu.NamePage;
                 if (_client != null && !_joining && !_intoMatch && page != MultiplayerMenu.LoadingPage && !setup && !typing && !IsReplaysPageIndex(page) && !LobbySongsPage(page)) CloseOnline();
                 return;
             }
@@ -724,6 +739,10 @@ namespace MphRecomp.Frontend
                 FetchHub();
                 ShowGamingHub(menu, focus: true);
             }
+            else if (page == s_onMapList)
+            {
+                EnterMapList(menu); // (9.3 L1: OnlineMenus.MapList.cs)
+            }
             else if (page == s_onLeaders)
             {
                 FetchLeaders();
@@ -840,7 +859,7 @@ namespace MphRecomp.Frontend
         private void Invited(InviteEvent invite)
         {
             if (_joining || _creating || Import.Popup == null) return;
-            string from = StreamerPrivacy.Display(invite.From.Name, invite.From.Tag).ToLowerInvariant();
+            string from = StreamerPrivacy.Display(invite.From.Name, invite.From.Tag);
             string mode = ModeOf(invite.Game) is GameMode m ? ModeName(m) : invite.Game.Info.Mode.ToLowerInvariant();
             Import.Popup.Ask($"{from} invites you to a {mode} game.\n\njoin it?", yes =>
             {
@@ -875,6 +894,7 @@ namespace MphRecomp.Frontend
                 OnlinePlayer me = Me();
                 string? dir = ProfileDir;
                 string? license = Multiplayer != null ? LicenseJson(Multiplayer.License) : null;
+                List<RankChange> changes = Multiplayer?.RankChanges() ?? new(); // (0.13.1: this device's rank changes for the server's copy)
                 LoadLicenseHold(); // (after RESTORE: no upload until the player picks; OnlineMenus.License.cs)
                 Task.Run(async () =>
                 {
@@ -890,7 +910,12 @@ namespace MphRecomp.Frontend
                         OnlineClient c = back ?? await OnlineClient.ConnectAsync(ServerUri, id, OnlineNames.Clean(me.Name),
                             GameApp, timeout.Token);
                         if (back != null) Console.WriteLine("online: the match's connection is the hub's again");
-                        _ = UploadLicense(c, license);
+                        else MphRecomp.Arenas.Editor.MapBlocklist.Set(c.BlockedMaps); // (9.2 D: maps taken down after a report; null = an older server)
+                        // (0.13.1: the rank changes go to a hub that keeps rank; an older one keeps none, so this device's has them: SendLicense)
+                        bool ledger = c.ServerAtLeast(RankChange.SinceServer);
+                        _ = UploadLicense(c, license, ledger ? changes : null,
+                            ledger && changes.Count > 0 ? () => Post(() => Multiplayer?.RankSent(changes.Select(x => x.Id))) : null);
+                        if (!ledger && changes.Count > 0) Post(() => Multiplayer?.RankSent(changes.Select(x => x.Id)));
                         _ = FlushResults(c, dir); // (head-to-head reports still waiting: LAN matches, a lost connection)
                         _ = MphRecomp.Replay.SharedReplays.SyncAsync(c, dir, ServerUri); // (friends' shared replays waiting + the block setting; own served-match recordings taken)
                         MphRecomp.Profile.CloudSync.Current?.HubConnected(CloudSaveRules.Supported(c)); // (CLOUD SAVE pulls again)
@@ -903,6 +928,7 @@ namespace MphRecomp.Frontend
                             _retryAt = 0;
                             RestoreAfterReconnect(c); // (after a drop: the party and the search again; OnlineMenus.Reconnect.cs)
                             KnowFindable(c.Findable);
+                            if (back == null) TakeServerRank(c, changes); // (0.13.1: plus the changes on their way; OnlineMenus.License.cs)
                             if (c.Held == null) ChargeQuitPenalty(c, "the online login"); // (a held seat: its rejoin decides)
                             if (!RunWhenConnected()) OfferRejoin(c); // (a settings row that waited on it: OnlineMenus.Settings.cs)
                             RefreshOnline(lists: true);
@@ -1042,6 +1068,7 @@ namespace MphRecomp.Frontend
             else if (page == s_onVote) ShowVote(menu, focus: false);
             else if (page == s_onChat) ShowChat(menu, focus: false);
             else if (page == s_onGHub) ShowGamingHub(menu, focus: false);
+            else if (page == s_onMapList) ShowMapList(menu, focus: false);
             else if (page == s_onLeaders) ShowLeaders(menu, focus: false);
             else if (page == MultiplayerMenu.ResultsPage) ShowResultFriends(menu, fetch: false);
         }
@@ -1049,6 +1076,7 @@ namespace MphRecomp.Frontend
         private void ShowHub(MenuEngine menu)
         {
             Show(menu, _hGaming, HubOn); // (GAMING HUB: server 0.10.0, OnlineMenus.Hub.cs)
+            Show(menu, _hMapList, MapListOn); // (MAP LIST: server 0.13.0, OnlineMenus.MapList.cs)
             for (int r = 0; r < OnFriendRows; r++)
             {
                 bool joinable = r < _friendsOn.Count && _friendsOn[r].Presence == Presence.Lobby && _friendsOn[r].GameId != null;
@@ -1106,11 +1134,23 @@ namespace MphRecomp.Frontend
                 && (call < SettingsFirstCall || call > SettingsLastCall)
                 && (call < FindFirstCall || call > FindLastCall) && (call < ChatFirstCall || call > ChatLastCall)
                 && (call < OnTeam8Call || call > OnTeam8LastCall) && !IsLobbyBotsCall(call)
-                && (call < HubFirstCall || call > HubLastCall) && (call < ResFriendFirstCall || call > ResFriendLastCall)) return false;
+                && (call < HubFirstCall || call > HubLastCall) && (call < ResFriendFirstCall || call > ResFriendLastCall)
+                && (call < MlFirstCall || call > MlLastCall)) return false;
             _onlineMenu = menu;
+            if (call == OnMapInfoCall)
+            {
+                // 9.2 F: who made the custom map, its credits and licence, and where to report it
+                MapListLink.ShowCard(Import.Popup, (_hosting ?? _joined)?.Net.Settings?.Arena, "lobby"); // (9.3 L2: its YES reports the map)
+                return true;
+            }
             if (call is >= ResFriendFirstCall and <= ResFriendLastCall)
             {
                 ResultsFriendCall(menu, call); // (OnlineMenus.ResultsFriend.cs)
+                return true;
+            }
+            if (call is >= MlFirstCall and <= MlLastCall)
+            {
+                MapListCall(menu, call); // (OnlineMenus.MapList.cs)
                 return true;
             }
             if (call is >= HubFirstCall and <= HubLastCall)
@@ -1641,6 +1681,7 @@ namespace MphRecomp.Frontend
             ShowLobbyBots(menu, seats);
             if (!host) menu.SetState(_lbInvite, MenuState.Hidden);
             else if (menu.ItemState(_lbInvite) == MenuState.Hidden) menu.SetState(_lbInvite, MenuState.Idle);
+            Show(menu, _lbMapInfo, MphRecomp.Arenas.Editor.MapShare.IsToken((_hosting ?? _joined)?.Net.Settings?.Arena)); // (9.2 F)
             bool lobbyEdit = host && Runner is OnlineMatch runs && LobbyEditable(runs);
             Show(menu, _lbRules, host && !lobbyEdit);
             Show(menu, _lbRulesHalf, lobbyEdit);
@@ -1678,12 +1719,12 @@ namespace MphRecomp.Frontend
                     && seats[k].Kind == SeatKind.You && seats[k].Index >= 0 && seats[k].Index < js.Players.Count)
                 {
                     int[] now = js.TeamAssignment();
-                    jm.Net.RequestTeam(1 - now[seats[k].Index]);
+                    jm.Net.RequestTeam(NextTeam(js, now[seats[k].Index])); // (2026-12-03: the next of up to four teams)
                     break;
                 }
                 if (Runner is not OnlineMatch hm || hm.Net.Settings is not MatchSettings hs || k >= seats.Count || seats[k].Index < 0) break;
                 int[] teams = hs.TeamAssignment();
-                if (seats[k].Index < teams.Length) hm.Net.SetTeam(seats[k].Index, 1 - teams[seats[k].Index]);
+                if (seats[k].Index < teams.Length) hm.Net.SetTeam(seats[k].Index, NextTeam(hs, teams[seats[k].Index]));
                 break;
             }
             case var bots when IsLobbyBotsCall(bots):
@@ -1702,11 +1743,15 @@ namespace MphRecomp.Frontend
                 if (Runner is OnlineMatch m) TryStart(m);
                 break;
             case OnLeaveCall:
-                if (_hosting is { } h && h.Net.Joined > 0 && Import.Popup != null)
+                // every leave asks first, as LAN's "this will end wireless communications. are you sure?" does (support
+                // 2026-11-23: one back press left a custom lobby). B on the question is NO, so a double press stays.
+                if (Import.Popup != null && menu.Page?.Index == s_onLobby)
                 {
-                    Import.Popup.Ask("leave your game?\n\nit closes for everyone in it.", yes =>
+                    string ask = _hosting is { } h ? h.Net.Joined > 0 ? "leave your game?\n\nthe lobby closes for everyone in it." : "leave your game?\n\nthe lobby closes."
+                        : "leave this game?";
+                    Import.Popup.Ask(ask, yes =>
                     {
-                        if (yes) menu.GoTo(s_onHub);
+                        if (yes && menu.Page?.Index == s_onLobby) menu.GoTo(s_onHub);
                     });
                 }
                 else menu.GoTo(s_onHub); // (EnterOnline closes the game, or ends the joiner's wait)
@@ -1752,14 +1797,37 @@ namespace MphRecomp.Frontend
                 Import.Popup?.Inform("nobody has joined yet.\n\nwait for a hunter to join, or invite friends.");
                 return;
             }
-            if (m.Net.Settings is MatchSettings s && MatchSettings.IsTeamMode(s.Mode) && s.TeamAssignment() is int[] teams
-                && (Array.IndexOf(teams, 0) < 0 || Array.IndexOf(teams, 1) < 0))
+            if (m.Net.Settings is MatchSettings s && MatchSettings.IsTeamMode(s.Mode) && s.TeamsUsed() < 2) // (any two teams, 2026-12-03)
             {
-                Import.Popup?.Inform("both teams need a hunter.\n\nswap a team with TEAM on a card.");
+                Import.Popup?.Inform("two teams need a hunter.\n\nchange a team with TEAM on a card.");
                 return;
             }
-            static string Names(IReadOnlyList<string> names) => string.Join(", ", names.Take(3).Select(n => n.ToLowerInvariant()))
+            static string Names(IReadOnlyList<string> names) => string.Join(", ", names.Take(3).Select(n => n))
                 + (names.Count > 3 ? $" +{names.Count - 3}" : "");
+            // 9.3 T3: a custom map this device sends: START waits while it (and its texture pack) reaches every joiner
+            if (m.Net.IsHost && m.Net.Settings?.Arena is string token && MphRecomp.Arenas.Editor.MapShare.IsToken(token)
+                && MphRecomp.Arenas.Editor.MapShareLink.WaitText(token, m.Net.Lacking(token)) is string wait && Import.Popup != null)
+            {
+                Import.Popup.BusyWhile(wait, () => Runner != m || m.Disposed ? null : MphRecomp.Arenas.Editor.MapShareLink.WaitText(token, m.Net.Lacking(token)),
+                    () => { if (Runner == m && !m.Disposed) TryStart(m); }, () => { });
+                return;
+            }
+            // 9.3 S1: a served lobby's owner on a custom map: START waits the same way, for the server's match host (which
+            // fetches the map from this device) and every guest, as the match host's LACKING says; a map it refused says why
+            if (!m.Net.IsHost && m.Net.IsOwner && m.Net.Settings?.Arena is string served && MphRecomp.Arenas.Editor.MapShare.IsToken(served)
+                && MphRecomp.Arenas.Editor.MapShareLink.Default.ServedLacking(served) is { Count: > 0 } lacks && Import.Popup != null)
+            {
+                if (MphRecomp.Arenas.Editor.MapShareLink.Default.ServedRefusal(served) != null)
+                {
+                    Import.Popup.Inform(MphRecomp.Arenas.Editor.MapShareLink.WaitText(served, lacks)!);
+                    return;
+                }
+                Import.Popup.BusyWhile(MphRecomp.Arenas.Editor.MapShareLink.WaitText(served, lacks)!,
+                    () => Runner != m || m.Disposed || MphRecomp.Arenas.Editor.MapShareLink.Default.ServedRefusal(served) != null ? null
+                        : MphRecomp.Arenas.Editor.MapShareLink.WaitText(served, MphRecomp.Arenas.Editor.MapShareLink.Default.ServedLacking(served) ?? Array.Empty<string>()),
+                    () => { if (Runner == m && !m.Disposed) TryStart(m); }, () => { });
+                return;
+            }
             IReadOnlyList<string> away = m.Net.NotBack(), choosing = m.Net.StillChoosing();
             if (away.Count > 0 && Import.Popup != null)
             {
@@ -1832,7 +1900,7 @@ namespace MphRecomp.Frontend
                             Import.Popup?.Inform("no friends online right now.\n\nadd friends from all friends.");
                             return;
                         }
-                        string names = string.Join("\n", who.Take(4).Select(c => StreamerPrivacy.Display(c.Name, c.Tag).ToLowerInvariant()))
+                        string names = string.Join("\n", who.Take(4).Select(c => StreamerPrivacy.Display(c.Name, c.Tag)))
                             + (who.Count > 4 ? $"\n+{who.Count - 4} more" : "");
                         Import.Popup?.Ask($"invite your friends online?\n\n{names}", yes =>
                         {
@@ -1886,7 +1954,7 @@ namespace MphRecomp.Frontend
             _client = null; // the match owns the connection from here (OnlineMatch.Dispose closes it)
             OnlinePlayer me = Me();
             string romKey = LanSession.RomKeyFor(Paths.MphKey);
-            string what = host != null ? $"joining {host.ToLowerInvariant()}'s game..." : "finding a game...";
+            string what = host != null ? $"joining {host}'s game..." : "finding a game...";
             Import.Popup?.BusyCancel(what, () => _joinCancelled = true);
             Task.Run(async () =>
             {
@@ -1895,7 +1963,7 @@ namespace MphRecomp.Frontend
                 {
                     match = await OnlineMatch.JoinAsync(client, ServerUri, romKey, gameId, OnlineSettings.NoExtraPickups,
                         OnlineSettings.NoExtraCharacters);
-                    string name = StreamerPrivacy.Display(match.Game.Host.Name, match.Game.Host.Tag).ToLowerInvariant();
+                    string name = StreamerPrivacy.Display(match.Game.Host.Name, match.Game.Host.Tag);
                     if (_joinCancelled) throw new OperationCanceledException();
                     if (!match.Net.Join(me.Hunter, OnlineNames.Clean(me.Name), me.Rank, timeoutMs: 15000, character: me.Character, skin: me.Skin,
                         colourPick: MultiplayerMenu.MyColour))
@@ -1974,7 +2042,9 @@ namespace MphRecomp.Frontend
         // fails comes back through the next login (nothing held then)
         private void ChargeQuitPenalty(OnlineClient? c, string why)
         {
-            if (Multiplayer is MultiplayerMenu mp && mp.ChargeQuitPenalty(why) > 0 && c != null) _ = UploadLicense(c, LicenseJson(mp.License));
+            if (Multiplayer is not MultiplayerMenu mp || mp.License.PendingLosses.Length == 0) return;
+            mp.ChargeQuitPenalty(why);
+            if (c != null) SendLicense(c); // (with its rank changes, to a hub that keeps rank: 0.13.1)
         }
 
         private OnlineMatch? _rejoined; // (RejoinRun: Play arms it as the same match, its quit penalty kept, not charged)
@@ -2315,7 +2385,7 @@ namespace MphRecomp.Frontend
                 : page.Index == s_onWho ? _wPanel : page.Index == s_onFriends ? _frPanel : page.Index == s_onAdd ? _adPanel
                 : page.Index == s_onLicense ? _liPanel : page.Index == s_onSettings ? _stPanel : page.Index == s_onFind ? _fiPanel
                 : page.Index == s_onVote ? _voPanel : page.Index == s_onChat ? _chPanel : page.Index == s_onReport ? _rpPanel
-                : page.Index == s_onGHub ? _ghPanel : page.Index == s_onLeaders ? _ldPanel : _lbPanel;
+                : page.Index == s_onGHub ? _ghPanel : page.Index == s_onLeaders ? _ldPanel : page.Index == s_onMapList ? _mlPanel : _lbPanel;
             bool settled = menu.PendingPage == -1 && menu.ItemState(panel) == MenuState.Idle && menu.ItemCode(panel) == (int)MenuState.Idle;
             var glows = new Dictionary<int, List<WidgetTri>>();
             for (int t = tris.Count - 1; t >= 0; t--)
@@ -2342,6 +2412,7 @@ namespace MphRecomp.Frontend
                 else if (page.Index == s_onChat) DrawChat(glows);
                 else if (page.Index == s_onReport) DrawReport(glows);
                 else if (page.Index == s_onGHub) DrawGamingHub(glows);
+                else if (page.Index == s_onMapList) DrawMapList(glows);
                 else if (page.Index == s_onLeaders) DrawLeaders(glows);
                 else DrawLobby(glows);
             }
@@ -2355,7 +2426,7 @@ namespace MphRecomp.Frontend
         {
             int tag = _hTitle;
             if (MeCard is PlayerCard me && me.Code.Length > 0)
-                TextS(StreamerPrivacy.Display(me.Name, me.Tag).ToLowerInvariant(), Mx(1850), My(52), 1, Cyan, tag, SizeM);
+                TextS(StreamerPrivacy.Display(me.Name, me.Tag), Mx(1850), My(52), 1, Cyan, tag, SizeM);
             // QUICK MATCH
             int q = _hQuick;
             Bar(Mx(100), My(226), Mx(1240), My(556), q, glows);
@@ -2388,7 +2459,7 @@ namespace MphRecomp.Frontend
                 PlayerCard f = _friendsOn[r];
                 float y = 266 + 170 * r;
                 Seat(f, Mx(1330), My(y + 10), Mw(110), side);
-                TextS(StreamerPrivacy.Display(f.Name, f.Tag).ToLowerInvariant(), Mx(1460), My(y + 16), 0, White, side, SizeM);
+                TextS(FitWidth(StreamerPrivacy.Display(f.Name, f.Tag), Mw(370), SizeM), Mx(1460), My(y + 16), 0, White, side, SizeM);
                 (string state, (float, float, float) colour) = f.Presence switch
                 {
                     Presence.Lobby => ("in lobby", Cyan),
@@ -2417,6 +2488,7 @@ namespace MphRecomp.Frontend
             if (Live && Incoming > 0) RequestDot(1804, 832, side); // a friend request waits (owner 10-21)
             DrawSettingsButton(glows);
             DrawGamingHubButton(glows); // (OnlineMenus.Hub.cs)
+            DrawMapListButton(glows); // (OnlineMenus.MapList.cs)
         }
 
         private void DrawBrowse(Dictionary<int, List<WidgetTri>> glows)
@@ -2443,7 +2515,7 @@ namespace MphRecomp.Frontend
                 Glow(glows, tag, bx0, top, bx1, bottom, tag);
                 SeatStrip(g, Mx(138), My(by + 36), Mw(106), Mw(146), tag);
                 float tx = Mx(740);
-                string host = StreamerPrivacy.Display(g.Host.Name, g.Host.Tag).ToLowerInvariant();
+                string host = StreamerPrivacy.Display(g.Host.Name, g.Host.Tag);
                 TextS(host, tx, My(by + 18), 0, White, tag, SizeS);
                 Badge(g.Host, tx + _drawMenu!.Font.Measure(host) + Mw(14), My(by + 16), Mw(44), tag);
                 TextS(ModeOf(g) is GameMode m ? ModeName(m) : g.Info.Mode.ToLowerInvariant(), tx, My(by + 72), 0, Orange, tag, SizeS);
@@ -2483,7 +2555,7 @@ namespace MphRecomp.Frontend
             ArenaPicture(g.Info.Arena, Mx(114), My(236), Mw(600), Mw(380), 1.6f, tag);
             float fx = Mx(790), fr = Mx(1800);
             float y = 240;
-            string host = StreamerPrivacy.Display(g.Host.Name, g.Host.Tag).ToLowerInvariant();
+            string host = StreamerPrivacy.Display(g.Host.Name, g.Host.Tag);
             TextS("host", fx, My(y), 0, Pale, tag, SizeM);
             bool badge = g.Host.Friend || ShowRivals && g.Host.Rival;
             TextS(host, badge ? fr - Mw(56) : fr, My(y), 1, White, tag, SizeM);
@@ -2525,7 +2597,7 @@ namespace MphRecomp.Frontend
                     (float sx0, float stop, float sx1, float sbottom) = DetailSeatRect(i);
                     Glow(glows, _gSeat[i], sx0, stop, sx1, sbottom, _gSeat[i]);
                     Seat(p, Mx(x), My(756), Mw(110), tag);
-                    TextS(Fit(StreamerPrivacy.Display(p.Name, p.Tag).ToLowerInvariant(), 13), Mx(x + 140), My(770), 0, White, tag, SizeM);
+                    TextS(FitWidth(StreamerPrivacy.Display(p.Name, p.Tag), Mw(285), SizeM), Mx(x + 140), My(770), 0, White, tag, SizeM);
                     TextS(p.Code == g.Host.Code ? "host" : p.Friend ? "friend" : ShowRivals && p.Rival ? "rival" : "", Mx(x + 140), My(818), 0, Orange, tag, SizeX);
                 }
                 else
@@ -2657,10 +2729,10 @@ namespace MphRecomp.Frontend
                 int ping = you ? m.Relay.PingMs : seat.Kind == SeatKind.Person ? info?.PingMs ?? -1 : -1;
                 if (teams != null && seat.Index >= 0 && seat.Index < teams.Length)
                 {
-                    (float r, float g, float b) = teams[seat.Index] == 0 ? Orange : Green;
+                    (float r, float g, float b) = TeamColour(teams[seat.Index]);
                     Fill(x0 + 0.8f, top - 0.8f, x0 + Mw(14), bottom + 0.8f, r, g, b, 1, tag);
                     (float tx0, float ttop, float tx1, float tbottom) = eight ? TeamRect8(k) : TeamRect(k);
-                    string team = teams[seat.Index] == 0 ? "orange" : "green";
+                    string team = TeamName(teams[seat.Index]);
                     int teamItem = LobbyTeamItem(k, seats.Count);
                     bool mine = TeamBoxShown(seat, host);
                     if (mine) Bar(tx0, ttop, tx1, tbottom, teamItem, glows);
@@ -2682,7 +2754,7 @@ namespace MphRecomp.Frontend
                 else HunterDisc(seat, Mx(cx + 24), My(cy + 75), Mw(180), tag);
                 if (you) DrawOnlineColourBadge(seat, Mx(cx + 24 + 180 - 32), My(cy + 75 + 180 - 32), Mw(32), tag);
                 string name = seat.Card != null ? StreamerPrivacy.Display(seat.Card.Name, seat.Card.Tag) : StreamerPrivacy.Name(seat.Player?.Nickname ?? "", seat.Kind == SeatKind.You);
-                TextS(Fit(name.ToLowerInvariant(), 15), Mx(cx + tx), My(cy + 96), 0, White, tag, SizeM);
+                TextS(FitWidth(name, Mw(570 - tx), SizeM), Mx(cx + tx), My(cy + 96), 0, White, tag, SizeM);
                 string what = seat.Player != null ? HunterWord(seat.Player) : "";
                 if (seat.Host) what += (what.Length > 0 ? "   " : "") + "host";
                 if (choosing) TextS("choosing a hunter...", Mx(cx + tx), My(cy + 150), 0, Cyan, tag, SizeX);
@@ -2705,6 +2777,11 @@ namespace MphRecomp.Frontend
             TextS("game", Mx(1640), My(208), 2, Dark, side, SizeM);
             ArenaPicture(settings.Arena, Mx(1458), My(256), Mw(364), Mw(230), 1.4f, side);
             TextS(Fit(ArenaLabel(settings.Arena), 18), Mx(1640), My(500), 2, White, side, SizeX);
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(settings.Arena)) // (9.2 F: a custom map's card: who made it, credits, licence)
+            {
+                Fill(Mx(1458), My(256), Mx(1640), My(292), HeaderBar.R, HeaderBar.G, HeaderBar.B, 0.85f, _lbMapInfo);
+                TextS("map info", Mx(1549), My(262), 2, Dark, _lbMapInfo, SizeX);
+            }
             var facts = new List<(string, string)> { ("mode", ModeName(settings.Mode)) };
             if (GoalLine(settings) is (string, string) goal) facts.Add(goal);
             if (settings.TimeLimitSeconds is float t && t > 0) facts.Add(("time", $"{(int)t / 60}:{(int)t % 60:00}"));
@@ -2739,6 +2816,8 @@ namespace MphRecomp.Frontend
             {
                 TextS("waiting for the host", Mx(1640), My(770), 2, Pale, side, SizeX);
                 TextS("to start...", Mx(1640), My(810), 2, Pale, side, SizeX);
+                // 9.3 T3: the host's custom map (and its texture pack) on its way to this device
+                if (MphRecomp.Arenas.Editor.MapShareLink.Default.Line() is string coming) TextS(coming, Mx(1640), My(850), 2, Pale, side, SizeX);
             }
             if (host) DrawAddBot(seats, glows); // (over the seats' corner: OnlineMenus.LobbyBots.cs)
             DrawLobbyChat(glows, seats); // (OnlineMenus.Chat.cs)
@@ -2758,7 +2837,7 @@ namespace MphRecomp.Frontend
             if (Multiplayer is not MultiplayerMenu mp || _drawMenu is not MenuEngine menu || OnlineColourPlayers() is not { } on) return;
             int tex = mp.ColourBadgeTexture(menu, on.Players[on.Index], LookAlikes.CopyIndices(on.Players)[on.Index]);
             if (tex >= 0) Quad(tex, x - r, y + r, x + r, y - r, 0, 0, 1, 1, 1, 1, 1, 1, tag);
-            string who = StreamerPrivacy.Name(seat.Player?.Nickname ?? "", mine: true).ToLowerInvariant();
+            string who = StreamerPrivacy.Name(seat.Player?.Nickname ?? "", mine: true);
             mp.OnlineColourBadge(menu, x, y, r, who, OnlineColourPlayers, PickOnlineColour);
         }
 
@@ -2831,6 +2910,7 @@ namespace MphRecomp.Frontend
         // an arena as the menus name it (the room's in-game name; a game from an older build may send the room's)
         private static string ArenaLabel(string arena)
         {
+            if (MphRecomp.Arenas.Editor.MapShare.IsToken(arena)) return MphRecomp.Arenas.Editor.MapShare.Label(arena).ToLowerInvariant();
             return (MatchArenas.Find(arena)?.InGameName is { Length: > 0 } n ? n : arena).ToLowerInvariant();
         }
 

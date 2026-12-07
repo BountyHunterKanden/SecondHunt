@@ -42,6 +42,14 @@ namespace MphRecomp.Arenas
         // actors made solid by their model's own triangles though their solid flag is off (owner 11-16: the Shorelines'
         // ice mounds, "drawn but not solid"; their collision box is empty, so their shape is the only one there is)
         uint[] _meshSolid = Array.Empty<uint>();
+        // boxes (MPH units) where the floor collision is made to match the drawn floor (DrawnFloor, owner 12-02: the
+        // Shorelines' out-of-bounds snow, "make the collision of the floor im standing on match the floor")
+        public IReadOnlyList<(Vector3 Min, Vector3 Max)> DrawnFloor { get; private init; } = Array.Empty<(Vector3, Vector3)>();
+        // boxes (MPH units) where a ditch narrower than a hunter gets a flat cap in the collision (ArenaDitchPlug.cs, owner
+        // 12-05 "shouldnt we cap JUST that?": a player that landed in it fell out of the room)
+        public IReadOnlyList<(Vector3 Min, Vector3 Max)> DitchPlugs { get; private init; } = Array.Empty<(Vector3, Vector3)>();
+        // a moving platform (Prime1Platform.cs): the platform, its trigger, its top and bottom waypoints
+        uint _platform = uint.MaxValue, _platformBox = uint.MaxValue, _platformTop = uint.MaxValue, _platformBottom = uint.MaxValue;
         // the room's Water object: lava (a Lava floor at its surface) or swimmable water, and how it's drawn
         uint _fluid = uint.MaxValue;
         bool _lava;
@@ -66,8 +74,11 @@ namespace MphRecomp.Arenas
                     (0x0009003du, new[] { 0x00090056u }), (0x00090059u, new[] { 0x0009005cu }),
                     (0x0009005fu, new[] { 0x00090062u }), (0x0009009bu, new[] { 0x0009009eu }),
                 },
-                // the three bridges' Final platforms, the round platform, the four destructible panels (kept whole)
-                _solid = new uint[] { 0x00090015, 0x00090006, 0x00090025, 0x00090115, 0x0009006d, 0x0009009a, 0x000900ab, 0x000900b2 },
+                // the three bridges' Final platforms, the four destructible panels (kept whole)
+                _solid = new uint[] { 0x00090015, 0x00090006, 0x00090025, 0x0009006d, 0x0009009a, 0x000900ab, 0x000900b2 },
+                // the round platform that sinks under a player (its Trigger Bob, Waypoints Top/Bottom: Prime1Platform.cs;
+                //, owner 12-01; solid and still in imports before then)
+                _platform = 0x00090115, _platformBox = 0x00090117, _platformTop = 0x00090118, _platformBottom = 0x00090116,
                 // the spinner and the three dippers (not solid in Prime)
                 _drawn = new uint[] { 0x00090004, 0x00090009, 0x0009002f, 0x0009000a },
                 _crates = new uint[]
@@ -76,6 +87,8 @@ namespace MphRecomp.Arenas
                     0x0009026b, 0x0009026d, 0x0009026f, 0x00090271, 0x000901f5, 0x000901f8,
                 },
                 _fluid = 0x0009001e, _lava = true, _look = Lava,
+                // the seam between the west shore's slab and the rock beside it, under the ledges bots drop from
+                DitchPlugs = new[] { (new Vector3(104.0f, 12.0f, 181.6f), new Vector3(106.2f, 14.2f, 185.2f)) },
             },
             new Prime1Room
             {
@@ -90,6 +103,13 @@ namespace MphRecomp.Arenas
                 _solid = new uint[] { 0x000200f1, 0x000200f2, 0x000200f5, 0x00020110, 0x00020113, 0x00020336, 0x040200f7, 0x04020101 },
                 _meshSolid = new uint[] { 0x040200f7, 0x04020101 },
                 _fluid = 0x00020047, _look = IceWater,
+                // out of bounds, reached by the owner's jump pads (thread 6d511f): the Cloak's ledge west of the water, and
+                // the snow slopes over the north ledge the last pad lands on
+                DrawnFloor = new[]
+                {
+                    (new Vector3(-74, 12, 72), new Vector3(-56, 26, 94)),
+                    (new Vector3(-46, 12.8f, 117), new Vector3(2, 38, 138)),
+                },
             },
         };
 
@@ -521,6 +541,7 @@ namespace MphRecomp.Arenas
             {
                 if (Obj(objs, d) is not { Type: DoorType } door) continue;
                 Door(door);
+                Model(Prime1DoorLock.Xf(Xf(door)), Prime1DoorLock.Cmdl, $"Door Lock {door.Id:x8}");   // Prime's own lock (12-02)
                 foreach (uint a in with)
                 {
                     if (Obj(objs, a) is { Type: ActorType } o) Model(Xf(o), ModelOf(o), $"{o.Name} {o.Id:x8}");
@@ -531,6 +552,58 @@ namespace MphRecomp.Arenas
                 if (Obj(objs, id) is { } o) Model(Xf(o), ModelOf(o), $"{o.Name} {o.Id:x8}");
             }
             info.Notes.Add($"{Name}: {drawn.Count} models drawn: {string.Join(", ", drawn)}");
+            Platform(pak, objs, map, ray, lights, info, placed);
+        }
+
+        // ---- the moving platform (Prime1Platform.cs;, owner 12-01) ----
+
+        // its model as a placed pass of its own (drawn where the entity has it), its collision at rest, the trigger box and
+        // the waypoints' drop and speeds
+        void Platform(Pak pak, List<Scly1.Obj> objs, Func<float, float, float, Vector3> map, ArenaRaycaster ray,
+            IReadOnlyList<Mrea.Light> lights, EchoesArena.Info info, List<ArenaHdWriter.Placed> placed)
+        {
+            if (_platform == uint.MaxValue) return;
+            if (Obj(objs, _platform) is not { Type: PlatformType } o || Obj(objs, _platformBox) is not { } box
+                || Obj(objs, _platformTop) is not { } top || Obj(objs, _platformBottom) is not { } bottom || !pak.Contains(ModelOf(o)))
+            {
+                info.Notes.Add($"{Name}: moving platform {_platform:x8} (or its trigger/waypoints) not found; none");
+                return;
+            }
+            var f = new List<float>();
+            bool shaped = Shape(pak, o, map, (a, b, c, inside) =>
+            {
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared < 1e-10f) return;
+                if (Vector3.Dot(n, (a + b + c) / 3 - inside) < 0) (b, c) = (c, b);
+                f.AddRange(new[] { a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z });
+            });
+            if (!shaped || f.Count == 0) { info.Notes.Add($"{Name}: moving platform {o.Name} {_platform:x8} collision not read; none"); return; }
+            float[] xf = Xf(o);
+            uint model = ModelOf(o);
+            (Vector3 mlo, Vector3 mhi) = Bounds(Cmdl.Load(pak.Get, model));
+            int pass = placed.Count == 0 ? ArenaHdWriter.FirstPlacedPass : Math.Max(ArenaHdWriter.FirstPlacedPass, placed.Max(p => p.Pass) + 1);
+            placed.Add(new ArenaHdWriter.Placed(model, xf, pass));
+            // the waypoints (name, Position, Rotation, Active, Speed) and the trigger (name, Position, Scale: its whole box)
+            Vector3 wTop = Vec(top, Start(top)), wBottom = Vec(bottom, Start(bottom));
+            float sTop = Be.F32(top.Props, Start(top) + 25), sBottom = Be.F32(bottom.Props, Start(bottom) + 25);
+            Vector3 bp = Vec(box, Start(box)), bs = Vec(box, Start(box) + 12);
+            float unit = (map(0, 0, 1) - map(0, 0, 0)).Length;
+            Vector3 b0 = map(bp.X - bs.X / 2, bp.Y - bs.Y / 2, bp.Z - bs.Z / 2), b1 = map(bp.X + bs.X / 2, bp.Y + bs.Y / 2, bp.Z + bs.Z / 2);
+            Vector3 bmin = Vector3.ComponentMin(b0, b1), bmax = Vector3.ComponentMax(b0, b1);
+            float tris = f.Count / 9, topY = float.MinValue;
+            for (int k = 1; k < f.Count; k += 3) topY = MathF.Max(topY, f[k]);
+            Vector3 mid = map(xf[0], xf[1], xf[2]);
+            var spot = new Prime1Platform.PlatformSpot
+            {
+                Id = _platform, Name = $"{o.Name} {_platform:x8}", Pass = pass, Tris = f.ToArray(),
+                Drop = (wTop.Z - wBottom.Z) * unit, SpeedDown = sBottom * unit, SpeedUp = sTop * unit,
+                BoxMin = new[] { bmin.X, bmin.Y, bmin.Z }, BoxMax = new[] { bmax.X, bmax.Y, bmax.Z },
+                Center = new[] { mid.X, topY, mid.Z },
+            };
+            (spot.Ambient, spot.Lights) = EchoesCrates.Lighting(lights, ArenaHdWriter.Place(xf, (mlo + mhi) / 2), map, ray);
+            info.Platform = spot;
+            info.Notes.Add($"{Name}: moving platform {spot.Name}: {tris} triangles, sinks {wTop.Z - wBottom.Z:0.##} m at {sBottom:0.##}/{sTop:0.##} m/s "
+                + $"while a player is in {box.Name} {box.Id:x8} ({bs.X:0.###} x {bs.Y:0.###} x {bs.Z:0.###} m)");
         }
 
         // ---- spawns (as MainQuarry.StandInSpawns, kept off the lava) ----

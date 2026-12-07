@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using MphRead;
 using MphRead.Entities;
 using MphRead.Formats;
@@ -94,7 +95,7 @@ internal sealed partial class CampaignRenderer
     // Corruption ALSC copies (RetroBillboard.AlphaFrom): a texture with its alpha taken from its red, green or blue
     readonly Dictionary<(uint, byte), int> _fxTexAlpha = new();
     readonly HashSet<CampaignRetroBody> _fxTexListed = new();
-    readonly List<RetroBillboard> _fxBoards = new();
+    List<RetroBillboard> _fxBoards = new(); // (swapped with _fxBoardsSorted by SortFxBoards)
     readonly Dictionary<PlayerEntity, Matrix4?> _fxPose = new();
     float[] _fxVerts = new float[60 * 64];
     int _fxProg, _fxVao, _fxVbo, _fxWhite;
@@ -442,7 +443,8 @@ internal sealed partial class CampaignRenderer
         {
             if (fx.Graded != hyper) continue;
             int from = _fxBoards.Count;
-            fx.Sys.Collect(_fxBoards);
+            fx.Sys.CollectAgain(_fxBoards); // (the second draw of a step reuses the first's: the Odin draws 120 Hz)
+            if (_fxBoards.Count == from) continue;
             // the local player's own drone fades its effects with its body (MatchDrones.DroneAlpha), and any effect
             // fades as the camera gets inside it (Prime's glows are metres wide: in the alt form's close camera one
             // would fill the screen)
@@ -450,21 +452,39 @@ internal sealed partial class CampaignRenderer
             // smooth frames: carried with the seat, as its drone and body are (SmoothView)
             Matrix4 carry = fx.Ride ?? SmoothCarry(fx.P ?? fx.Carry, scene);
             bool carried = carry != Matrix4.Identity;
-            for (int k = from; k < _fxBoards.Count; k++)
+            // in place, by ref: the Odin's Mono copied each ~100-byte billboard out and back (the Splinter's effects
+            // cost, Odin timing 2026-11-28); the same sums, the in-forms of the same OpenTK transforms
+            Span<RetroBillboard> boardsNow = CollectionsMarshal.AsSpan(_fxBoards);
+            for (int k = from; k < boardsNow.Length; k++)
             {
-                RetroBillboard bb = _fxBoards[k];
+                ref RetroBillboard bb = ref boardsNow[k];
                 if (carried)
                 {
-                    bb.Position = Vector3.TransformPosition(bb.Position, carry);
-                    bb.Fore = Vector3.TransformVector(bb.Fore, carry);
-                    if (bb.LineWidthPx > 0) bb.LineEnd = Vector3.TransformPosition(bb.LineEnd, carry);
+                    Vector3 at = bb.Position, fore = bb.Fore;
+                    Vector3.TransformPosition(in at, in carry, out bb.Position);
+                    Vector3.TransformVector(in fore, in carry, out bb.Fore);
+                    if (bb.LineWidthPx > 0)
+                    {
+                        Vector3 end = bb.LineEnd;
+                        Vector3.TransformPosition(in end, in carry, out bb.LineEnd);
+                    }
                 }
                 float near = fx.Whole || bb.Size <= 1e-4f ? 1 : ((bb.Position - cam).Length / bb.Size - FxNearGone) / (FxNearWhole - FxNearGone);
                 bb.Color.W *= alpha * Math.Clamp(near, 0, 1);
-                _fxBoards[k] = bb;
             }
         }
-        _fxBoards.RemoveAll(bb => bb.Color.W <= 0.002f);
+        // the faded-out ones dropped, the rest kept in their order (as List.RemoveAll)
+        {
+            Span<RetroBillboard> all = CollectionsMarshal.AsSpan(_fxBoards);
+            int kept = 0;
+            for (int k = 0; k < all.Length; k++)
+            {
+                if (all[k].Color.W <= 0.002f) continue;
+                if (kept != k) all[kept] = all[k];
+                kept++;
+            }
+            if (kept < all.Length) _fxBoards.RemoveRange(kept, all.Length - kept);
+        }
         int boards = _fxBoards.Count;
         int streaks = 0;
         foreach (PlayerEntity p in PlayerEntity.Players)
@@ -492,12 +512,7 @@ internal sealed partial class CampaignRenderer
         var fwd = -new Vector3(view.M13, view.M23, view.M33);
         // alpha-blended ones first, then the additive ones, grouped by blend, texture and ALSC; SORT ones back to front
         // within their group
-        _fxBoards.Sort((a, b) => a.Mode.Adds() != b.Mode.Adds() ? (a.Mode.Adds() ? 1 : -1)
-            : a.Mode != b.Mode ? a.Mode.CompareTo(b.Mode)
-            : a.Texture != b.Texture ? a.Texture.CompareTo(b.Texture)
-            : a.AlphaFrom != b.AlphaFrom ? a.AlphaFrom.CompareTo(b.AlphaFrom)
-            : a.Sorted != b.Sorted ? a.Sorted.CompareTo(b.Sorted)
-            : a.Sorted ? Vector3.Dot(b.Position - cam, fwd).CompareTo(Vector3.Dot(a.Position - cam, fwd)) : 0);
+        SortFxBoards(cam, fwd);
         GLES30.GlUseProgram(_fxProg);
         GLES30.GlBindVertexArray(_fxVao);
         GLES30.GlBindBuffer(GLES30.GlArrayBuffer, _fxVbo);
@@ -508,15 +523,18 @@ internal sealed partial class CampaignRenderer
         GLES30.GlDisable(CullFaceCap);
         float linePx = 2f / 448f / MathF.Max(1e-3f, scene.PerspectiveMatrix.M22); // a pixel of Corruption's 640x448 frame at distance 1 (GX line width is in EFB pixels)
         int i = 0;
-        while (i < _fxBoards.Count)
+        // (the billboards read by ref: the Odin's Mono copied each ~100-byte one four times a board here)
+        Span<RetroBillboard> drawn = CollectionsMarshal.AsSpan(_fxBoards);
+        while (i < drawn.Length)
         {
-            RetroBillboard first = _fxBoards[i];
+            ref readonly RetroBillboard first = ref drawn[i];
+            RetroBlend firstMode = first.Mode;
             int n = 0;
             int j = i;
-            for (; j < _fxBoards.Count && _fxBoards[j].Mode == first.Mode && _fxBoards[j].Texture == first.Texture
-                && _fxBoards[j].AlphaFrom == first.AlphaFrom; j++)
+            for (; j < drawn.Length && drawn[j].Mode == firstMode && drawn[j].Texture == first.Texture
+                && drawn[j].AlphaFrom == first.AlphaFrom; j++)
             {
-                RetroBillboard bb = _fxBoards[j];
+                ref readonly RetroBillboard bb = ref drawn[j];
                 if (bb.LineWidthPx > 0)
                 {
                     // LINE (Retro's CLineRenderer): a strip LineWidthPx pixels wide, the tile's first corner at the start and
@@ -624,22 +642,79 @@ internal sealed partial class CampaignRenderer
         GLES30.GlDisable(CullFaceCap);
     }
 
+    // the draw order: by blend, texture and ALSC, SORT ones back to front. The billboards' keys are worked out once and
+    // their indices sorted (the same introsort as List.Sort, on the same comparisons: the same order), not the
+    // 100-byte billboards copied into every comparison with the blend boxed for Enum.CompareTo (the Splinter's
+    // effects cost, 2026-11-28)
+    // The keys before the depth are packed into one ulong, highest first: blends that add (1 bit), the blend, the
+    // texture, ALSC, SORT. Comparing two packed keys gives the sign the chain of comparisons gave (the introsort only
+    // looks at the sign), so the order is the same; the Odin's Mono spent ~0.1 ms a frame on the chain (2026-11-28)
+    int[] _fxOrd = new int[64];
+    ulong[] _fxkKey = new ulong[64];
+    float[] _fxkDepth = new float[64];
+    List<RetroBillboard> _fxBoardsSorted = new();
+    Comparison<int>? _fxCmp;
+
+    void SortFxBoards(Vector3 cam, Vector3 fwd)
+    {
+        int n = _fxBoards.Count;
+        if (n < 2) return;
+        if (_fxOrd.Length < n)
+        {
+            int size = Math.Max(n, _fxOrd.Length * 2);
+            _fxOrd = new int[size]; _fxkKey = new ulong[size]; _fxkDepth = new float[size];
+        }
+        Span<RetroBillboard> boards = CollectionsMarshal.AsSpan(_fxBoards);
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly RetroBillboard b = ref boards[i];
+            RetroBlend mode = b.Mode;
+            _fxOrd[i] = i;
+            _fxkKey[i] = FxSortKey(mode, b.Texture, b.AlphaFrom, b.Sorted);
+            _fxkDepth[i] = b.Sorted ? Vector3.Dot(b.Position - cam, fwd) : 0;
+        }
+        _fxCmp ??= (a, b) =>
+        {
+            ulong ka = _fxkKey[a], kb = _fxkKey[b];
+            return ka != kb ? ka.CompareTo(kb) : (ka & 1) != 0 ? _fxkDepth[b].CompareTo(_fxkDepth[a]) : 0;
+        };
+        _fxOrd.AsSpan(0, n).Sort(_fxCmp);
+        CollectionsMarshal.SetCount(_fxBoardsSorted, n);
+        Span<RetroBillboard> sorted = CollectionsMarshal.AsSpan(_fxBoardsSorted);
+        for (int i = 0; i < n; i++) sorted[i] = boards[_fxOrd[i]];
+        (_fxBoards, _fxBoardsSorted) = (_fxBoardsSorted, _fxBoards);
+    }
+
+    static ulong FxSortKey(RetroBlend mode, uint texture, byte alphaFrom, bool sorted) =>
+        (mode.Adds() ? 1UL << 49 : 0) | (ulong)(byte)mode << 41 | (ulong)texture << 9 | (ulong)alphaFrom << 1 | (sorted ? 1UL : 0);
+
     // two triangles: corners top-left, top-right, bottom-left, bottom-right (texture row 0 = the top); a streak samples
     // the texture's middle row lengthwise (u 0.5 -> along, v across); uv: a flipbook tile (u0, v0, u1, v1)
-    void Quad(ref int n, Matrix4 vp, Vector3 tl, Vector3 tr, Vector3 bl, Vector3 br, Vector4 col, bool streak = false, Vector4 uv = default)
+    void Quad(ref int n, in Matrix4 vp, Vector3 tl, Vector3 tr, Vector3 bl, Vector3 br, Vector4 col, bool streak = false, Vector4 uv = default)
     {
         if ((n + 6) * 10 > _fxVerts.Length) Array.Resize(ref _fxVerts, _fxVerts.Length * 2);
         if (uv == default) uv = new Vector4(0, 0, 1, 1); // a flipbook's tile, else the whole texture
         (float, float) uTl = streak ? (0.15f, 0) : (uv.X, uv.Y), uTr = streak ? (0.5f, 0) : (uv.Z, uv.Y);
         (float, float) uBl = streak ? (0.15f, 1) : (uv.X, uv.W), uBr = streak ? (0.5f, 1) : (uv.Z, uv.W);
-        Vert(ref n, vp, tl, uTl, col); Vert(ref n, vp, tr, uTr, col); Vert(ref n, vp, bl, uBl, col);
-        Vert(ref n, vp, bl, uBl, col); Vert(ref n, vp, tr, uTr, col); Vert(ref n, vp, br, uBr, col);
+        // each corner projected once (its two triangles share two of them)
+        Vector4 ctl = FxClip(vp, tl), ctr = FxClip(vp, tr), cbl = FxClip(vp, bl), cbr = FxClip(vp, br);
+        VertAt(ref n, ctl, uTl, col); VertAt(ref n, ctr, uTr, col); VertAt(ref n, cbl, uBl, col);
+        VertAt(ref n, cbl, uBl, col); VertAt(ref n, ctr, uTr, col); VertAt(ref n, cbr, uBr, col);
     }
 
-    void Vert(ref int n, Matrix4 vp, Vector3 at, (float U, float V) uv, Vector4 col)
+    // (vp by in: the Odin's Mono copied the 64-byte matrix into every call; the same OpenTK sum as Vector4 * Matrix4)
+    Vector4 FxClip(in Matrix4 vp, Vector3 at)
     {
-        Vector4 c = new Vector4(at, 1) * vp;
+        var h = new Vector4(at, 1);
+        Vector4.TransformRow(in h, in vp, out Vector4 c);
         if (_hgTrack) HyperGradeTrack(c);
+        return c;
+    }
+
+    void Vert(ref int n, in Matrix4 vp, Vector3 at, (float U, float V) uv, Vector4 col) => VertAt(ref n, FxClip(vp, at), uv, col);
+
+    void VertAt(ref int n, Vector4 c, (float U, float V) uv, Vector4 col)
+    {
         int o = n * 10;
         _fxVerts[o] = c.X; _fxVerts[o + 1] = c.Y; _fxVerts[o + 2] = c.Z; _fxVerts[o + 3] = c.W;
         _fxVerts[o + 4] = uv.U; _fxVerts[o + 5] = uv.V;

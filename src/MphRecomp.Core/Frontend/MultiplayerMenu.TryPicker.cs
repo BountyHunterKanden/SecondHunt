@@ -58,8 +58,10 @@ namespace MphRecomp.Frontend
             var t = new TryPicker { Page = menu.Page.Index, Layer = layer, Active = active, SetActive = setActive, Pick = pick };
             for (int slot = 0; slot <= TryZeroSlot; slot++)
             {
+                // (SELECT HUNTER's GUARDIAN slot, 12-03, has no Character and no icon here: not in the pop-up, as before)
                 bool open = slot < HunterOrder.Length ? HunterOpen(HunterOrder[slot])
-                    : (slot != TryZeroSlot || !MphRecomp.Config.RecompSettings.PublicBuild) && SkinsOf(TryCharacter(slot)!).Count > 0;
+                    : slot != GuardianSlot && (slot != TryZeroSlot || !MphRecomp.Config.RecompSettings.PublicBuild)
+                        && TryCharacter(slot) is Character c && SkinsOf(c).Count > 0;
                 if (open) t.Slots.Add(slot);
             }
             if (t.Slots.Count == 0) return;
@@ -76,6 +78,16 @@ namespace MphRecomp.Frontend
             _try = t;
             Sound(menu, MenuSounds.Neutral, "try controls pop-up");
             Log?.Invoke($"try controls pop-up: {t.Slots.Count} hunters, on slot {t.Slots[t.Focus]}");
+        }
+
+        // the HUD editor's TRY IT (FrontendRenderer, owner 2026-11-30: the pop-up over the editor, no backing out to the menus):
+        // the pop-up's layer item while it's up (FrontendSession draws that item again, over the editor), else -1
+        public int TryPickerLayer(MenuEngine menu) => TryLive(menu) ? _try!.Layer : -1;
+
+        // (dev test: the focused hunter picked, as A on it)
+        public void DevPickTry(MenuEngine menu)
+        {
+            if (TryLive(menu)) PickTry(menu, _try!.Focus);
         }
 
         private bool TryLive(MenuEngine menu)

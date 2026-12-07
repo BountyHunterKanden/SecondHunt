@@ -30,13 +30,15 @@ namespace MphRecomp.Frontend
     public sealed partial class MultiplayerMenu
     {
         // the row: slot k's icon centre, DS touch px (vanilla's: 26 + 34k)
-        private const int PickerSlots = 9, TrooperSlot = 7, DarkSamusSlot = 8, SyluxSlot = 5; // (SyluxSlot: HunterOrder's Sylux)
-        private const float SlotStep = 28.4f, SlotMid = 128, IconRowY = 134, VanillaFirstX = 26, VanillaStep = 34;
-        private const float IconScale = 0.93f;
+        // (GuardianSlot: the story's Guardian as a hunter of its own, SecondHunt issue 16, 2026-12-03; was 9 slots, step
+        // 28.4, icons 0.93)
+        private const int PickerSlots = 10, TrooperSlot = 7, DarkSamusSlot = 8, GuardianSlot = 9, SyluxSlot = 5; // (SyluxSlot: HunterOrder's Sylux)
+        private const float SlotStep = 25.4f, SlotMid = 128, IconRowY = 134, VanillaFirstX = 26, VanillaStep = 34;
+        private const float IconScale = 0.83f;
         // calls of our own (the ROM's are 0-461, the recomp's 950-2241): select slot k, and its focus companion
         private const int PickCall = 2300, PickFocusCall = 2310;
 
-        private static float SlotX(int slot) => SlotMid + (slot - 4) * SlotStep;
+        private static float SlotX(int slot) => SlotMid + (slot - (PickerSlots - 1) / 2f) * SlotStep;
 
         // where a test taps slot k's icon / the big picture (DS touch px, y down)
         public static (float X, float Y) HunterIconTap(int slot) => (SlotX(slot), IconRowY);
@@ -59,11 +61,18 @@ namespace MphRecomp.Frontend
             0 => Characters.Samus, SyluxSlot => Characters.Sylux, TrooperSlot => Characters.Trooper, DarkSamusSlot => Characters.DarkSamus, _ => null
         };
 
-        private static Hunter SlotHunter(int slot) => slot < HunterOrder.Length ? HunterOrder[slot] : SlotCharacter(slot)!.Base;
+        private static Hunter SlotHunter(int slot) => slot < HunterOrder.Length ? HunterOrder[slot] : slot == GuardianSlot ? Hunter.Guardian : SlotCharacter(slot)!.Base;
+
+        // the look a seat's pictures show: its skin, or the Guardian's own picture (StandinPictures: its DS body)
+        private static string? LookSkin(Hunter hunter, string? skin) => hunter == Hunter.Guardian ? StandinPictures.GuardianPicture : skin;
+
+        // the ROM's bot name (the Guardian, which has none: "guabot", as the others)
+        private static string BotName(Hunter hunter) => BotNames.TryGetValue(hunter, out string? name) ? name : "guabot";
 
         // a seat's slot: its character's, else its hunter's
         private static int SlotOf(Hunter hunter, string? skin)
         {
+            if (hunter == Hunter.Guardian) return GuardianSlot;
             Character? c = Characters.Of(hunter, skin);
             if (c == Characters.Trooper) return TrooperSlot;
             if (c == Characters.DarkSamus) return DarkSamusSlot;
@@ -95,6 +104,7 @@ namespace MphRecomp.Frontend
 
         // (an extra character also needs the ADVANCED box's EXTRA CHARACTERS: MultiplayerMenu.ExtraRules.cs)
         private bool SlotOpen(int slot) => slot < HunterOrder.Length ? HunterOpen(HunterOrder[slot])
+            : slot == GuardianSlot ? MphRecomp.Config.ReleaseSwitches.GuardiansInMatches && (BotPicking ? s_botExtras : ShownCharacters) // (not in a public 0.6.0-beta)
             : (SlotCharacter(slot)!.HasOriginal || (BotPicking ? s_botExtras : ShownCharacters)) && SkinsOf(SlotCharacter(slot)!).Count > 0;
 
         // whose look SELECT HUNTER starts from: this player's, or the bot's it was opened for (BeginBotPick)
@@ -153,12 +163,15 @@ namespace MphRecomp.Frontend
                 if (items != null) _picker[index] = items;
                 else Log?.Invoke($"multiplayer: page {index}: hunter pieces not found: no TROOPER / DARK SAMUS");
             }
+            var guardians = new Dictionary<(int Page, int Seat), int>();
             foreach (int index in new[] { LobbyPage, JoinLobbyPage })
             {
                 if (file.Pages.Count <= index) continue;
                 MenuPage page = file.Pages[index];
                 _lobbyLayers[index] = Enumerable.Range(0, 9).Select(_ => AddTo(page, n => new MenuItem { Index = n })).ToArray();
+                BindGuardianSeats(file, page, guardians);
             }
+            s_guardianSeats.AddOrUpdate(file, guardians);
             s_pickerBound.AddOrUpdate(file, _picker);
             s_lobbyBound.AddOrUpdate(file, _lobbyLayers);
         }
@@ -202,6 +215,7 @@ namespace MphRecomp.Frontend
             {
                 (TrooperSlot, Characters.Trooper.Name, "alt-form:\nSCOUT DRONE"),
                 (DarkSamusSlot, Characters.DarkSamus.Name, "alt-form:\nMORPH BALL"),
+                (GuardianSlot, "GUARDIAN", "alt-form:\nMORPH BALL"),
             };
             foreach ((int slot, string nameText, string altText) in added)
             {
@@ -225,6 +239,26 @@ namespace MphRecomp.Frontend
             return pi;
         }
 
+        // the lobby's GUARDIAN pictures: each seat's Samus picture copied (the ROM has none), the Guardian's own drawn over
+        // it (DrawSeatPicture, LookSkin); FindSeat takes it as the seat's Guardian picture, P8's copies from there
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MenuFile, Dictionary<(int Page, int Seat), int>> s_guardianSeats = new();
+
+        private static void BindGuardianSeats(MenuFile file, MenuPage page, Dictionary<(int Page, int Seat), int> into)
+        {
+            for (int seat = 0; seat < 4; seat++)
+            {
+                int s = seat;
+                int src = FindItem(page, it => HasWidget(file, it, "choicesamus") && MathF.Abs(it.X - SeatX[s]) < 2);
+                if (src < 0) continue;
+                MenuItem it = page.Items[src];
+                into[(page.Index, seat)] = AddTo(page, n => SoundsLike(RecompMenus.Clone(it, n, 0, 0, init: MenuState.Hidden,
+                    links: Array.Empty<MenuLink>(), actions: it.Actions.Select(a => CopyAction(a, item: n)).ToList()), it.Index));
+            }
+        }
+
+        private int GuardianPortrait(MenuPage page, int seat) =>
+            _file != null && s_guardianSeats.TryGetValue(_file, out var bound) && bound.TryGetValue((page.Index, seat), out int item) ? item : -1;
+
         // Weavel's calls (138 select, 145 focus) as slot s's
         private static IReadOnlyList<(int A, int B)> Recall(IReadOnlyList<(int A, int B)> calls, int s) =>
             calls.Select(c => c.B == 132 + 6 ? (c.A, PickCall + s) : c.B == 139 + 6 ? (c.A, PickFocusCall + s) : c).ToList();
@@ -241,8 +275,9 @@ namespace MphRecomp.Frontend
             {
                 foreach (string skin in SkinsOf(c)) CharacterPictures.For(PickerHdRoot, PickerPicturesDir, skin);
             }
+            CharacterPictures.For(PickerHdRoot, PickerPicturesDir, StandinPictures.GuardianPicture);
             if (!_picker.TryGetValue(page, out PickerItems? pi)) return;
-            foreach (int slot in new[] { TrooperSlot, DarkSamusSlot })
+            foreach (int slot in new[] { TrooperSlot, DarkSamusSlot, GuardianSlot })
             {
                 bool open = SlotOpen(slot);
                 ShowAtEntry(menu, pi.Icon[slot], open);
@@ -269,6 +304,8 @@ namespace MphRecomp.Frontend
                     if (CharacterPictures.For(PickerHdRoot, PickerPicturesDir, skin) == null && CharacterPictures.Pending(skin)) queued++;
                 }
             }
+            if (CharacterPictures.For(PickerHdRoot, PickerPicturesDir, StandinPictures.GuardianPicture) == null
+                && CharacterPictures.Pending(StandinPictures.GuardianPicture)) queued++;
             if (queued > 0) Log?.Invoke($"multiplayer: {queued} character picture(s) queued ahead of SELECT HUNTER");
             BakeAllColours();
         }
@@ -720,7 +757,7 @@ namespace MphRecomp.Frontend
         private string SeatWho(int s)
         {
             Seat st = _setup.Seats[s];
-            return st.Bot ? BotWord(st) : s == 0 ? StreamerPrivacy.Name(_setup.Nickname, mine: true).ToLowerInvariant() : (st.Name ?? "").ToLowerInvariant();
+            return st.Bot ? BotWord(st) : s == 0 ? StreamerPrivacy.Name(_setup.Nickname, mine: true) : (st.Name ?? "");
         }
 
         // ---- the lobby: the arrows over all nine, and the characters' bot names (D7) ----
@@ -754,10 +791,10 @@ namespace MphRecomp.Frontend
 
         // a bot's name in the PLAYERS list and the lobby: its character's for TROOPER / DARK SAMUS (lower case: the font's
         // small capitals, as "sambot"), else the ROM's
-        private string BotWord(Seat seat) => CharacterOf(seat) is { HasOriginal: false } c ? c.Name.ToLowerInvariant() : Word(BotNames[seat.Hunter]);
+        private string BotWord(Seat seat) => CharacterOf(seat) is { HasOriginal: false } c ? c.Name.ToLowerInvariant() : Word(BotName(seat.Hunter));
 
         // ... and in the match (its HUD text)
-        private static string BotNickname(Seat seat) => CharacterOf(seat) is { HasOriginal: false } c ? c.Name : BotNames[seat.Hunter].ToUpperInvariant();
+        private static string BotNickname(Seat seat) => CharacterOf(seat) is { HasOriginal: false } c ? c.Name : BotName(seat.Hunter).ToUpperInvariant();
 
         private static Character? CharacterOf(Seat seat) => Characters.Of(seat.Hunter, seat.Skin);
 
@@ -792,7 +829,7 @@ namespace MphRecomp.Frontend
                 : Characters.Of(st.Hunter, st.Skin) == c ? st.Skin ?? Characters.Original : null;
             int focus = current == null ? 0 : Math.Max(0, skins.FindIndex(x => x.Equals(current, StringComparison.OrdinalIgnoreCase)));
             bool lobby = menu.Page!.Index is LobbyPage or JoinLobbyPage;
-            string who = lobby ? (st.Bot ? BotWord(st) : seat == 0 ? StreamerPrivacy.Name(_setup.Nickname, mine: true).ToLowerInvariant() : (st.Name ?? "").ToLowerInvariant())
+            string who = lobby ? (st.Bot ? BotWord(st) : seat == 0 ? StreamerPrivacy.Name(_setup.Nickname, mine: true) : (st.Name ?? ""))
                 : c.Name.ToLowerInvariant();
             var ch = new Chooser
             {
@@ -1100,9 +1137,10 @@ namespace MphRecomp.Frontend
                 icons.Add(pi.Highlight[k]);
             }
             ScaleItems(tris, start, icons, IconScale);
-            foreach (int slot in new[] { TrooperSlot, DarkSamusSlot })
+            foreach (int slot in new[] { TrooperSlot, DarkSamusSlot, GuardianSlot })
             {
-                string? skin = choosing && _chooser!.Slot == slot ? _chooser.Skins[_chooser.Focus] : DisplaySkin(slot);
+                string? skin = slot == GuardianSlot ? StandinPictures.GuardianPicture
+                    : choosing && _chooser!.Slot == slot ? _chooser.Skins[_chooser.Focus] : DisplaySkin(slot);
                 Retexture(tris, start, pi.Icon[slot], IconTexture(menu, skin, grey: false));
                 if (_greyRim != null)
                 {
@@ -1181,7 +1219,7 @@ namespace MphRecomp.Frontend
             if (!_seats![s].Portrait.TryGetValue(seat.Hunter, out int portrait) || portrait < 0) return;
             if (!TriBounds(tris, start, portrait, out float x0, out float y0, out float x1, out float y1)) return;
             // the look the fades have taken in (TickLooks), so a new one never shows before its fade starts
-            string? skin = _looks.Last[s] is { } last && last.Hunter == seat.Hunter ? last.Skin : seat.Skin;
+            string? skin = _looks.Last[s] is { } last && last.Hunter == seat.Hunter ? last.Skin : LookSkin(seat.Hunter, seat.Skin);
             if (!Characters.IsOriginal(skin))
             {
                 // (DS px, y down: the picture's box)
@@ -1243,7 +1281,7 @@ namespace MphRecomp.Frontend
                     _looks.Last[s] = null;
                     continue;
                 }
-                string? skin = Characters.IsOriginal(seat.Skin) ? null : seat.Skin;
+                string? skin = LookSkin(seat.Hunter, Characters.IsOriginal(seat.Skin) ? null : seat.Skin);
                 if (_looks.Last[s] is { } last && last.Hunter == seat.Hunter && !string.Equals(last.Skin, skin, StringComparison.OrdinalIgnoreCase)
                     && menu.ItemState(item) != MenuState.Hidden)
                 {
