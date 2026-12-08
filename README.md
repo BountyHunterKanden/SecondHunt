@@ -65,6 +65,16 @@ More pages: [Features](https://github.com/BountyHunterKanden/SecondHunt/blob/mas
 Then, if you like, import your _Metroid Prime_ discs for HD suits, new hunters, _Echoes_ arenas and music (OPTIONS >
 SECOND HUNT SETTINGS > IMPORT GAMES).
 
+**Which discs work.** IMPORT GAMES, the arenas included, needs the USA version 1.0 of each game: _Metroid Prime_
+(GM8E01), _Metroid Prime 2: Echoes_ (G2ME01), _Metroid Prime Trilogy_ (R3ME01) and _Metroid Prime 3: Corruption_
+(RM3E01). Other regions and revisions aren't supported yet. Anything that differs from the USA 1.0 disc is refused
+rather than imported wrong.
+
+The file type doesn't matter. GameCube discs work as `.iso`, `.gcm`, `.rvz` or `.wia`, and Wii discs as `.rvz`, `.wia`,
+`.iso` or `.wbfs` (a plain Wii `.iso` or `.wbfs` also needs your own Wii key file; `.rvz` and `.wia` don't). Second Hunt
+reads the file itself, not its name. GCZ, CISO and zipped files can't be read yet, so convert those to RVZ or ISO in
+Dolphin first. Your _Hunters_ ROM is the `.nds` file, unzipped.
+
 Updates install from inside the game. The main menu asks when a new version is out, and your saves and settings are
 kept. Firewall help, portable mode and more are on the
 [installing page](https://github.com/BountyHunterKanden/SecondHunt/blob/master/docs/INSTALLING.md).
@@ -175,7 +185,7 @@ Everything in detail: [Features](https://github.com/BountyHunterKanden/SecondHun
 <p><a href="#known-issues"><img src="docs/images/hy-h2-known-issues.webp" width="100%" alt="Known issues"></a></p>
 
 
-- Only USA ROMs (1.0 and 1.1) work for now.
+- Only USA ROMs work for now: _Hunters_ 1.0 or 1.1, and version 1.0 of the discs you import.
 - After you quit a LAN match from the pause menu you can't rejoin it (closing and reopening the app does).
 - Some save details aren't kept yet: the best-time records, part of the game timer, a few stats and the artifact flags.
 - Android's Play Protect may call the app harmful when you install it. Tap "More details", then "Install anyway".
