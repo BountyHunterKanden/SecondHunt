@@ -58,6 +58,7 @@ namespace MphRead
             Directory.CreateDirectory(empty);
             MultiplayerMenu.CharacterHdRoot = empty;
             WithoutModels(dir);
+            Public(dir);
             // pictures drawn ahead: at the menus' start, and again when an import ends (a device shell renders them)
             MultiplayerMenu.CharacterHdRoot = hd;
             MultiplayerMenu.CharacterPicturesDir = Path.Combine(dir, "warm_pictures");
@@ -469,6 +470,31 @@ namespace MphRead
             int shown = Icons();
             Check(ch != null && ch.Value.Skins.Count == 3 && shown == 4,
                 $"... its chooser draws all three DARK SAMUS icons ({shown} icons with the badge, chooser {(ch == null ? "none" : String.Join(", ", ch.Value.Skins))})");
+        }
+
+        // a public build (Guardians off): SELECT HUNTER draws 0.5.3's nine and no GUARDIAN at all. 0.6.0 and 0.6.1 drew the
+        // closed GUARDIAN slot as a tenth icon, Weavel's greyed copy; the release gate test only checked the switch (12-08)
+        private static void Public(string dir)
+        {
+            bool saved = MphRecomp.Config.RecompSettings.PublicBuild;
+            MphRecomp.Config.RecompSettings.PublicBuild = true;
+            try
+            {
+                var h = new Harness(dir, "public");
+                h.ToSelectHunter();
+                Check(h.Page == MultiplayerMenu.HunterPage, $"public: SELECT HUNTER (page {h.Page})");
+                Check(h.CountShown("weavel") == 2 && h.CountShown("weaveloff") == 1,
+                    $"public: TROOPER + DARK SAMUS lit, only Weavel's own closed icon, no GUARDIAN (weavel icons {h.CountShown("weavel")}, weaveloff {h.CountShown("weaveloff")})");
+                Check(MathF.Abs(MultiplayerMenu.HunterIconTap(8).X - (128 + 4 * 28.4f)) < 0.01f && MathF.Abs(MultiplayerMenu.HunterIconTap(0).X - (128 - 4 * 28.4f)) < 0.01f,
+                    $"public: 0.5.3's nine-slot row (DARK SAMUS at {MultiplayerMenu.HunterIconTap(8).X:0.0})");
+                h.Tap(MultiplayerMenu.HunterIconTap(8).X + 25.4f, MultiplayerMenu.HunterIconTap(8).Y);
+                Check(!h.Texts().Contains("GUARDIAN"), "public: nothing past DARK SAMUS shows GUARDIAN");
+                h.Shot("select_public");
+            }
+            finally
+            {
+                MphRecomp.Config.RecompSettings.PublicBuild = saved;
+            }
         }
 
         private static void WithoutModels(string dir)

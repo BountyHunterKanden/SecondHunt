@@ -76,6 +76,31 @@ namespace MphRead
                 RecompSettings.PublicBuild = false;
                 Check("dev, picker skins: MP4DefaultSuit", MphRecomp.Multiplayer.Characters.Skins(samus, hd).Contains("MP4DefaultSuit"), true);
                 Console.WriteLine($"  public skins: {String.Join(", ", pub)}");
+
+                // ImportRecipe.IsCurrent: an arena imported by 0.6.0 (its recipe text still had session tags) stays usable
+                // with today's text, which hashes to 0.6.1's; any other earlier hash is still stale (owner 12-08)
+                ImportRecipe spires = store.All.First(x => x.Id == "arenas/M02_Spires");
+                const string Spires060 = "cecd09eab5478729e4fddf17e8caa371bd7e3cd3", Spires061 = "989b66b26027ad0b6601d099baecbc7f39877c1c";
+                Console.WriteLine($"recipe {spires.Id}: {spires.Sha1}");
+                if (spires.Sha1 != Spires061)
+                {
+                    Console.WriteLine("  (its text is no longer 0.6.1's: the 0.6.0 hash doesn't count, as meant; checks skipped)");
+                }
+                else
+                {
+                    Check("IsCurrent: today's hash", spires.IsCurrent(Spires061), true);
+                    Check("IsCurrent: 0.6.0's hash", spires.IsCurrent(Spires060), true);
+                    Check("IsCurrent: another hash", spires.IsCurrent("0000000000000000000000000000000000000000"), false);
+                    Check("IsCurrent: none", spires.IsCurrent(null), false);
+                    string arenas = Path.Combine(root, "arenas");
+                    Directory.CreateDirectory(Path.Combine(arenas, spires.Name));
+                    string mp2 = Path.Combine(root, "import", "mp2.json");
+                    File.WriteAllText(mp2, $"{{\"items\":{{\"{spires.Id}\":{{\"status\":\"complete\",\"recipeSha1\":\"{Spires060}\",\"importer\":{ImporterVersions.For("arenas")}}}}}}}");
+                    File.SetLastWriteTimeUtc(mp2, DateTime.UtcNow.AddSeconds(++_tick));
+                    RecompSettings.PublicBuild = true;
+                    Check("public, Spires imported by 0.6.0", ImportedContent.Usable(arenas, spires.Name), true);
+                    RecompSettings.PublicBuild = false;
+                }
             }
             finally
             {

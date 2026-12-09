@@ -22,6 +22,24 @@ namespace MphRecomp.Import
 
         public string Id => Kind + "/" + Name;
 
+        // an import stamped with this hash is up to date: today's, or an earlier one whose recipe text differs only where
+        // the import doesn't read (SameImport)
+        public bool IsCurrent(string? stamped) => stamped != null && (stamped == Sha1 || SameImport.TryGetValue(Sha1, out string? was) && stamped == was);
+
+        // recipe hash now -> the hash of the earlier text that makes the same import. 0.6.0-beta was built from six arena
+        // recipes whose notes still held session tags, taken out before 0.6.1-beta was built from the published source
+        // (notes only, nothing an importer reads): 0.6.1 called those arenas stale and a public build hid them until
+        // they were imported again (owner 12-08). Keyed by today's hash, so an entry stops counting when its recipe changes.
+        static readonly Dictionary<string, string> SameImport = new(StringComparer.Ordinal)
+        {
+            ["989b66b26027ad0b6601d099baecbc7f39877c1c"] = "cecd09eab5478729e4fddf17e8caa371bd7e3cd3", // M02_Spires
+            ["8f500e5df5d2493449769fdd62528b7b6ddea6f3"] = "e08ed296679f620d3c26f8354a507dda42834050", // M07_MiningPlaza
+            ["0ccad79c2491732c075c68189f88d82642385596"] = "b0717a7e88820012f52c4bd97f52b3cb1b8223ad", // M08_MainGyroChamber
+            ["b0b1b3f7b809bd8b80255f1ec2809aa98652b52c"] = "2dbe3f78abbdcb44ec29ccf524cf7782eac72d8b", // P1_MainQuarry
+            ["971bad6654f28a1c6ba58291591b8fd80bffd5cd"] = "a9a3498544a0814ca7d88b3a9588eeff0d53ab56", // P1_MonitorStation
+            ["b9594a2c38e3e8a3b392c6d4cd698856a8c4b0ae"] = "ecdd9605540ea6ec42acdb40dccb8dd37c0925ac", // P1_PhendranaShorelines
+        };
+
         public string Str(string key) => Root.GetProperty(key).GetString() ?? throw new InvalidDataException($"{Id}: {key} is null");
         public string? OptStr(string key) => Root.TryGetProperty(key, out JsonElement e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
         public int Int(string key, int def = 0) => Root.TryGetProperty(key, out JsonElement e) ? e.GetInt32() : def;

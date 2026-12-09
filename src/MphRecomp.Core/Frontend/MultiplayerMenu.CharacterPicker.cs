@@ -33,12 +33,17 @@ namespace MphRecomp.Frontend
         // (GuardianSlot: the story's Guardian as a hunter of its own, SecondHunt issue 16, 2026-12-03; was 9 slots, step
         // 28.4, icons 0.93)
         private const int PickerSlots = 10, TrooperSlot = 7, DarkSamusSlot = 8, GuardianSlot = 9, SyluxSlot = 5; // (SyluxSlot: HunterOrder's Sylux)
-        private const float SlotStep = 25.4f, SlotMid = 128, IconRowY = 134, VanillaFirstX = 26, VanillaStep = 34;
-        private const float IconScale = 0.83f;
+        private const float SlotMid = 128, IconRowY = 134, VanillaFirstX = 26, VanillaStep = 34;
+        // a build without Guardians in matches (public) lays out 0.5.3's nine and never makes the GUARDIAN slot: 0.6.0 and
+        // 0.6.1 drew its closed icon there, Weavel's greyed copy (owner 12-08 on the Odin)
+        private static bool GuardianShown => MphRecomp.Config.ReleaseSwitches.GuardiansInMatches;
+        private static int ShownSlots => GuardianShown ? PickerSlots : GuardianSlot;
+        private static float SlotStep => GuardianShown ? 25.4f : 28.4f;
+        private static float IconScale => GuardianShown ? 0.83f : 0.93f;
         // calls of our own (the ROM's are 0-461, the recomp's 950-2241): select slot k, and its focus companion
         private const int PickCall = 2300, PickFocusCall = 2310;
 
-        private static float SlotX(int slot) => SlotMid + (slot - (PickerSlots - 1) / 2f) * SlotStep;
+        private static float SlotX(int slot) => SlotMid + (slot - (ShownSlots - 1) / 2f) * SlotStep;
 
         // where a test taps slot k's icon / the big picture (DS touch px, y down)
         public static (float X, float Y) HunterIconTap(int slot) => (SlotX(slot), IconRowY);
@@ -219,6 +224,7 @@ namespace MphRecomp.Frontend
             };
             foreach ((int slot, string nameText, string altText) in added)
             {
+                if (slot == GuardianSlot && !GuardianShown) continue;
                 float dx = SlotX(slot) - SlotX(w); // (Weavel's pieces already moved to slot 6)
                 int s = slot;
                 pi.Portrait[s] = AddTo(page, n => SoundsLike(RecompMenus.Clone(srcBig, n, 0, 0, links: Array.Empty<MenuLink>(),
@@ -279,6 +285,7 @@ namespace MphRecomp.Frontend
             if (!_picker.TryGetValue(page, out PickerItems? pi)) return;
             foreach (int slot in new[] { TrooperSlot, DarkSamusSlot, GuardianSlot })
             {
+                if (pi.Icon[slot] < 0) continue;   // (GUARDIAN where it isn't made)
                 bool open = SlotOpen(slot);
                 ShowAtEntry(menu, pi.Icon[slot], open);
                 ShowAtEntry(menu, pi.Highlight[slot], open);
@@ -1130,7 +1137,7 @@ namespace MphRecomp.Frontend
             _greyRim ??= RimOf(menu, tris, start, pi.Off[6]);
             _syluxIcon ??= RimOf(menu, tris, start, pi.Icon[SyluxSlot]);
             var icons = new HashSet<int>();
-            for (int k = 0; k < PickerSlots; k++)
+            for (int k = 0; k < ShownSlots; k++)
             {
                 icons.Add(pi.Icon[k]);
                 if (pi.Off[k] >= 0) icons.Add(pi.Off[k]);
@@ -1139,6 +1146,7 @@ namespace MphRecomp.Frontend
             ScaleItems(tris, start, icons, IconScale);
             foreach (int slot in new[] { TrooperSlot, DarkSamusSlot, GuardianSlot })
             {
+                if (pi.Icon[slot] < 0) continue;
                 string? skin = slot == GuardianSlot ? StandinPictures.GuardianPicture
                     : choosing && _chooser!.Slot == slot ? _chooser.Skins[_chooser.Focus] : DisplaySkin(slot);
                 Retexture(tris, start, pi.Icon[slot], IconTexture(menu, skin, grey: false));

@@ -35,7 +35,7 @@ internal sealed partial class CampaignRenderer
         MphRecomp.Arenas.ArenaMusic.Attach(_music.Stream, m => Log.Info("MPHAudio", m));
         // ... and in front of it the player's own match song (RECOMP SETTINGS / the rules pages' MUSIC row; Core Music/)
         MphRecomp.PrimeMusic.MatchMusic.Choice = settings?.MatchMusic ?? "";
-        MphRecomp.PrimeMusic.MatchMusic.Hidden = settings?.HiddenSongs;
+        MphRecomp.PrimeMusic.MatchMusic.Hidden = settings?.PlayHiddenSongs();
         MphRecomp.PrimeMusic.MatchMusic.ImportRoot = SettingsPath != null ? System.IO.Path.GetDirectoryName(SettingsPath) : null;
         MphRecomp.PrimeMusic.MatchMusic.Attach(_music.Stream, m => Log.Info("MPHAudio", m));
         _sfx = new GameSfxPlayer();

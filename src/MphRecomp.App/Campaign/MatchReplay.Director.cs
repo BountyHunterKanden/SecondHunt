@@ -52,7 +52,8 @@ internal sealed partial class CampaignRenderer
     // ConfigureReplay: a clip saved with a path opens in the DIRECTOR view
     void DirectorConfigure(ReplayFile file)
     {
-        _dirKeys = ReplayDirector.Of(file);
+        // (clips off, a public build: a clip a dev build saved with a path plays as a plain replay, no DIRECTOR view)
+        _dirKeys = MphRecomp.Config.ReleaseSwitches.ReplayClips ? ReplayDirector.Of(file) : new List<DirectorKey>();
         _dirRow = false;
         _dirFocus = (int)DirButton.Add;
         (_dirFreeShot, _dirActiveView, _dirLastFree) = (false, null, null);

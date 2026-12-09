@@ -159,7 +159,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _campaignRadar = s.CampaignRadar; // SECOND HUNT SETTINGS "campaign radar"
         // SETTINGS > GAME > CAMPAIGN "alt form hop": read before the first room loads; the pads follow it per room load
         MphRead.SceneSetup.CampaignAltHop = s.CampaignAltHop;
-        MphRead.SceneSetup.GuardianWeaponSkins = s.GuardianWeaponSkins; // "guardian skins": story Guardians' colours by weapon, per room load
+        MphRead.SceneSetup.GuardianWeaponSkins = s.GuardianWeaponSkins && MphRecomp.Config.ReleaseSwitches.GuardiansInMatches; // (row hidden where Guardians are off) "guardian skins": story Guardians' colours by weapon, per room load
         _radarPickups = s.RadarPickups; // SECOND HUNT SETTINGS "radar pickups"
         ApplyHudViewSettings(s);
         _keyboardMouse?.LoadBinds(s);

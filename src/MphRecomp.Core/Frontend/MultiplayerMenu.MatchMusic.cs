@@ -125,7 +125,7 @@ namespace MphRecomp.Frontend
         private List<string> MusicChoices(RecompSettings settings)
         {
             var all = new List<string> { "", MusicLibrary.Shuffle };
-            all.AddRange(MusicLibrary.Shown(ProfileDir, settings.HiddenSongs).Select(t => t.Id));
+            all.AddRange(MusicLibrary.Shown(ProfileDir, settings.PlayHiddenSongs()).Select(t => t.Id));
             return all;
         }
 

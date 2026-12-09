@@ -93,7 +93,7 @@ internal sealed class FirstHuntMenuRenderer : IGlScreen
                 if (settings.FhShMenuMusic)
                 {
                     _shMusic = new GameMusicPlayer(settings.Music) { MasterVolume = GameMusicPlayer.MasterGain(settings.MusicVolume) };
-                    _shSong = MusicLibrary.Resolve(settings.MenuMusic ?? "", Path.GetDirectoryName(_settingsPath), settings.MenuHiddenSongs(), null, new Random());
+                    _shSong = MusicLibrary.Resolve(settings.MenuMusic ?? "", Path.GetDirectoryName(_settingsPath), settings.PlayMenuHiddenSongs(), null, new Random());
                 }
                 menus.Music = (track, loop) =>
                 {

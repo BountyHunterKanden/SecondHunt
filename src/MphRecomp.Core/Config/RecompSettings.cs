@@ -359,6 +359,10 @@ namespace MphRecomp.Config
         public List<string> HiddenSongs { get; set; } = new();
         public List<string>? HiddenMenuSongs { get; set; }
         public List<string> MenuHiddenSongs() => HiddenMenuSongs ??= new List<string>(HiddenSongs);
+        // what the shuffles leave out when they play: nothing in a public build, which has no ARENA SONGS / MENU SONGS rows
+        // (RecompMenus.HiddenInPublic), so a list saved by a dev build can't hide songs there with no way to undo it
+        public List<string> PlayHiddenSongs() => PublicBuild ? new List<string>() : HiddenSongs;
+        public List<string> PlayMenuHiddenSongs() => PublicBuild ? new List<string>() : MenuHiddenSongs();
         // STREAMING (owner 2026-10-28: "toggle off their ip address, username, and friend code, hiding them anywhere they
         // appear in the game"): on = shown as usual, off = masked on screen (Config/StreamerPrivacy.cs). Draw only: the
         // other players, the server and the logs still get the real ones.

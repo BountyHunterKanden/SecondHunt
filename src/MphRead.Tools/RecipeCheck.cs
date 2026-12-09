@@ -22,6 +22,7 @@ namespace MphRead
     //                 kind that can't check its source yet (the mp4 guns) must still name one in a "...Sha1" field;
     //                 every "...sha1" field is 40 hex digits; no item named after a never-ships mesh
     //   other files   (deeper folders, e.g. recipes/frontend/MenuSamus/MenuSamus.json): the data rules only
+    //   every file    no session tag (six hex digits in square brackets): the publish refuses them, and stripping one later re-hashes the recipe
     // The thresholds sit far above any recipe today (largest numeric array: 3) and far below any mesh, texture or sample
     // data; raise them only for a reviewed recipe that needs it.
     internal static class RecipeCheck
@@ -42,6 +43,7 @@ namespace MphRead
         static readonly Regex Sha1Rx = new("^[0-9a-fA-F]{40}$", RegexOptions.Compiled);
         static readonly Regex B64Rx = new("[A-Za-z0-9+/]{65,}", RegexOptions.Compiled);
         static readonly Regex B64UrlRx = new("[A-Za-z0-9+/=_-]{129,}", RegexOptions.Compiled);
+        static readonly Regex SessionTagRx = new(@"\[[0-9a-f]{6}\]", RegexOptions.Compiled);
 
         public static int Run(string[] args)
         {
@@ -106,6 +108,9 @@ namespace MphRead
             string text;
             try { text = File.ReadAllText(path); }
             catch (Exception ex) { errors.Add($"unreadable: {ex.Message}"); return; }
+            // the published source refuses session tags (publish_secondhunt.sh), and taking one out after a build changes the
+            // recipe's hash, so every import of it reads stale in the next release (0.6.0 -> 0.6.1, owner 12-08)
+            if (SessionTagRx.Match(text) is { Success: true } tag) errors.Add($"a session tag \"{tag.Value}\" (write notes without them)");
             JsonDocument doc;
             try { doc = JsonDocument.Parse(text); }
             catch (JsonException ex) { errors.Add($"not valid JSON: {ex.Message}"); return; }

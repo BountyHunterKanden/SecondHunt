@@ -813,7 +813,9 @@ internal sealed partial class CampaignRenderer
             {
                 if (left && !_replayUiHidden) _hudFocus = Math.Max(0, _hudFocus - 1);
                 if (right && !_replayUiHidden) _hudFocus = Math.Min((int)HudButton.Count - 1, _hudFocus + 1);
-                if (_hudFocus == (int)HudButton.Export && !ExportAvailable) _hudFocus += right ? 1 : -1; // (no encoder here: no EXPORT)
+                // past the buttons this build doesn't show: EXPORT with no encoder, and CLIP + DIRECTOR when clips are off (a
+                // public build walked onto those two as blank stops, 0.6.0-0.6.1); CAMERA and HIDE, the ends, always show
+                while (!HudShown((HudButton)_hudFocus)) _hudFocus += right ? 1 : -1;
             }
             if (a && _replayUiHidden) _replayUiHidden = false;
             else if (a && _dirRow) DirPress((DirButton)_dirFocus);
@@ -922,9 +924,16 @@ internal sealed partial class CampaignRenderer
 
     string ReplaySpeedText => ReplaySpeeds[_replaySpeed] switch { 0.25 => "1/4x", 0.5 => "1/2x", double s => $"{s:0}x" };
 
+    bool HudShown(HudButton button) => button switch
+    {
+        HudButton.Export => ExportAvailable,
+        HudButton.Clip or HudButton.Director => MphRecomp.Config.ReleaseSwitches.ReplayClips,
+        _ => true,
+    };
+
     void HudPress(HudButton button)
     {
-        if (_replayPlayer == null) return;
+        if (_replayPlayer == null || !HudShown(button)) return;   // (a key for a button this build doesn't show)
         _hudFocus = (int)button;
         switch (button)
         {

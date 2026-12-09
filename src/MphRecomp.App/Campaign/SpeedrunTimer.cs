@@ -50,8 +50,9 @@ internal sealed partial class CampaignRenderer
         try
         {
             RecompSettings s = RecompSettings.Load(SettingsPath);
-            _speedrunMode = s.SpeedrunTimer ?? "off";
-            _speedrunSplitsOn = s.SpeedrunSplits;
+            // (a public build has no SPEEDRUN rows: RecompMenus.SpeedrunSettingRows; a value a dev build saved stays off)
+            _speedrunMode = RecompSettings.PublicBuild ? "off" : s.SpeedrunTimer ?? "off";
+            _speedrunSplitsOn = !RecompSettings.PublicBuild && s.SpeedrunSplits;
         }
         catch (Exception ex)
         {

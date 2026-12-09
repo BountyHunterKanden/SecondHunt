@@ -610,7 +610,7 @@ internal sealed class FrontendRenderer : IGlScreen
         if (choice != _menuSongChoice)
         {
             _menuSongChoice = choice;
-            _menuSong = MusicLibrary.Resolve(choice, Path.GetDirectoryName(_settingsPath), session.Settings.MenuHiddenSongs(), null, new Random());
+            _menuSong = MusicLibrary.Resolve(choice, Path.GetDirectoryName(_settingsPath), session.Settings.PlayMenuHiddenSongs(), null, new Random());
         }
         return _menuSong;
     }

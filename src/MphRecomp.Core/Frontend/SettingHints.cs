@@ -150,8 +150,8 @@ namespace MphRecomp.Frontend
             ["fhmenuscreens.two"] = "first hunt's two ds screens side by side.",
 
             // ---- APP ----
-            ["datafolder.appdata"] = "settings, saves, replays, mods and your online identity live in your windows user folder. press to move them beside the game; it restarts.",
-            ["datafolder.portable"] = "settings, saves, replays, mods and your online identity live in a data folder beside the game, to carry it on a usb stick. press to move them to your windows user folder; it restarts.",
+            ["datafolder.appdata"] = "settings, saves, replays and your online identity live in your windows user folder. press to move them beside the game; it restarts.",
+            ["datafolder.portable"] = "settings, saves, replays and your online identity live in a data folder beside the game, to carry it on a usb stick. press to move them to your windows user folder; it restarts.",
             ["skipbootlogos.on"] = "the game starts without the nintendo and actimagine screen and the esrb notice.",
             ["skipbootlogos.off"] = "the nintendo and actimagine screen and the esrb notice show when the game starts, like on the ds.",
             ["skipintro.on"] = "also skips the nintendo presents logos and the intro movie. the game starts at touch to start.",

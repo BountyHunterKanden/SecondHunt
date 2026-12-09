@@ -40,8 +40,21 @@ namespace MphRecomp.Multiplayer
                 MphRecomp.Arenas.EchoesArena.EnsureRegistered();
                 MphRecomp.Arenas.FirstHuntArena.EnsureRegistered();
                 IReadOnlyList<RoomMetadata> host = Metadata.HostRooms;   // one snapshot (another thread may register meanwhile)
-                return host.Count == 0 ? _retail : _retail.Concat(host.Where(r => r.Multiplayer)).ToList();
+                return host.Count == 0 ? _retail : _retail.Concat(host.Where(r => r.Multiplayer).OrderBy(ListOrder)).ToList();
             }
+        }
+
+        // the imported arenas in one fixed order, whatever order they were registered in: Echoes (M01..M08), then Prime 1,
+        // then the rest as registered (OrderBy is stable). A re-import registers its arenas again at the end, which put
+        // Spires after the Prime arenas in the arena list (0.6.1 on the owner's Odin, 12-08); lists use room ids, never
+        // positions, so the order is display only
+        static int ListOrder(RoomMetadata r)
+        {
+            foreach (MphRecomp.Arenas.EchoesArena.Def d in MphRecomp.Arenas.EchoesArena.All)
+            {
+                if (d.Id == r.Id) return (d.Archive.StartsWith("prime_", System.StringComparison.Ordinal) ? 1 : 0) * 100_000 + d.Id;
+            }
+            return 200_000;
         }
 
         public static bool IsArena(string name) => All.Any(r => r.Name == name);
