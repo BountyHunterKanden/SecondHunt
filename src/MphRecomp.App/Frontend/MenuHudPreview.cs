@@ -239,6 +239,8 @@ internal sealed class MenuHudPreview : IMenuInputOverlay, IDisposable
                 Log.Info("MPHHud", $"menu HUD editor dev exitflow: {step} at {_devFrames}, editor {(_editor != null ? "open" : "closed")}");
             }
         }
+        // (=save: SAVE 60 frames in, nothing else changed: the shared styled parts get pinned, 12-08)
+        if (_editor != null && DevMenuHud == "save" && ++_devFrames == 60) _editor.Press(MenuKeys.Start);
         // (=stylea: A on the picked part (WEAPON) 30 frames in: its next style, COMPACT, checked by a screenshot)
         if (_editor != null && DevMenuHud == "stylea" && ++_devFrames == 30) _editor.Press(MenuKeys.A);
         _editor?.Draw(drawer, width, height);
@@ -319,7 +321,7 @@ internal sealed class MenuHudPreview : IMenuInputOverlay, IDisposable
     // dev test (SecondHunt.Desktop): MPH_DEV_MENUHUD=1 opens it from the menus (FrontendRenderer), =helmet|visor|reticle
     // also picks that part as MPH_DEV_HUDEDIT does in a match, =cancel closes it again
     internal static readonly string? DevMenuHud = RecompSettings.PublicBuild ? null : Environment.GetEnvironmentVariable("MPH_DEV_MENUHUD");
-    static string? DevPick => DevMenuHud is { Length: > 1 } d && d is not ("cancel" or "next" or "exitflow" or "stylea" or "modes") ? d : null;
+    static string? DevPick => DevMenuHud is { Length: > 1 } d && d is not ("cancel" or "next" or "exitflow" or "stylea" or "modes" or "save") ? d : null;
     int _devFrames; // (=cancel: B pressed 60 frames after the editor opens, the way back to the menus checked)
 
     // ---- the menus' input (FrontendSession.InputOverlay): the editor's, once it's up; B leaves while it loads ----

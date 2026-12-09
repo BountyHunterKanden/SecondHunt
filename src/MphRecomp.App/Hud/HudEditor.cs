@@ -126,6 +126,7 @@ internal sealed partial class HudEditor
     void Save()
     {
         SyncScreenParts();
+        PinShared();
         _onSave();
         _savedProfiles = _layout.Profiles.Copy();
         _savedPrint = _savedProfiles.Fingerprint();
@@ -133,6 +134,29 @@ internal sealed partial class HudEditor
         _savedVisor = _settings.VisorOpacity;
         _exitArmedUntil = 0;
         Toast("SAVED");
+    }
+
+    // a part every hunter shares (ONE HUD FOR ALL HUNTERS, or SAME FOR ALL HUNTERS) in a style of ours (COMPACT, MINIMAL...)
+    // but never moved sits where each hunter's own game part is (HudStyleArt.Place from that hunter's MPH box), so it
+    // jumped around between hunters (owner 2026-12-08: "the health ... is only right for samus, the hud i edited, for
+    // others its kind of randomly placed"). SAVE pins it where it shows now, so every hunter draws it there. Parts in the
+    // game's own look keep each hunter's own layout until moved.
+    void PinShared()
+    {
+        foreach (string id in _layout.Order)
+        {
+            if (!HudLayout.Movable(id) || !_layout.Homes.TryGetValue(id, out HudLayout.Box home)) continue;
+            if (Prof.Source(Key, id) != HudProfiles.All) continue;
+            if (!HudStyleArt.Drawn(id) || HudStyleArt.Effective(id, _layout.Style(id)) == HudStyles.Mph) continue;
+            if (_layout.Edits.TryGetValue(id, out LayoutEdit? now) && now.Moved) continue;
+            LayoutEdit edit = Edit(id);
+            string anchor = LayoutEdit.NearestAnchor(home.CentreX, home.CentreY, _width, _height);
+            (float x, float y) = LayoutEdit.Unplace(anchor, home.CentreX, home.CentreY, _width, _height);
+            edit.Anchor = anchor;
+            edit.X = x;
+            edit.Y = y;
+        }
+        _layout.Resolve();
     }
 
     bool Unsaved => _layout.Profiles.Fingerprint() != _savedPrint || ScreenPercent(HudLayout.Helmet) != _savedHelmet

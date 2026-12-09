@@ -171,7 +171,7 @@ namespace MphRead
             if (args.Length >= 1 && args[0] == "-landingperf") { CampaignSim.LandingPerf(args); return; }
             if (args.Length >= 1 && args[0] == "-suitrow") { CampaignSim.SuitRow(args); return; }
             if (args.Length >= 2 && args[0] == "-trooperrow") { CampaignSim.TrooperRow(args); return; }
-            if (args.Length >= 1 && args[0] == "-filecolourrow") { CampaignSim.FileColourRow; return; } // campaign pause FILE COLOUR (new-game colours)
+            if (args.Length >= 1 && args[0] == "-filecolourrow") { CampaignSim.FileColourRow(); return; } // campaign pause FILE COLOUR (new-game colours)
             if (args.Length >= 1 && args[0] == "-syluxrow") { CampaignSim.SyluxRow(); return; }
             if (args.Length >= 1 && args[0] == "-campaignhud") { CampaignSim.Hud(args); return; }
             if (args.Length >= 1 && args[0] == "-textcheck") { CampaignSim.TextCheck(args); return; } // every string through the HUD text code (issue 22 PT-BR)
