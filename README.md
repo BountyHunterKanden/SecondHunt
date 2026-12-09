@@ -150,6 +150,8 @@ plaza.
 - **The whole campaign**, from the opening to Gorea, with the game's own menus, gunship, cutscenes, scans and both
   endings. After your first clear, play it as any hunter, the Pirate Trooper included, and ALT FORM HOP lets every hunter
   reach where Samus's bombs can. Bring your DS save over, or export yours back out.
+  Playing the campaign as a hunter other than Samus is experimental, so you may hit snags. If you do, please report
+  them on the [Issues](https://github.com/BountyHunterKanden/SecondHunt/issues) page or the [Discord](https://discord.gg/WkvJ5ddjye).
 - **Replays** of your last ten matches, online ones included, with instant seeking, any player's view and a free
   camera. Send them to friends or save them as files.
 - **Music from every Prime game** you import, picked song by song for matches, menus and the lobby, and HQ music that
