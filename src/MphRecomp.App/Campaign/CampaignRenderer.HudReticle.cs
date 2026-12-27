@@ -3,6 +3,7 @@ using MphRead;
 using MphRead.Entities;
 using MphRecomp.Config;
 using MphRecomp.Frontend;
+using MphRecomp.Replay;
 
 namespace MphRecomp.App;
 
@@ -25,9 +26,50 @@ internal sealed partial class CampaignRenderer
     float _hudRetCx, _hudRetCy, _hudRetPx, _hudRetAlpha;
     int _hudRetFrame;
     bool _hudRetOnFoe;
+    bool _hudRetSniper;
     HudReticle _hudRetReticle = new();
 
-    void HudReticleGlReset() => _hudRetDrawer.Init();
+    // the replay's seats this device played (ReplayInfo.IsOwnSeat: a shared replay's "you" is the seat with this device's
+    // friend code, never the sender's), worked out once per replay file
+    ReplayFile? _replayOwnFile;
+    bool[] _replayOwnSeats = Array.Empty<bool>();
+
+    bool ReplayOwnSeat(int seat)
+    {
+        ReplayFile? file = _replayPlayer?.File;
+        if (file == null) return true;
+        if (!ReferenceEquals(file, _replayOwnFile))
+        {
+            _replayOwnFile = file;
+            bool shared = false;
+            string? code = null;
+            try
+            {
+                if (ReplayDataDir is string dir)
+                {
+                    shared = _replayPath != null && ReplayLibrary.IsShared(dir, _replayPath);
+                    code = MphRecomp.Online.OnlineIdentity.Load(dir)?.FriendCode;
+                }
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Log.Warn("MPHHud", "replay own seat: " + ex.Message);
+            }
+            var info = new ReplayInfo(_replayPath ?? "", false, null, "", file, 0, null) { Shared = shared, MyCode = code };
+            _replayOwnSeats = new bool[file.Settings.Players.Count];
+            for (int i = 0; i < _replayOwnSeats.Length; i++) _replayOwnSeats[i] = info.IsOwnSeat(i);
+        }
+        return seat >= 0 && seat < _replayOwnSeats.Length && _replayOwnSeats[seat];
+    }
+
+    void HudReticleGlReset()
+    {
+        _hudRetDrawer.Init();
+        _hudDrawWarmed = false; // CampaignRenderer.HudStyle.cs
+    }
+
+    // dev test hook: MPH_DEV_RETICLE_FRAME=0..3 holds the reticle on that frame (fire frames in a match, for screenshots)
+    static readonly int DevReticleFrame = !RecompSettings.PublicBuild && int.TryParse(Environment.GetEnvironmentVariable("MPH_DEV_RETICLE_FRAME"), out int f) ? Math.Clamp(f, 0, 3) : -1;
 
     // dev test hook: MPH_DEV_HUDEDIT=main|reticle opens the pause's HUD editor (on its RETICLE page) after
     // MPH_DEV_HUDEDIT_AT HUD frames (default 240), for screenshots; dev builds only
@@ -52,9 +94,13 @@ internal sealed partial class CampaignRenderer
         if (!Scene.HostHudElementsOn) return;
         PlayerEntity player = PlayerEntity.HudOwner;
         if (player == null || player.IsAltForm) return;
+        // a replay: the custom reticle only on this device's own seat, every other seat the game's (owner 2026-12-11: "you
+        // only ever see your custom reticle on your seat in a replay and everyone else gets the default hunter reticle")
+        if (_replayPlayer != null && !_hudLayout.Editing && !ReplayOwnSeat(player.SlotIndex)) return;
         string id = player.HostSniperReticle ? "sniper" : "reticle";
         HudReticle reticle = _hudLayout.ReticleOf(id);
         if (reticle.IsGame) return;
+        _hudRetSniper = id == "sniper";
         int e = _hudFrameIds.IndexOf(id);
         if (e < 0) return;
         HudLayout.Box box = _hudFrameBoxes[e];
@@ -83,7 +129,9 @@ internal sealed partial class CampaignRenderer
             _hudRetCx += reticleDx * _width / 2;
             _hudRetCy -= reticleDy * _height / 2;
         }
-        _hudRetFrame = player.HostReticleFrame;
+        // (the HUD editor's DRAW page shows the frame being drawn, or its PLAY loop)
+        _hudRetFrame = _hudLayout.Editing && ReticleArt.EditorFrame >= 0 ? ReticleArt.EditorFrame : player.HostReticleFrame;
+        if (DevReticleFrame >= 0) _hudRetFrame = DevReticleFrame;
         _hudRetReticle = reticle;
         // ON ENEMY: only looked up when a layer has that colour (one ray a frame; display only)
         _hudRetOnFoe = false;
@@ -107,8 +155,13 @@ internal sealed partial class CampaignRenderer
         _hudRetList ??= new UiDrawList(_hudRetTextures);
         _hudRetList.Clear();
         HudStyleEmit(_hudRetList);
-        if (reticle) ReticleArt.Emit(_hudRetList, _hudRetReticle, _hudRetCx, _hudRetCy, _hudRetPx, _hudRetAlpha, _hudRetFrame, _hudRetOnFoe,
-            _hudLayout.HunterIndex);
+        if (reticle)
+        {
+            ReticleArt.DrawnTextures = !_hudLayout.Editing; // (a drawn layer: one texture quad; the editor keeps runs)
+            ReticleArt.Emit(_hudRetList, _hudRetReticle, _hudRetCx, _hudRetCy, _hudRetPx, _hudRetAlpha, _hudRetFrame, _hudRetOnFoe,
+                _hudLayout.HunterIndex, fireFrames: !_hudRetSniper);
+            ReticleArt.DrawnTextures = false;
+        }
         _hudRetDrawer.Draw(_hudRetList, _width, _height, false);
         GLES30.GlBlendFunc(GLES30.GlSrcAlpha, GLES30.GlOneMinusSrcAlpha);
         GLES30.GlUseProgram(_hudProgram);

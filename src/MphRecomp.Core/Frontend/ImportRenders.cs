@@ -44,6 +44,13 @@ namespace MphRecomp.Frontend
             pending = false;
             if (root == null || !ImportGames.Imported(item)) return null;
             if (item.Kind == "arenas") return Arena(item.Name);
+            if (ImportGames.IsBrawlHunter(item))
+            {
+                // an HD hunter from Brawl: his head and chest, drawn with the character picker's pictures (CharacterPictures draws and keeps it)
+                var pics = CharacterPictures.For(Path.Combine(root, "hd"), CharacterPictures.Dir(root), item.Name);
+                pending = pics == null && CharacterPictures.Pending(item.Name);
+                return pics is var (_, head) ? CharacterPictureJob.BustOf(head) : null;
+            }
             bool native = item.Kind == "bodies" && IsDrone(item.Name);
             if (item.Kind != "hd" && !native) return null;
             string folder = Path.Combine(root, native ? "bodies" : "hd", item.Name);

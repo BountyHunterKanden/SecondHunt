@@ -28,6 +28,64 @@ internal sealed partial class CampaignRenderer
     // at the far side)
     const float GateGrindRange = 200f;
 
+    // The two sounds that have to be heard over the music up close and be gone across the arena (owner 2026-12-26, Odin,
+    // gate hum: "much louder close up, and it should get much quieter as you go away"; pillar slide: "very hard to hear it
+    // under the music", "someone across the map shouldnt hear it"). Against Echoes' arena music (-20 dBFS A-weighted a
+    // side) the hum was -36 at the gate itself and the slide -25 at the pillar, and the straight fade over 80 units took
+    // only 6 dB off by 40 units. So each is made louder as it's read (Louder: works on any import; its peaks kept under
+    // Ceiling, the slide's lower for the hit it plays with), played at full volume, and has its own fade: full to Near
+    // units, then (1 - way to Far) ^ Curve, silent from Far (the arena is ~100 across).
+    readonly record struct CloseSound(float GainDb, float Ceiling, float Near, float Far, int Curve)
+    {
+        public float Level(float dist)
+        {
+            float left = Math.Clamp((Far - dist) / (Far - Near), 0, 1), level = 1;
+            for (int i = 0; i < Curve; i++) level *= left;
+            return level;
+        }
+    }
+    static readonly CloseSound GateHum = new(14, 0.89f, 4, 32, 3), PillarSlide = new(3.5f, 0.8f, 15, 50, 2); // hum: 17 dB was "a little too loud close up"; slide: 10 dB was "dramatically too loud up close" (owner 2026-12-26), 0 too quiet
+
+    // a loop's samples `db` louder: the rumble under ~120 Hz taken down first (over 40% of both sounds' power, which a
+    // handheld's speaker can't play and which would use up the room), then the peaks rounded off under the ceiling
+    // instead of clipped. The filter goes round the loop twice, so the end still joins the start.
+    static short[] Louder(short[] pcm, int rate, float db, float ceiling)
+    {
+        float gain = MathF.Pow(10, db / 20), a = MathF.Exp(-2 * MathF.PI * 120 / rate), low = 0;
+        ceiling *= 32767;
+        foreach (short s in pcm) low = a * low + (1 - a) * s;
+        var y = new short[pcm.Length];
+        for (int i = 0; i < y.Length; i++)
+        {
+            low = a * low + (1 - a) * pcm[i];
+            y[i] = (short)(ceiling * MathF.Tanh((pcm[i] - low) * gain / ceiling));
+        }
+        return y;
+    }
+
+    // its volume from where the listener stands (split screen: the nearer player), in the source, so the mixer adds the
+    // pan alone (inside its reference distance nothing more fades)
+    void PlaceClose(SoundSource src, CloseSound c)
+    {
+        src.Volume = c.Level(_sfx!.EarOffset(src.Position, out _).Length);
+        src.ReferenceDistance = src.MaxDistance = c.Far;
+    }
+
+    object? CloseLoop(PillarFxLib lib, string role, SoundSource src, CloseSound c)
+    {
+        if (_sfx == null || !lib.Sounds.TryGetValue(role, out var snd)) return null;
+        PlaceClose(src, c);
+        return _sfx.PlayPcmLoop(snd.Pcm, snd.Rate, snd.Volume, src);
+    }
+
+    // every step (a loop keeps the gains it started with: GateFollow)
+    void CloseFollow(PillarFxLib lib, string role, object? voice, SoundSource src, CloseSound c)
+    {
+        if (voice == null || _sfx == null) return;
+        PlaceClose(src, c);
+        GateFollow(lib, role, voice, src);
+    }
+
     sealed class PillarFxLib
     {
         public RetroParticles Parts = null!;
@@ -40,7 +98,7 @@ internal sealed partial class CampaignRenderer
         public float Last = -1;
         public DroneFxLive? Explosion;
         public object? Slide;
-        public readonly SoundSource Sound = new();
+        public readonly SoundSource Sound = new(), SlideSound = new();
     }
 
     sealed class GateFxState
@@ -48,7 +106,7 @@ internal sealed partial class CampaignRenderer
         public float Last = -1;
         public object? Idle, Lower;
         public DroneFxLive? DustFront, DustBack;
-        public readonly SoundSource Sound = new(), Grind = new();
+        public readonly SoundSource Sound = new(), Grind = new(), Hum = new();
     }
 
     readonly Dictionary<MiningPlazaGateEntity, GateFxState> _gateStates = new();
@@ -106,6 +164,8 @@ internal sealed partial class CampaignRenderer
             StopPillar(st);
             return;
         }
+        // the slide loop follows the listener (owner 2026-12-18 "do the pillar slide"), like the gate's hum (GateFollow)
+        CloseFollow(lib, "slide", st.Slide, st.SlideSound, PillarSlide);
         if (now < 0 || now == was) return;
         MiningPlazaPillars.PillarSpot s = pl.Spot;
         bool Passed(float t) => was < t && now >= t;
@@ -117,7 +177,8 @@ internal sealed partial class CampaignRenderer
         {
             st.Explosion = PillarOnce(lib, "explosion", V(s.Explosion), null);
             PillarSound(lib, "hit", st.Sound);
-            if (_sfx != null && lib.Sounds.TryGetValue("slide", out var slide)) st.Slide = _sfx.PlayPcmLoop(slide.Pcm, slide.Rate, slide.Volume, st.Sound);
+            st.SlideSound.Position = st.Sound.Position;
+            st.Slide = CloseLoop(lib, "slide", st.SlideSound, PillarSlide);
         }
         if (Passed(MiningPlazaPillars.ExplosionOff)) StopFx(ref st.Explosion);
         if (Passed(MiningPlazaPillars.TopGone))
@@ -149,12 +210,12 @@ internal sealed partial class CampaignRenderer
             st.Sound.Self = false;
             st.Sound.ReferenceDistance = 0;
             st.Sound.MaxDistance = PillarSfxRange;
-            st.Grind.Position = st.Sound.Position;
+            st.Hum.Position = st.Grind.Position = st.Sound.Position;
             st.Grind.ReferenceDistance = 0;
             st.Grind.MaxDistance = GateGrindRange;
             // first seen already open: what has already happened stays unplayed
             st.Last = now;
-            if (now < 0) st.Idle = GateLoop(lib, "gate_idle", st.Sound);
+            if (now < 0) st.Idle = CloseLoop(lib, "gate_idle", st.Hum, GateHum);
             return;
         }
         float was = st.Last;
@@ -163,10 +224,15 @@ internal sealed partial class CampaignRenderer
         {
             // shut again (a replay's rewind): quiet, the hum back on if it's shut
             StopGate(st);
-            if (now < 0) st.Idle = GateLoop(lib, "gate_idle", st.Sound);
+            if (now < 0) st.Idle = CloseLoop(lib, "gate_idle", st.Hum, GateHum);
             if (now <= 0) return;
             was = 0;
         }
+        // the hum and the grind follow the listener (owner 2026-12-18 "tie it to the door itself so volume is based on
+        // proximity"): PlayPcmLoop sets a loop's gains once, from where the listener stood at its start, so re-place both
+        // every step like the other host loops (SpiderFx, GrappleFx)
+        CloseFollow(lib, "gate_idle", st.Idle, st.Hum, GateHum);
+        GateFollow(lib, "gate_lower", st.Lower, st.Grind);
         if (now < 0 || now == was) return;
         MiningPlazaGate.GateSpot s = gt.Spot;
         // the jingle, at the open, the same for everyone (not positional; owner 2026-10-31 "standard volume for everyone")
@@ -202,6 +268,11 @@ internal sealed partial class CampaignRenderer
 
     object? GateLoop(PillarFxLib lib, string role, SoundSource src)
         => _sfx != null && lib.Sounds.TryGetValue(role, out var snd) ? _sfx.PlayPcmLoop(snd.Pcm, snd.Rate, snd.Volume, src) : null;
+
+    void GateFollow(PillarFxLib lib, string role, object? voice, SoundSource src)
+    {
+        if (voice != null && _sfx != null && lib.Sounds.TryGetValue(role, out var snd)) _sfx.MovePcm(voice, snd.Volume, src);
+    }
 
     void StopGate(GateFxState st)
     {
@@ -285,7 +356,11 @@ internal sealed partial class CampaignRenderer
         foreach (MiningPlazaPillars.PillarSound snd in look.Sounds)
         {
             string wav = Path.Combine(fxDir, MiningPlazaPillars.SoundFile(snd.Role));
-            if (File.Exists(wav) && MusyX.ReadWav(wav, out int rate) is short[] pcm && pcm.Length > 0) lib.Sounds[snd.Role] = (pcm, rate, snd.Volume);
+            if (File.Exists(wav) && MusyX.ReadWav(wav, out int rate) is short[] pcm && pcm.Length > 0)
+            {
+                CloseSound? c = snd.Role switch { "gate_idle" => GateHum, "slide" => PillarSlide, _ => null };
+                lib.Sounds[snd.Role] = c is { } cs ? (Louder(pcm, rate, cs.GainDb, cs.Ceiling), rate, 1) : (pcm, rate, snd.Volume);
+            }
         }
         Log.Info("MPHArena", $"pillars: Echoes effects ({string.Join(", ", lib.Fx.Keys)}), sounds ({string.Join(", ", lib.Sounds.Keys)})");
         return lib;

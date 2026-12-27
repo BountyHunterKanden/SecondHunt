@@ -36,6 +36,9 @@ namespace MphRecomp.Arenas
         // 2026-10-31: the rule gates only the new beams and the ammo placed next to them; Mining Plaza has no pickups of
         // its own). Same solo rule as the spawns' (the editor shows the device's own file there)
         public static bool BaseEnabled { get; set; }
+        // a file's Hyper Beams only where the match has the beam (Characters.HyperBeamOn; replays from public
+        // builds before 0.7.0 don't)
+        public static bool HyperBeamEnabled { get; set; } = true;
 
         // on with EXTRA PICKUPS, unless the settings turn them off; never in the dev solo run (its placement editor
         // loads the device's own files: SoloArena, PickupPlacer) unless the run asks for them (TRY CONTROLS sets true)
@@ -49,6 +52,7 @@ namespace MphRecomp.Arenas
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(EchoesArena).TypeHandle);
             Enabled = For(settings);
             CratesEnabled = Enabled && EchoesCrates.For(settings);
+            HyperBeamEnabled = Characters.HyperBeamOn(settings);
             SpawnsEnabled = !settings.Solo || settings.PlacedPickups == true;
             BaseEnabled = settings.Solo ? settings.PlacedPickups == true : settings.PlacedPickups ?? true;
             // the dev solo run walks through Mining Plaza's Luminoth gate (owner 2026-10-31: to place pickups behind it)
@@ -91,7 +95,7 @@ namespace MphRecomp.Arenas
                     using var mem = new MemoryStream();
                     st.CopyTo(mem);
                     byte[] bytes = mem.ToArray();
-                    PickupPlacement.FileData? data = JsonSerializer.Deserialize<PickupPlacement.FileData>(bytes);
+                    PickupPlacement.FileData? data = JsonSerializer.Deserialize(bytes, MphRecomp.Config.StartJson.Default.Placement);
                     if (data != null)
                     {
                         files[data.RoomId] = data;
@@ -114,7 +118,11 @@ namespace MphRecomp.Arenas
         public static bool SamePlacementText(int roomId, string print)
         {
             _ = Files;
-            if (_texts == null || !_texts.TryGetValue(roomId, out byte[]? bytes)) return false;
+            return _texts != null && _texts.TryGetValue(roomId, out byte[]? bytes) && SameText(bytes, print);
+        }
+
+        static bool SameText(byte[] bytes, string print)
+        {
             var lf = new List<byte>(bytes.Length);
             var crlf = new List<byte>(bytes.Length + 64);
             foreach (byte b in bytes)
@@ -131,6 +139,84 @@ namespace MphRecomp.Arenas
             }
             return false;
         }
+
+        // The Echoes multiplayer maps' files of the public builds up to 0.6.2 (LF, CRLF), before the owner's mode markers and
+        // pad octolith rules went in (2026-12-25, for 0.7.0): the rest of each file is unchanged, and those only matter in the
+        // modes the markers are for. So a replay of any other mode (all those builds could play there) plays on as it was
+        static readonly Dictionary<int, string[]> s_beforeModes = new()
+        {
+            [1001] = new[] { "5b5706cd/408", "99c7eac3/433" }, // SIDEHOPPER_STATION
+            [1002] = new[] { "ff8bf514/382", "3a4d6e30/407" }, // SPIRES
+            [1003] = new[] { "56180f82/608", "f5df7907/648" }, // CROSSFIRE_CHAOS
+            [1004] = new[] { "3418398a/389", "b2d61c47/414" }, // PIPELINE
+            [1005] = new[] { "c92c555f/392", "0a11f1d6/417" }, // SPIDER_COMPLEX
+            [1006] = new[] { "04eedbfe/404", "b0e26e30/429" }, // SHOOTING_GALLERY
+        };
+
+        public static bool SameInMode(int roomId, string print, GameMode mode) =>
+            s_beforeModes.TryGetValue(roomId, out string[]? old) && old.Contains(print)
+            && Files.TryGetValue(roomId, out PickupPlacement.FileData? file) && !PickupPlacement.HasModeElements(file, mode);
+
+        // The files that changed for 0.7.0 (the owner's Hyper Beam spots and Shorelines walls, 2026-12-27) as public 0.6.2 has
+        // them (Placements/Old): a replay from before plays on the layout it was recorded on (owner 2026-12-11: a replay that
+        // can play exactly always may)
+        static Dictionary<int, (PickupPlacement.FileData File, byte[] Bytes)>? _old;
+
+        static Dictionary<int, (PickupPlacement.FileData File, byte[] Bytes)> Old
+        {
+            get
+            {
+                if (_old != null) return _old;
+                var old = new Dictionary<int, (PickupPlacement.FileData File, byte[] Bytes)>();
+                Assembly asm = typeof(PlacedPickups).Assembly;
+                foreach (string res in asm.GetManifestResourceNames())
+                {
+                    if (!res.Replace('\\', '/').StartsWith("placements_old/", StringComparison.Ordinal)) continue;
+                    using Stream st = asm.GetManifestResourceStream(res)!;
+                    using var mem = new MemoryStream();
+                    st.CopyTo(mem);
+                    if (JsonSerializer.Deserialize(mem.ToArray(), MphRecomp.Config.StartJson.Default.Placement) is { } data)
+                    {
+                        old[data.RoomId] = (data, mem.ToArray());
+                    }
+                }
+                return _old = old;
+            }
+        }
+
+        // rooms whose first file came with 0.7.0: a replay without a placed print there had none
+        static readonly int[] s_newIn063 = { 119 }; // (Stasis Bunker)
+
+        // a replay's print is this room's 0.6.2 file
+        public static bool IsOld(int roomId, string print) => Old.TryGetValue(roomId, out var old) && SameText(old.Bytes, print);
+
+        // the room a replay is being set up in, and the file it was recorded on (null: none); ReplayData.Use sets it around
+        // the match's setup. Room -1: every room has its own file
+        static int _replayRoom = -1;
+        static PickupPlacement.FileData? _replayFile;
+
+        // recorded: the replay's print of the file (null: it has none)
+        public static void ForReplay(int roomId, string? recorded)
+        {
+            EndReplay();
+            if (recorded == null ? Old.ContainsKey(roomId) || s_newIn063.Contains(roomId) : IsOld(roomId, recorded))
+            {
+                _replayFile = Old.TryGetValue(roomId, out var old) ? old.File : null;
+                _replayRoom = roomId;
+            }
+        }
+
+        public static void EndReplay()
+        {
+            _replayRoom = -1;
+            _replayFile = null;
+        }
+
+        // the room is being set up on a file other than the app's own (a cache of what follows from the file asks)
+        public static bool OldLayout(int roomId) => roomId == _replayRoom;
+
+        // the file a match being set up in this room runs on (null: none)
+        public static PickupPlacement.FileData? At(int roomId) => roomId == _replayRoom ? _replayFile : Files.GetValueOrDefault(roomId);
 
         // a room's shipped placement file as "<crc32>/<length>" (null: none); a replay's arena fingerprint holds it
         // (ReplayData), as the placed spawns, pads and pickups are part of the match
@@ -153,7 +239,9 @@ namespace MphRecomp.Arenas
         {
             _placed.Clear();
             PlayerEntity.HostOctolithSpawnClear = 0;
-            if (!GameState.Multiplayer || !Files.TryGetValue(roomId, out PickupPlacement.FileData? file)) return entities;
+            PlayerEntity.HostMaxHeight = null;
+            if (!GameState.Multiplayer || At(roomId) is not PickupPlacement.FileData file) return entities;
+            if (SpawnsEnabled) PlayerEntity.HostMaxHeight = file.MaxHeight; // (the placer's "Max height", owner 2026-12-25)
             bool spawns = SpawnsEnabled && file.Spawns.Count > 0;
             bool pads = SpawnsEnabled && file.JumpPads.Count > 0;
             bool props = SpawnsEnabled && file.Props is { Count: > 0 };
@@ -270,6 +358,7 @@ namespace MphRecomp.Arenas
                 if (!Enabled && IsExtra(spot, file)) continue;
                 if (!Enum.TryParse(spot.Item, out ItemType type) || type == ItemType.None) continue;
                 if (PickupPlacement.Off(spot.Skip, GameState.Mode)) { id++; continue; }   // (off in this mode: its id kept)
+                if (type == ItemType.HyperBeam && !HyperBeamEnabled) { id++; continue; }
                 int respawn = spot.RespawnSeconds > 0 ? spot.RespawnSeconds : PickupPlacement.RespawnSeconds(type);
                 ItemSpawnEntityData data = PickupPlacement.SpawnerData(id++, type, V(spot.Pos), hasBase, (ushort)(respawn * 30));
                 // Echoes: the arena's one room node; vanilla: no name, the part is found by position once the room is up

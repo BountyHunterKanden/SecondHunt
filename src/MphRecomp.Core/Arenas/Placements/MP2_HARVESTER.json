@@ -2,28 +2,50 @@
   "Room": "MP2 HARVESTER",
   "RoomId": 94,
   "Arena": "Harvester",
-  "Saved": "2026-10-11 10:45:26",
+  "Saved": "2026-12-27 02:01:47",
   "Pickups": [
     {
       "Item": "PirateBlaster",
       "Pos": [
-        -15.376,
+        -15.092,
         6.013,
-        1.033
+        0.265
       ],
       "RespawnSeconds": 5
     },
     {
-      "Item": "PirateBlaster",
+      "Item": "HyperBeam",
       "Pos": [
-        15.773,
+        15.358,
         6.013,
-        -1.006
+        -0.157
       ],
       "RespawnSeconds": 5
     }
   ],
   "Crates": [],
-  "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedItems": [
+    {
+      "Id": 28,
+      "Item": "UABig",
+      "Pos": [
+        -15.196,
+        6.016,
+        0
+      ]
+    },
+    {
+      "Id": 14,
+      "Item": "UABig",
+      "Pos": [
+        15.196,
+        6.016,
+        0
+      ]
+    }
+  ],
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

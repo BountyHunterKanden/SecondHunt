@@ -95,7 +95,7 @@ namespace MphRecomp.Arenas
             if (!File.Exists(file)) return null;
             try
             {
-                return JsonSerializer.Deserialize<EchoesArena.Info>(File.ReadAllText(file)) is { } info ? Extras(info) : null;
+                return JsonSerializer.Deserialize(File.ReadAllText(file), MphRecomp.Config.StartJson.Default.ArenaInfo) is { } info ? Extras(info) : null;
             }
             catch (Exception)
             {

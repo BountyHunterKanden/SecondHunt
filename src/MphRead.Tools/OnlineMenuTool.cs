@@ -142,6 +142,117 @@ namespace MphRead
 
         private static bool _recolour;
 
+        // -onlineresultsshots: an online match's RESULTS with ADD FRIEND in each look (add, their request, ours sent, friends,
+        // blocked), 4 players, 8 players and teams; each also with a button focused; as a public build shows it. A tap in the
+        // middle of each button has to press that row's. No connection (the server is a dead local port)
+        public static void ResultsShots(string[] args)
+        {
+            if (!ToolPaths.UseDesktopExtraction()) return;
+            string dir = Path.Combine(Path.GetTempPath(), "online-results-shots");
+            RecompMenus.OnlineServerOverride = "ws://127.0.0.1:1/v1/ws";
+            MphRecomp.Config.RecompSettings.PublicBuild = true;
+            int fails = 0;
+            string[] names = { "SAMUS", "KANDEN", "WWWWWWWWWW", "noxus", "ZEPHYR", "AURORA", "Hunter1234", "ONYX" };
+            foreach ((string shot, int count, bool teams) in new[] { ("two", 2, false), ("four", 4, false), ("four_teams", 4, true), ("eight", 8, false) })
+            {
+                PlayerCard[] cards = names.Select((n, i) => Card(n, 1000 + i)).ToArray();
+                var roster = new RosterMsg
+                {
+                    Friends = new List<PlayerCard> { cards[3], cards[6] },
+                    Requests = new List<RequestInfo>
+                    {
+                        new() { Player = cards[2], Kind = LinkKind.Friend, Incoming = true },
+                        new() { Player = cards[4], Kind = LinkKind.Friend, Incoming = false },
+                    },
+                    Blocked = new List<PlayerCard> { cards[5] },
+                };
+                FrontendSession s = Session(dir);
+                s.Recomp.OnlinePreviewResults(cards[0], Enumerable.Range(0, count).ToDictionary(i => i, i => cards[i]), roster);
+                var settings = new MatchSettings { LocalSeat = 0 };
+                s.Multiplayer.ArmOnlineMatch(settings, RecompMenus.OnlinePages.Hub);
+                MatchResults.Last = new MatchResults
+                {
+                    Mode = teams ? GameMode.BattleTeams : GameMode.Battle, LocalSeat = 0, Teams = teams,
+                    Rows = Enumerable.Range(0, count).Select(i => new MatchResults.Player(i, Hunter.Kanden, names[i], false,
+                        teams ? i / 2 : 0, i, 10 - i, 0, 10 - i, i, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0)).ToArray(),
+                };
+                s.Start(MultiplayerMenu.ResultsPage);
+                RunUntil(s, () => s.Menu.Page?.Index == MultiplayerMenu.ResultsPage && s.Menu.PendingPage == -1, 10);
+                Run(s, 300);
+                Shot(s, "results_friend_" + shot);
+                // pulse=1: the "they asked you" border through one whole beat, 20 frames
+                for (int k = 0; args.Contains("pulse=1") && shot is "four" or "eight" && k < 20; k++)
+                {
+                    int at = k * RecompMenus.ResAskPulseMs / 20;
+                    while (Math.Abs(Environment.TickCount64 % RecompMenus.ResAskPulseMs - at) > 20) System.Threading.Thread.Sleep(5);
+                    Shot(s, $"results_friend_{shot}_pulse{k:D2}");
+                }
+                for (int row = 1; row < count; row++)
+                {
+                    if (!s.Recomp.ResultsFriendShown(s.Menu, row))
+                    {
+                        fails++;
+                        Console.WriteLine($"FAIL {shot}: row {row} has no button");
+                    }
+                }
+                if (s.Recomp.ResultsFriendShown(s.Menu, 0))
+                {
+                    fails++;
+                    Console.WriteLine($"FAIL {shot}: this device's own row has a button");
+                }
+                // a pad: every button reached with the d-pad alone, from the item RESULTS starts on
+                {
+                    s.Navigate(0, 1);
+                    var seen = new HashSet<int> { s.Menu.FocusedItem() };
+                    var next = new Queue<int>(seen);
+                    while (next.TryDequeue(out int from))
+                    {
+                        foreach ((int dx, int dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                        {
+                            s.Menu.Focus(from);
+                            s.Navigate(dx, dy);
+                            if (seen.Add(s.Menu.FocusedItem())) next.Enqueue(s.Menu.FocusedItem());
+                        }
+                    }
+                    int reached = 0;
+                    for (int row = 1; row < count; row++)
+                    {
+                        s.Recomp.ResultsFriendFocus(s.Menu, row);
+                        if (seen.Contains(s.Menu.FocusedItem())) reached++;
+                        else
+                        {
+                            fails++;
+                            Console.WriteLine($"FAIL {shot}: the d-pad never reaches row {row}'s button");
+                        }
+                    }
+                    Console.WriteLine($"  {shot}: the d-pad reaches {reached} of {count - 1} buttons ({seen.Count} items in all)");
+                }
+                s.Recomp.ResultsFriendFocus(s.Menu, 1);
+                Run(s, 60);
+                Shot(s, "results_friend_" + shot + "_focus");
+                if (count > 2) // (the row that asked, selected)
+                {
+                    s.Recomp.ResultsFriendFocus(s.Menu, 2);
+                    Run(s, 60);
+                    Shot(s, "results_friend_" + shot + "_focus_asked");
+                }
+                for (int row = 1; row < count; row++)
+                {
+                    (float x, float y) = RecompMenus.ResultsFriendAt(row, count > 4);
+                    s.TouchDs(x, y);
+                    s.Tick();
+                    int hit = s.Menu.Page?.Index == MultiplayerMenu.ResultsPage ? s.Recomp.ResultsFriendPressed : -2;
+                    s.Popup?.Close();
+                    Run(s, 5);
+                    s.Popup?.Close();
+                    if (hit == row) continue;
+                    fails++;
+                    Console.WriteLine($"FAIL {shot}: a tap on row {row}'s button pressed {hit} (page {s.Menu.Page?.Index})");
+                }
+            }
+            Console.WriteLine(fails == 0 ? "PASS onlineresultsshots: a button on each other hunter's row, each tap its own row's" : $"FAIL onlineresultsshots: {fails}");
+        }
+
         public static void Preview(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
@@ -343,7 +454,7 @@ namespace MphRead
             // GAMING HUB, LEADERBOARDS and the license's STATS / FAVOURITES (server 0.10.0; sample answers)
             HubPreview(s);
 
-            // MAP LIST (9.3 L1, [60dd39ce]): the hub's button (a map maker build; the preview stands for a 0.13.0 server) and
+            // MAP LIST (9.3 L1): the hub's button (a map maker build; the preview stands for a 0.13.0 server) and
             // its page with sample maps
             MapListPreview(s);
 
@@ -638,7 +749,8 @@ namespace MphRead
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = Args(args);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            s_cardDrop = a.GetValueOrDefault("carddrop") == "1";
+            var uri = ToolServer.Of(a);
             int seats = int.Parse(a.GetValueOrDefault("seats", "3")), bots = int.Parse(a.GetValueOrDefault("bots", "1"));
             int whoRow = int.Parse(a.GetValueOrDefault("who", "0"));
             bool teamPlay = a.GetValueOrDefault("teams", "0") == "1"; // (T8: TEAM PLAY on, the rules page's last row)
@@ -833,6 +945,20 @@ namespace MphRead
         private static string? LobbyRulesEdit(FrontendSession s, OnlineMatch host, OnlineMatch joiner, int lobby, Uri uri, OnlineClient jc)
         {
             GameMode before = host.Net.Settings!.Mode;
+            if (RulesOnlyEdit(s, host, lobby) is string failed) return failed;
+            Shot(s, "online_live_lobby_editbuttons");
+            return LobbyWhoEdit(s, host, joiner, lobby, jc, before);
+        }
+
+        // EDIT RULES -> the MODE tab -> BOUNTY -> its rules -> SELECT HUNTER -> a pick -> the lobby; the lobby's match and the
+        // server's card both say Bounty (the card from this edit's own update, before anything else sends it); null = all good
+        // carddrop=1 (-onlinecreatetest, -onlinemenutest): the rules-only edit's card update is lost on the way, as on 12-09;
+        // OnlineMenus.KeepCardInStep has to send it again by itself
+        private static bool s_cardDrop;
+
+        private static string? RulesOnlyEdit(FrontendSession s, OnlineMatch host, int lobby)
+        {
+            if (s_cardDrop) MphRecomp.Frontend.RecompMenus.DropCardUpdates = 1;
             s.Recomp.OnCall(s.Menu, 2588, inPause: false); // the GAME panel's EDIT RULES (the host's own card, 2580, does the same)
             if (!RunUntil(s, () => s.Menu.Page?.Index == MultiplayerMenu.HunterPage && s.Menu.PendingPage == -1, 5))
                 return $"rulesedit: EDIT RULES didn't open SELECT HUNTER (page {s.Menu.Page?.Index})";
@@ -863,7 +989,21 @@ namespace MphRead
                 return $"rulesedit: the pick didn't come back to the lobby (page {s.Menu.Page?.Index})";
             if (s.Recomp.OnlineRunner != host) return "rulesedit: the hosted game was closed on the way";
             Run(s, 30);
-            Shot(s, "online_live_lobby_editbuttons");
+            // the rules-only edit has its own card update (SendGameEdit): the card says Bounty before EDIT LOBBY's UPDATE sends it
+            // again (2026-12-10, live RVNZ56: a served lobby's owner changed the arena, the match host took it, the card kept the
+            // old one and a joiner without Echoes couldn't join)
+            if (!RunUntil(s, () => host.Net.Settings?.Mode == GameMode.Bounty, 5)) return $"rulesedit: the lobby's match is {host.Net.Settings?.Mode}, not Bounty";
+            if (!RunUntil(s, () => host.Game.Info.Mode == nameof(GameMode.Bounty), s_cardDrop ? 20 : 5))
+                return $"rulesedit: after the rules-only edit the server's card still says {host.Game.Info.Mode} in {host.Game.Info.Arena} (the lobby: {host.Net.Settings?.Mode} in {host.Net.Settings?.Arena})";
+            if (s_cardDrop && MphRecomp.Frontend.RecompMenus.DropCardUpdates != 0) return "rulesedit: carddrop=1 but the edit sent no card update to drop";
+            Console.WriteLine($"  rulesedit: the rules-only edit reached the server's card ({host.Game.Info.Mode} in {host.Game.Info.Arena})"
+                + (s_cardDrop ? ", after its first update was dropped" : ""));
+            return null;
+        }
+
+        // EDIT LOBBY: back drops a change, UPDATE sends it; the joiner and the card agree on Bounty and the people
+        private static string? LobbyWhoEdit(FrontendSession s, OnlineMatch host, OnlineMatch joiner, int lobby, OnlineClient jc, GameMode before)
+        {
             // EDIT LOBBY: WHO CAN JOIN on its own; back drops a change, UPDATE sends it
             (int whoPage, _) = RecompMenus.OnlineCreatePages;
             int people = host.Net.People > 0 ? host.Net.People : host.Game.Info.MaxPlayers;
@@ -1155,13 +1295,13 @@ namespace MphRead
             {
                 int j = joiner.Net.Settings!.LocalSeat;
                 int now = H().TeamAssignment()[j];
-                int teamCount = MatchSettings.TeamsFor(H().Mode), asked = (now + 1) % teamCount; // (issue 18: the next team)
+                int teamCount = H().TeamChoices, asked = (now + 1) % teamCount; // (issue 18: the next team)
                 joiner.Net.RequestTeam(asked);
                 if (!RunUntil(s, () => H().TeamAssignment()[j] == asked, 5)) return $"lobbyedit: the joiner's team ask ({now} -> {asked}, {H().Mode}) didn't change its team on the host (it has {H().TeamAssignment()[j]}, seat {j}, team field {H().Players[j].Team})";
                 if (!JoinerSees(js => js.TeamAssignment()[j] == asked)) return "lobbyedit: the joiner didn't see its new team";
                 Console.WriteLine($"  lobbyedit: the joiner asked for team {asked}: host + joiner agree");
                 // the host's TEAM on the joiner's card (seat 1) steps to the next team (issue 18, 12-03: orange, green, blue,
-                // purple; Capture two) until the joiner is back on its own
+                // purple) until the joiner is back on its own
                 for (int at = asked, steps = 0; at != now; steps++)
                 {
                     if (steps >= teamCount) return "lobbyedit: the host's TEAM never brought the joiner back";
@@ -1237,7 +1377,7 @@ namespace MphRead
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = Args(args);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            var uri = ToolServer.Of(a);
             // fixed words + digits (random letters can spell words nobody wants on the live server)
             int run = Random.Shared.Next(10000, 100000);
             string nameA = $"TESTA{run}", nameB = $"TESTB{run}", nameC = $"TESTC{run}";
@@ -1319,9 +1459,9 @@ namespace MphRead
                     fail = "the typed code was never looked up";
                     return;
                 }
-                if (s.Recomp.OnlineCodeName != meB.ToString().ToLowerInvariant())
+                if (s.Recomp.OnlineCodeName != meB.ToString())
                 {
-                    fail = $"NEW CODE showed '{s.Recomp.OnlineCodeName}', expected {meB.ToString().ToLowerInvariant()}";
+                    fail = $"NEW CODE showed '{s.Recomp.OnlineCodeName}', expected {meB.ToString()}";
                     return;
                 }
                 Shoot("online_live_add_code");
@@ -1714,6 +1854,7 @@ namespace MphRead
         {
             host.EndMatch();
             OnlineMatch.Current?.EndMatch();
+            var lastLobby = host.Net.Lobby;
             static MatchResults.Player Row(int seat, string name, int place) => new(seat, Hunter.Kanden, name, false, 0, place, 10 - place * 5,
                 0, 10 - place * 5, place * 5, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0);
             MatchResults.Last = new MatchResults { Mode = GameMode.Battle, LocalSeat = 1, Rows = new[] { Row(1, "HUNTER", 0), Row(0, "PCHOST", 1) } };
@@ -1753,19 +1894,46 @@ namespace MphRead
             Run(menus, 30);
             Shot(menus, "online_live_results_friend");
             Console.WriteLine($"  RESULTS: ADD FRIEND -> the host has {asked!.Player.Name}'s request; the button says request sent");
+            // what the other player does while RESULTS stays open shows on the button by itself (owner's two phones 2026-12-27: their
+            // request drew no ring, the kept match's friend pushes were dropped; a request taken back has no push: the slow refresh)
+            string meCode = asked.Player.Code;
+            foreach ((string did, OnlineMsg req, string label) in new (string, OnlineMsg, string)[]
+            {
+                ("accepts", new AnswerReq { Code = meCode, Kind = LinkKind.Friend, Accept = true }, "friends"),
+                ("removes this player", new RemoveReq { Code = meCode, Kind = LinkKind.Friend }, "add friend"),
+                ("asks", new AddReq { Code = meCode, Kind = LinkKind.Friend }, "accept friend"),
+                ("takes it back", new RemoveReq { Code = meCode, Kind = LinkKind.Friend }, "add friend"),
+            })
+            {
+                Wait(host.Client.RequestAsync<OkMsg>(req));
+                if (!RunUntil(menus, () => menus.Recomp.ResultsFriendLabel(1) == label, 14))
+                    return $"RESULTS' button didn't follow the host ({did}): it says {menus.Recomp.ResultsFriendLabel(1)}, not {label}";
+                Console.WriteLine($"  RESULTS open, the host {did}: the button says {label}");
+            }
+            menus.Recomp.OnCall(menus.Menu, 2850 + 1, inPause: false); // (asked again, as the steps after this had it)
+            if (!RunUntil(menus, () => menus.Recomp.ResultsFriendLabel(1) == "request sent", 10))
+                return $"RESULTS' ADD FRIEND didn't ask again (button {menus.Recomp.ResultsFriendLabel(1)})";
+            menus.Popup?.Close();
             HunterLicense l = menus.Multiplayer.License;
             if (l.OnlineMatches != 1 || l.WifiWins != 1) return $"RESULTS didn't count a Wi-Fi win ({l.WifiWins} of {l.OnlineMatches} wi-fi, {l.LocalMatches} wireless)";
             // (server 0.7.0+, T3: head to head is the server's, from the host's report; this PC host's faked RESULTS sends none, so
             // the license shows no record. The counted case: -onlinerecordtest)
             var h = menus.Recomp.OnlineHeadToHead(hostCode);
-            if (serverRecords ? h != null : h is not { Rounds: 1, Victories: 1, Last: RecompMenus.HeadToHead.Victory })
-                return $"head to head against the host isn't {(serverRecords ? "none (the server's, nothing reported)" : "1 round, 1 victory")} ({h})";
+            // (a served game: the match host reports the match it played with nobody at the controls, a tie, once that's over)
+            bool asReported = !serverRecords ? h is { Rounds: 1, Victories: 1, Last: RecompMenus.HeadToHead.Victory }
+                : h == null || host.Served && h is { Rounds: 1, Victories: 0 };
+            if (!asReported)
+                return $"head to head against the host isn't {(serverRecords ? "the server's (none, or a served game's tie)" : "1 round, 1 victory")} ({h})";
             Console.WriteLine($"  RESULTS: wi-fi {l.WifiWins} of {l.OnlineMatches}; head to head vs the host {h}");
             menus.Multiplayer.OnCall(menus.Menu, new MenuAction(), 196, -1); // PLAY AGAIN
             (_, int lobby) = RecompMenus.OnlineCreatePages;
             if (!RunUntil(menus, () => menus.Menu.Page?.Index == lobby && menus.Recomp.OnlineInLobby && menus.Menu.PendingPage == -1, 10))
                 return $"RESULTS' PLAY AGAIN didn't go back to the game's lobby (page {menus.Menu.Page?.Index})";
             host.BackToLobby();
+            // (served: this test left the match early, but the server's match host plays it to the end and takes no START until
+            // it's back in its lobby, which its next LOBBY says)
+            if (host.Served && !RunUntil(menus, () => !ReferenceEquals(host.Net.Lobby, lastLobby), 40))
+                return "the server's match host never came back to its lobby after the match";
             if (!RunUntil(menus, () =>
             {
                 host.Net.LobbyTick(true);
@@ -1827,16 +1995,26 @@ namespace MphRead
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = Args(args);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            s_cardDrop = a.GetValueOrDefault("carddrop") == "1";
+            var uri = ToolServer.Of(a);
             if (a.ContainsKey("server")) RecompMenus.OnlineServerOverride = uri.ToString(); // (the menus too, not just the PC host)
             Console.WriteLine($"onlinemenutest: {uri}, version {OnlineMatch.VersionKey(RomKey)}");
+            if (a.TryGetValue("outsider", out string? outsiderSync))
+            {
+                Outsider(uri, outsiderSync);
+                return;
+            }
+            string? sync = a.GetValueOrDefault("sync"); // (handover=1 sync=<dir> arena=<an Echoes room>: see Outsider)
+            if (sync != null) OnlineMatchTool.UseImports(); // (SECONDHUNT_IMPORTS: the Echoes arenas as the server has them)
             // the host: its own key, a 2-player public game
             OnlineIdentity hostId = OnlineIdentity.Create();
             OnlineClient hostClient = Wait(OnlineClient.ConnectAsync(uri, hostId, "PCHOST", "onlinemenutest"));
-            MatchSettings template = MatchSettings.Quick(GameMode.Battle, "Combat Hall", Hunter.Kanden, 0);
+            MatchSettings template = MatchSettings.Quick(GameMode.Battle, (MatchArenas.Find(a.GetValueOrDefault("arena", "Combat Hall"))?.Name ?? "Combat Hall"), Hunter.Kanden, 0);
             template.Players[0].Nickname = "PCHOST";
-            template.TimeLimitSeconds = 120;
-            OnlineMatch host = Wait(OnlineMatch.HostAsync(hostClient, uri, template, RomKey, 2));
+            // (a served game's match host plays the match for real, to its time limit: AfterOnlineMatch waits for its end)
+            template.TimeLimitSeconds = a.GetValueOrDefault("handover") == "2" ? 30 : 10;
+            // (sync=: a third seat, so the server lists the lobby to the outsider while the owner and the menus are both in it)
+            OnlineMatch host = Wait(OnlineMatch.HostAsync(hostClient, uri, template, RomKey, sync != null ? 3 : 2));
             Console.WriteLine($"  host {hostClient.Me} opened game {host.Game.Id}");
             string? fail = null;
             var requests = new List<FrontendRequest>();
@@ -1898,6 +2076,44 @@ namespace MphRead
                 Console.WriteLine($"  host: {host.Net.Joined} joined ({host.Net.Status}); the menus wait for START");
                 Run(s, 60);
                 Shot(s, "online_live_waiting");
+                if (a.GetValueOrDefault("handover") == "2")
+                {
+                    // as live RVNZ56: a match first; the owner leaves after it; the menus come back on RESULTS, PLAY AGAIN, then edit
+                    host.Start();
+                    if (!RunUntil(s, () => requests.Any(r => r.Kind == FrontendRequestKind.StartMatch), 15)) { fail = "handover=2: the match didn't start"; return; }
+                    Console.WriteLine("  handover=2: the match runs (30 s on the match host)");
+                    host.EndMatch();
+                    OnlineMatch.Current?.EndMatch();
+                    MatchResults.Last = new MatchResults { Mode = GameMode.Battle, LocalSeat = 1, Rows = Array.Empty<MatchResults.Player>() };
+                    Console.WriteLine($"  handover: the PC owner of {host.Game.Id} leaves after the match");
+                    host.Dispose();
+                    Thread.Sleep(40000); // (the match host's match is over; its lobby is back)
+                    FrontendSession menus = Session(dir);
+                    menus.Request = r => requests.Add(r);
+                    menus.Start(FrontendSession.ReturnPage());
+                    if (!RunUntil(menus, () => menus.Menu.Page?.Index == MultiplayerMenu.ResultsPage && menus.Menu.PendingPage == -1, 10)) { fail = $"handover=2: no RESULTS (page {menus.Menu.Page?.Index})"; return; }
+                    Run(menus, 60);
+                    menus.Multiplayer.OnCall(menus.Menu, new MenuAction(), 196, -1); // PLAY AGAIN
+                    (_, int lobbyA) = RecompMenus.OnlineCreatePages;
+                    if (!RunUntil(menus, () => menus.Menu.Page?.Index == lobbyA && menus.Menu.PendingPage == -1, 10)) { fail = $"handover=2: PLAY AGAIN didn't reach the lobby (page {menus.Menu.Page?.Index})"; return; }
+                    if (!RunUntil(menus, () => menus.Recomp.OnlineRunner is OnlineMatch r && r.Net.IsOwner && r.Net.OwnerLobby() != null, 20))
+                    { fail = "handover=2: the menus never owned the lobby after PLAY AGAIN"; return; }
+                    OnlineMatch mine = menus.Recomp.OnlineRunner!;
+                    Run(menus, 120);
+                    Shot(menus, "online_live_handover2_lobby");
+                    Console.WriteLine($"  handover=2: the menus own {mine.Game.Id} (card {mine.Game.Info.Mode} in {mine.Game.Info.Arena}, lobby {mine.Net.Settings?.Mode})");
+                    fail = RulesOnlyEdit(menus, mine, lobbyA);
+                    if (fail == null) Console.WriteLine("PASS onlinemenutest handover=2: after a match the owner left, PLAY AGAIN, the menus' rules edit reached the match and the card");
+                    return;
+                }
+                if (a.GetValueOrDefault("handover") == "1")
+                {
+                    if (sync != null && (fail = SyncBefore(s, host, sync)) != null) return;
+                    fail = Handover(s, host);
+                    if (fail == null && sync != null) fail = SyncAfter(s, sync);
+                    if (fail == null) Console.WriteLine("PASS onlinemenutest handover=1: the owner left, the menus own the lobby, their rules edit reached the match and the server's card");
+                    return;
+                }
                 if (a.GetValueOrDefault("leave") == "1")
                 {
                     (_, int lobbyP) = RecompMenus.OnlineCreatePages;
@@ -1933,6 +2149,11 @@ namespace MphRead
                 if (fail == null) fail = AfterOnlineMatch(dir, hub, hostClient.Me!.Code, host, requests,
                     hostClient.ServerAtLeast(MatchResultReq.SinceServer));
             }
+            catch (Exception ex)
+            {
+                fail = "it crashed: " + ex.Message; // (else the line below said PASS)
+                throw;
+            }
             finally
             {
                 OnlineMatch.Current?.Dispose();
@@ -1944,11 +2165,165 @@ namespace MphRead
             }
         }
 
+        // handover=1 (2026-12-10, live RVNZ56): the PC owns a served game, the menus joined it; the PC leaves, the server passes
+        // the lobby to the menus, and their EDIT RULES changes the match host's lobby and the server's card alike
+        private static string? Handover(FrontendSession s, OnlineMatch owner)
+        {
+            if (!owner.Served || !owner.Net.IsOwner || owner.Net.IsHost)
+                return "handover=1 needs a served game the PC owns (a local server with --matchhost)";
+            (_, int lobbyP) = RecompMenus.OnlineCreatePages;
+            Console.WriteLine($"  handover: the PC owner of {owner.Game.Id} leaves ({owner.Game.Info.Mode} in {owner.Game.Info.Arena})");
+            owner.Dispose();
+            if (!RunUntil(s, () => s.Recomp.OnlineRunner is OnlineMatch r && r.Net.IsOwner && r.Net.OwnerLobby() != null, 15))
+                return $"handover: the menus never owned the lobby (runner {s.Recomp.OnlineRunner?.Game.Id ?? "none"})";
+            OnlineMatch mine = s.Recomp.OnlineRunner!;
+            Run(s, 60);
+            Shot(s, "online_live_handover_lobby");
+            Console.WriteLine($"  handover: the menus own {mine.Game.Id} (card host {mine.Game.Host.Name}, {mine.Game.Info.Mode} in {mine.Game.Info.Arena})");
+            return RulesOnlyEdit(s, mine, lobbyP);
+        }
+
+        // handover=1 sync=<dir> arena=<an Echoes room> + a second process outsider=<dir> (issue log 0.7.0 walk 10, 2026-12-22):
+        // the lobby starts in an Echoes arena; a device WITHOUT the Echoes import looks at it from outside; the owner leaves,
+        // the menus own the lobby and their edit moves it to another mode and a retail arena; the outsider's card says so and
+        // its JOIN gives it a seat (live RVNZ56: the card kept the old arena and that player couldn't join). The two
+        // processes meet through files in <dir>: game (id, arena), blocked, after (mode, arena), picked, joined
+        private static string? SyncBefore(FrontendSession s, OnlineMatch owner, string sync)
+        {
+            if (!ExtraArenas.IsExtra(owner.Game.Info.Arena)) return $"sync= needs arena=<an Echoes room> (the lobby is in {owner.Game.Info.Arena})";
+            Directory.CreateDirectory(sync);
+            foreach (string old in new[] { "game", "blocked", "after", "picked", "joined" }) File.Delete(Path.Combine(sync, old));
+            SyncWrite(sync, "game", owner.Game.Id, owner.Game.Info.Arena);
+            Console.WriteLine($"  sync: {owner.Game.Id} ({owner.Game.Info.Mode} in {owner.Game.Info.Arena}) waits for the outsider's look from outside");
+            if (!RunUntil(s, () => File.Exists(Path.Combine(sync, "blocked")), 180)) return "sync: no outsider said the lobby was closed to it (run outsider=<dir> beside this)";
+            Console.WriteLine("  sync: the outsider doesn't list the lobby while it is in the Echoes arena");
+            return null;
+        }
+
+        private static string? SyncAfter(FrontendSession s, string sync)
+        {
+            if (s.Recomp.OnlineRunner is not OnlineMatch mine || mine.Net.Settings is not MatchSettings lobby) return "sync: the menus don't own a lobby after the edit";
+            if (ExtraArenas.IsExtra(lobby.Arena)) return $"sync: the edit left the lobby in an extra arena ({lobby.Arena}): nothing for a device without the import to join";
+            SyncWrite(sync, "after", lobby.Mode.ToString(), lobby.Arena); // (the lobby's own word, not its copy of the card)
+            Console.WriteLine($"  sync: the lobby is {lobby.Mode} in {lobby.Arena}; waiting for the outsider's JOIN");
+            if (!RunUntil(s, () => mine.Net.Joined >= 1, 180)) return $"sync: the outsider never got a seat ({mine.Net.Status})";
+            Run(s, 60);
+            Shot(s, "online_live_sync_lobby");
+            Console.WriteLine($"  sync: the match host seats the outsider ({mine.Net.Joined} joined; {mine.Net.Status})");
+            SyncWrite(sync, "joined", mine.Game.Id);
+            Run(s, 180); // (the outsider reads it and leaves)
+            return null;
+        }
+
+        private static void SyncWrite(string sync, string name, params string[] lines)
+        {
+            string tmp = Path.Combine(sync, name + ".tmp");
+            File.WriteAllLines(tmp, lines);
+            File.Move(tmp, Path.Combine(sync, name), overwrite: true);
+        }
+
+        // outsider=<dir>: this process is a public app with no imports (a public build counts only the in-app import's
+        // folders, EchoesArena.RegisterIfChanged, and this one's folder is new), so it has none of the Echoes arenas
+        private static void Outsider(Uri uri, string sync)
+        {
+            MphRecomp.Config.RecompSettings.PublicBuild = true;
+            string dir = Path.Combine(Path.GetTempPath(), "online-menu-test-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(dir);
+            MphRecomp.Arenas.EchoesArena.ImportRoot = dir;
+            FrontendSession s = Session(dir);
+            string? fail = null;
+            try
+            {
+                fail = OutsiderRun(s, sync);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or IndexOutOfRangeException)
+            {
+                fail = ex.Message;
+            }
+            finally
+            {
+                OnlineMatch.Current?.Dispose();
+                Thread.Sleep(500);
+                DeleteTestProfiles(uri, dir);
+                Console.WriteLine(fail == null ? "PASS onlinemenutest outsider: without the Echoes import the lobby isn't listed while it is in an Echoes arena; "
+                    + "after the new owner's edit the card says the lobby's mode and retail arena, BROWSE lists it and JOIN gives a seat"
+                    : "FAIL onlinemenutest outsider: " + fail);
+            }
+        }
+
+        private static string? OutsiderRun(FrontendSession s, string sync)
+        {
+            string File_(string name) => Path.Combine(sync, name);
+            var clock = Stopwatch.StartNew();
+            while (!File.Exists(File_("game")) && clock.Elapsed.TotalSeconds < 180) Thread.Sleep(200);
+            if (!File.Exists(File_("game"))) return $"no lobby to look at (start handover=1 sync={sync} arena=<an Echoes room> beside this)";
+            string[] game = File.ReadAllLines(File_("game"));
+            string id = game[0], echoes = game[1];
+            static string Cut(string arena) => arena.Length > 32 ? arena[..32] : arena; // (HubGames.Cut: the card's texts)
+            int owned = ExtraArenas.Owned().Count;
+            if (owned > 0 || ExtraArenas.CanJoin(echoes)) return $"this process has extra arenas ({owned}; can join {echoes}: {ExtraArenas.CanJoin(echoes)}): it isn't a device without the import";
+            Console.WriteLine($"  outsider: a public build with 0 extra arenas; game {id} is in {echoes}");
+            (int hub, int browse, int detail) = RecompMenus.OnlinePages;
+            (_, int lobby) = RecompMenus.OnlineCreatePages;
+            s.Recomp.OpenOnline(s.Menu);
+            GameCard? Card() => s.Recomp.OnlineGames.FirstOrDefault(c => c.Id == id);
+            if (!RunUntil(s, () => s.Recomp.OnlineConnected && Card() != null, 30)) return "the menus didn't connect, or the server's list doesn't have the lobby";
+            GameInfo before = Card()!.Info;
+            if (before.Arena != Cut(echoes)) return $"the card says {before.Arena} before the edit, the lobby {echoes}";
+            s.Menu.GoTo(browse);
+            if (!RunUntil(s, () => s.Menu.Page?.Index == browse && s.Menu.PendingPage == -1, 10)) return $"BROWSE didn't open (page {s.Menu.Page?.Index})";
+            Run(s, 90);
+            Shot(s, "online_outsider_before");
+            if (s.Recomp.OnlineShownIndex(id) >= 0) return $"BROWSE lists the {before.Arena} game on a device without that arena";
+            Console.WriteLine($"  outsider: the card says {before.Mode} in {before.Arena}; BROWSE doesn't list it (an arena this device lacks)");
+            SyncWrite(sync, "blocked", id);
+            // the owner leaves, the new owner edits: the list (read again every 10 s) brings the card as the server has it now
+            s.Menu.GoTo(hub);
+            if (!RunUntil(s, () => File.Exists(File_("after")), 240)) return "the lobby's process never said what it changed to";
+            string[] want = File.ReadAllLines(File_("after"));
+            if (!RunUntil(s, () => Card() is GameCard c && c.Info.Mode == want[0] && c.Info.Arena == Cut(want[1]), 45))
+                return $"the card says {Card()?.Info.Mode ?? "nothing"} in {Card()?.Info.Arena ?? "(no card)"}; the lobby is {want[0]} in {want[1]}";
+            GameInfo now = Card()!.Info;
+            if (now.Mode == before.Mode || now.Arena == before.Arena) return $"the edit changed nothing to tell apart ({before.Mode} in {before.Arena} -> {now.Mode} in {now.Arena})";
+            Console.WriteLine($"  outsider: the card now says {now.Mode} in {now.Arena} (rules {now.Rules}), as the lobby does");
+            s.Menu.GoTo(browse);
+            if (!RunUntil(s, () => s.Menu.Page?.Index == browse && s.Recomp.OnlineShownIndex(id) >= 0, 15)) return $"BROWSE doesn't list the {now.Arena} game";
+            Run(s, 60);
+            Shot(s, "online_outsider_after");
+            int at = s.Recomp.OnlineShownIndex(id);
+            for (int i = 0; i < at % 3; i++)
+            {
+                s.Navigate(0, -1);
+                Run(s, 6);
+            }
+            for (int i = 0; i < at / 3; i++)
+            {
+                s.Press(MenuKeys.R);
+                Run(s, 6);
+            }
+            s.Press(MenuKeys.A); // the row -> its details
+            if (!RunUntil(s, () => s.Menu.Page?.Index == detail, 5)) return "the row didn't open the game's details";
+            Run(s, 60);
+            Shot(s, "online_outsider_detail");
+            s.Press(MenuKeys.A); // JOIN: SELECT HUNTER first
+            if (!RunUntil(s, () => s.Menu.Page?.Index == MultiplayerMenu.HunterPage && s.Menu.PendingPage == -1, 5))
+                return $"JOIN didn't go on to SELECT HUNTER (page {s.Menu.Page?.Index}{(s.Popup?.IsOpen == true ? ", a popup is up" : "")})";
+            Run(s, 30);
+            s.Multiplayer.OnCall(s.Menu, new MenuAction(), 132, -1); // Samus
+            if (!RunUntil(s, () => s.Menu.Page?.Index == lobby && s.Menu.PendingPage == -1, 20)) return $"the pick didn't reach the lobby (page {s.Menu.Page?.Index})";
+            SyncWrite(sync, "picked", id);
+            if (!RunUntil(s, () => File.Exists(File_("joined")), 60)) return "the lobby's match host never counted this device as joined";
+            Run(s, 60);
+            Shot(s, "online_outsider_lobby");
+            Console.WriteLine($"  outsider: in the lobby of {id} (page {s.Menu.Page?.Index}); the match host seats it");
+            return null;
+        }
+
         public static void Host(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = Args(args);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            var uri = ToolServer.Of(a);
             int joiners = int.Parse(a.GetValueOrDefault("joiners", "1"));
             int bots = int.Parse(a.GetValueOrDefault("bots", "1"));
             float time = float.Parse(a.GetValueOrDefault("time", "120"), System.Globalization.CultureInfo.InvariantCulture);

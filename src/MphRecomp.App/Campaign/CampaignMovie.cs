@@ -1,6 +1,9 @@
 using System;
 using MphRead;
+using MphRecomp.Config;
 using MphRecomp.Media;
+
+using OpenTK.Windowing.GraphicsLibraryFramework;
 
 namespace MphRecomp.App;
 
@@ -9,7 +12,9 @@ namespace MphRecomp.App;
 // + MoviePresenter while the sim is held (the game is paused during movies anyway, and no stray input reaches it), then
 // SkipMovie hands back to MphRead, which runs the movie's own after-fade and after-action (room load, the ship, the
 // end of the game) -- a chained second movie arrives as a new HostMovieSerial.
-// Pad: A / B / R2 skip, Y cycles the two-screen layout (side by side / top screen / stacked).
+// Pad: A / B / R2 skip, Y cycles the two-screen layout (side by side / top screen / stacked); the
+// choice is kept in RecompSettings.CutsceneLayout and the ship's films (CampaignShip.cs) and the menus' movies
+// (FrontendRenderer.DrawMovie) share it and take Y too (GitHub issue #25; owner 2026-12-26). A one-screen film ignores Y.
 // --es movies off: skip them as before (quick testing).
 internal sealed partial class CampaignRenderer
 {
@@ -23,7 +28,23 @@ internal sealed partial class CampaignRenderer
     // the clock isn't running (paused, or the pause menu is open): the sound waits too
     bool _movieFrozen;
     bool _mPrevSkip = true, _mPrevY = true;
-    static MoviePresenter.Layout _movieLayout = MoviePresenter.Layout.SideBySide;
+    MoviePresenter.Layout? _movieLayoutNow;
+    MoviePresenter.Layout MovieLayout => _movieLayoutNow ??= MoviePresenter.LayoutOf(RecompSettings.Load(SettingsPath).CutsceneLayout);
+
+    void SetMovieLayout(MoviePresenter.Layout layout)
+    {
+        _movieLayoutNow = layout;
+        try
+        {
+            RecompSettings settings = RecompSettings.Load(SettingsPath);
+            settings.CutsceneLayout = MoviePresenter.NameOf(layout);
+            settings.Save(SettingsPath);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("MPHCampaign", "cutscene layout not saved: " + ex.Message);
+        }
+    }
 
     public static void ConfigureMovies(LaunchArgs args)
     {
@@ -42,6 +63,11 @@ internal sealed partial class CampaignRenderer
             // the sim is held: don't bank the time (the step loop would fast-forward it at 4 steps a frame afterwards)
             _accum = 0;
         }
+        if (_landing != null && _host == null && _movie != null)
+        {
+            MovieStep(seconds); // a first landing's film, its room still loading (CampaignRenderer.Landing.cs)
+            return;
+        }
         if (_host == null || _error != null)
         {
             StopMovie();
@@ -58,13 +84,23 @@ internal sealed partial class CampaignRenderer
         if (scene.MoviePlaying && scene.HostMovieSerial != _movieSerial)
         {
             _movieSerial = scene.HostMovieSerial;
-            StopMovie();
+            bool ahead = _movie != null && _movieAhead == scene.HostMovie; // the landing's film, playing since LAND
+            _movieAhead = Movie.None;
+            if (!ahead) StopMovie();
             try
             {
+                if (ahead)
+                {
+                    _movieHolds = true;
+                    Log.Info("MPHCampaign", $"movie {scene.HostMovie}: at {_movie!.Position:0.00} s, its room loaded under it");
+                }
+                else
+                {
                 _movie = MoviePlayer.Open(scene.HostMovie);
                 _movieHolds = true;
                 _mPrevSkip = _mPrevY = true; // a button still held from gameplay doesn't skip it
                 Log.Info("MPHCampaign", $"movie {scene.HostMovie}");
+                }
             }
             catch (Exception ex)
             {
@@ -77,30 +113,7 @@ internal sealed partial class CampaignRenderer
         {
             return;
         }
-        // paused / pause menu open (the renderer passes 0): no skip or layout input -- the menu's own A ("Resume")
-        // mustn't skip the movie -- and a button still held when it closes needs a release first
-        _movieFrozen = seconds <= 0 && _movie.Started;
-        if (_movieFrozen)
-        {
-            _mPrevSkip = _mPrevY = true;
-        }
-        else
-        {
-            PadState pad = Pad;
-            bool skip = pad[PadButton.A] || pad[PadButton.B] || pad[PadButton.R2] || pad.R2 >= 0.5f;
-            bool y = pad[PadButton.Y];
-            if (_movieHolds && skip && !_mPrevSkip)
-            {
-                _movie.Skip();
-            }
-            if (y && !_mPrevY)
-            {
-                _movieLayout = (MoviePresenter.Layout)(((int)_movieLayout + 1) % 3);
-            }
-            _mPrevSkip = skip;
-            _mPrevY = y;
-        }
-        _movie.Update(seconds);
+        MovieStep(seconds);
         if (_movieHolds && _movie.Finished)
         {
             if (_movie.Error != null)
@@ -113,21 +126,53 @@ internal sealed partial class CampaignRenderer
             _movieHolds = false;
             scene.SkipMovie();
         }
-        if (!_movieHolds && !scene.MoviePlaying)
+        // (a landing's film handed over: the scene asks for it in its first step)
+        if (!_movieHolds && !scene.MoviePlaying && (_movieAhead == Movie.None || _host.Frame > 2))
         {
+            _movieAhead = Movie.None;
             StopMovie();
         }
+    }
+
+    // the film's own frame: its buttons (skip, the layout) and its clock
+    void MovieStep(double seconds)
+    {
+        // paused / pause menu open (the renderer passes 0): no skip or layout input -- the menu's own A ("Resume")
+        // mustn't skip the movie -- and a button still held when it closes needs a release first
+        _movieFrozen = seconds <= 0 && _movie!.Started;
+        if (_movieFrozen)
+        {
+            _mPrevSkip = _mPrevY = true;
+        }
+        else
+        {
+            PadState pad = Pad;
+            // (a PC's Enter / Space / Backspace / a click, and Y: CampaignRenderer.PcKeys.cs)
+            bool skip = pad[PadButton.A] || pad[PadButton.B] || pad[PadButton.R2] || pad.R2 >= 0.5f || KeyConfirm || KeyHeld(Keys.Backspace) || ClickHeld;
+            bool y = pad[PadButton.Y] || KeyHeld(Keys.Y);
+            if ((_movieHolds || _movieAhead != Movie.None) && skip && !_mPrevSkip)
+            {
+                _movie!.Skip();
+            }
+            if (y && !_mPrevY && _movie!.DualScreen) // (a one-screen film has no layout: Y does nothing)
+            {
+                SetMovieLayout(MoviePresenter.Next(MovieLayout));
+            }
+            _mPrevSkip = skip;
+            _mPrevY = y;
+        }
+        _movie!.Update(seconds);
     }
 
     void MovieDraw()
     {
         _moviePresenter ??= new MoviePresenter();
-        _moviePresenter.DualLayout = _movieLayout;
+        _moviePresenter.DualLayout = MovieLayout;
         _moviePresenter.Draw(_movie!, _width, _height, paused: _movieFrozen);
     }
 
-    string MovieStatus() => _movie == null || !_movieHolds ? ""
-        : $"{_host?.Scene.HostMovie}  A skip   Y layout ({_movieLayout})";
+    string MovieStatus() => _movie == null || !_movieHolds && _movieAhead == Movie.None ? ""
+        : $"{(_movieAhead != Movie.None ? _movieAhead : _host?.Scene.HostMovie)}  A skip   Y layout ({MovieLayout})";
 
     void StopMovie()
     {

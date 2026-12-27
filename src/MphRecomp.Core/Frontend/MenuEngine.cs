@@ -509,11 +509,10 @@ namespace MphRecomp.Frontend
             if (!_transforms.TryGetValue(item, out var m)) return;
             for (int t = start; t < tris.Count; t++)
             {
-                WidgetTri tri = tris[t];
+                ref WidgetTri tri = ref System.Runtime.InteropServices.CollectionsMarshal.AsSpan(tris)[t];
                 tri.A.X = m.Px + (tri.A.X - m.Px) * m.Scale + m.Dx; tri.A.Y = m.Py + (tri.A.Y - m.Py) * m.Scale + m.Dy;
                 tri.B.X = m.Px + (tri.B.X - m.Px) * m.Scale + m.Dx; tri.B.Y = m.Py + (tri.B.Y - m.Py) * m.Scale + m.Dy;
                 tri.C.X = m.Px + (tri.C.X - m.Px) * m.Scale + m.Dx; tri.C.Y = m.Py + (tri.C.Y - m.Py) * m.Scale + m.Dy;
-                tris[t] = tri;
             }
         }
 
@@ -904,55 +903,48 @@ namespace MphRecomp.Frontend
                     if (SideBorders) AddSideBorders(output, before);
                     if (item.X != 0 || item.Y != 0)
                     {
-                        for (int t = before; t < output.Count; t++)
+                        // (these loops change the triangles in place: a triangle is 116 bytes, copied out and back otherwise)
+                        foreach (ref WidgetTri tri in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output)[before..])
                         {
-                            WidgetTri tri = output[t];
                             tri.A.X += item.X; tri.B.X += item.X; tri.C.X += item.X;
                             tri.A.Y += item.Y; tri.B.Y += item.Y; tri.C.Y += item.Y;
-                            output[t] = tri;
                         }
                     }
                     // the item's depth moves its widget nearer, as it does a text (TextZ + Depth): vanilla draws the multi-card
                     // door's wireless icon (depth 20, model z 0) over the door (z 4.91) (BizHawk USA rev 1, page 25)
                     if (item.Depth != 0)
                     {
-                        for (int t = before; t < output.Count; t++)
-                        {
-                            WidgetTri tri = output[t];
-                            tri.Z += item.Depth;
-                            output[t] = tri;
-                        }
+                        foreach (ref WidgetTri tri in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output)[before..]) tri.Z += item.Depth;
                     }
                 }
                 TransformTris(i, output, first);
                 HueTris(i, output, first);
-                for (int t = first; t < output.Count; t++)
-                {
-                    WidgetTri tri = output[t];
-                    tri.Item = i;
-                    output[t] = tri;
-                }
+                foreach (ref WidgetTri tri in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output)[first..]) tri.Item = i;
             }
             // far to near; ties keep item order (DS draws in list order). The copy and the order are kept buffers: a new
             // copy every frame (~120 bytes a triangle) was most of the front end's garbage, 67 KB a frame in the lobby,
             // whose collections froze the menus for 0.2-0.46 s (2026-11-11)
             int count = output.Count - start;
+            _sortStart = start;
             _sortTris.Clear();
-            for (int i = start; i < output.Count; i++) _sortTris.Add(output[i]);
+            _sortTris.AddRange(output);
             if (_sortOrder.Length < count) _sortOrder = new int[Math.Max(count, _sortOrder.Length * 2)];
             for (int i = 0; i < count; i++) _sortOrder[i] = i;
             _sortOrder.AsSpan(0, count).Sort(_sortByZ);
-            for (int i = 0; i < count; i++) output[start + i] = _sortTris[_sortOrder[i]];
+            Span<WidgetTri> from = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_sortTris), to = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output);
+            for (int i = 0; i < count; i++) to[start + i] = from[start + _sortOrder[i]];
         }
 
         private readonly List<WidgetTri> _sortTris = new();
         private int[] _sortOrder = new int[256];
+        private int _sortStart; // where this page's triangles start in _sortTris
         private readonly Comparison<int> _sortByZ;
 
         // _sortTris' indices far to near, ties in list order (one delegate, made once)
         private int ByZ(int p, int q)
         {
-            float zp = _sortTris[p].Z, zq = _sortTris[q].Z;
+            Span<WidgetTri> tris = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_sortTris);
+            float zp = tris[_sortStart + p].Z, zq = tris[_sortStart + q].Z;
             return zp != zq ? zp.CompareTo(zq) : p.CompareTo(q);
         }
 

@@ -95,6 +95,8 @@ namespace MphRead.Entities
 
         // the biped's jump: the double tap is the game's hard-coded alternate jump input
         private bool TouchJumpPressed => _touchDoubleTap && !Flags1.TestFlag(PlayerFlags1.NoAimInput);
+        // host, CaptureSnapshot: this seat double tapped on the last step
+        public bool NetTouchJump => TouchJumpPressed;
 
         // ProcessAlt (Samus, Kanden, Spire, Noxus): the stylus drag rolls the ball. traction60 is what MphRead does to the
         // d-pad's traction at 60 Hz off a jump pad (s / (1 + s), see ProcessAlt), so the roll keeps vanilla's per-tick speed

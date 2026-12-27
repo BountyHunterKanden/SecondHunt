@@ -22,7 +22,7 @@ namespace MphRecomp.App;
     ConfigurationChanges = Android.Content.PM.ConfigChanges.Orientation | Android.Content.PM.ConfigChanges.ScreenSize
         | Android.Content.PM.ConfigChanges.ScreenLayout | Android.Content.PM.ConfigChanges.Keyboard
         | Android.Content.PM.ConfigChanges.KeyboardHidden | Android.Content.PM.ConfigChanges.Navigation)]
-public class GameActivity : Activity
+public partial class GameActivity : Activity
 {
     GLSurfaceView? _view;
     FrontendRenderer? _renderer;
@@ -81,7 +81,9 @@ public class GameActivity : Activity
         _view.SetEGLContextClientVersion(3);
         _view.SetEGLConfigChooser(8, 8, 8, 8, 0, 0);
         _view.PreserveEGLContextOnPause = true;
-        _view.SetRenderer(new GlScreenRenderer(_renderer));
+        var screen = new GlScreenRenderer(_renderer);
+        _view.SetRenderer(screen);
+        _edges = TouchEdges.Attach(_view, screen); // the corner buttons past the phone's own edge strips, touches in canvas pixels
         var root = new FrameLayout(this);
         root.AddView(_view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _status = new TextView(this) { TextSize = 13f, Visibility = ViewStates.Gone };
@@ -89,6 +91,7 @@ public class GameActivity : Activity
         _status.SetPadding(32, 24, 32, 24);
         root.AddView(_status, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         _renderer.StatusSink = s => RunOnUiThread(() => { _status.Text = s; _status.Visibility = ViewStates.Visible; });
+        FpsCounterView.Attach(this, root, screen, _edges); // FPS COUNTER on ALWAYS
         _root = root;
         SetContentView(root);
         HideSystemUi();
@@ -107,7 +110,9 @@ public class GameActivity : Activity
         _view?.OnResume();
         _renderer?.ResumeAudio();
         HideSystemUi();
+        _edges?.Refresh();
         ApplyFrameRate();
+        MphRecomp.Frontend.FrontendSession.CloudResume(); // (CLOUD SAVE: connects again; the hub says at once what another device saved meanwhile)
     }
 
     // the screen's top refresh (DisplayRefresh.cs; owner 2026-12-03 "the highest locked frame rate as possible"). Was
@@ -173,13 +178,7 @@ public class GameActivity : Activity
             // so the body and gun load as that hunter from the start
             if (saved && new MphRecomp.Campaign.CampaignSaves(System.IO.Path.Combine(baseDir, "saves")).TryLoad(slot, out var file, out _))
             {
-                if (file!.Hunter != MphRead.Hunter.Samus)
-                {
-                    intent.PutExtra("hunter", file.Hunter.ToString());
-                    if (file.Character != null) intent.PutExtra("character", file.Character); // (the Trooper on Weavel)
-                    if (file.Skin != null) intent.PutExtra("skin", file.Skin);
-                }
-                if (file.Colour > 0) intent.PutExtra("colour", file.Colour.ToString()); // (its colour: the file select's colour box)
+                foreach (var (key, value) in file!.LaunchArgs()) intent.PutExtra(key, value);
             }
             Log.Info("MPHFrontend", $"StartAdventure -> CampaignActivity slot {slot} ({(saved ? "save" : "new")})");
             AppNav.ReturnToGame = true;
@@ -197,8 +196,10 @@ public class GameActivity : Activity
         case FrontendRequestKind.StartMatch:
         {
             // START GAME in the vanilla multiplayer menu: the match on the campaign screen; back here afterwards, where
-            // the menus open at FrontendSession.ReturnPage() (the lobby)
-            var intent = new Intent(this, typeof(CampaignActivity));
+            // the menus open at FrontendSession.ReturnPage() (the lobby). NoAnimation: Android's own window slide faded the
+            // match's first pictures and moved them in from the right for ~0.4 s (screen film, 2026-12-24); it fades in itself
+            GameSfxPlayer.HandOver(); // (the start sound rings on over the match screen's opening)
+            Intent intent = new Intent(this, typeof(CampaignActivity)).AddFlags(ActivityFlags.NoAnimation);
             foreach ((string key, string value) in MatchSetupText.LaunchArgs(request.Arg!)) intent.PutExtra(key, value);
             Log.Info("MPHFrontend", "StartMatch -> CampaignActivity " + request.Arg);
             AppNav.ReturnToGame = true;
@@ -346,7 +347,7 @@ public class GameActivity : Activity
         Intent? share = CrashLog.ShareIntent(out string full);
         if (share == null)
         {
-            Toast.MakeText(activity, "No crash reports. Nothing has crashed.", ToastLength.Short)!.Show();
+            Toast.MakeText(activity, "No crash reports. SHARE LOG has the last run's log too.", ToastLength.Short)!.Show();
             return;
         }
         CrashLog.MarkSeen();
@@ -446,6 +447,9 @@ public class GameActivity : Activity
 
     public override bool OnKeyDown(Keycode keyCode, KeyEvent? e)
     {
+        if (keyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.Enter) MenuHold.Pad(true); // (HUD editor DRAW: held A draws)
+        if (keyCode is >= Keycode.DpadUp and <= Keycode.DpadRight) MenuHold.DpadKey(keyCode - Keycode.DpadUp, true); // (and a held D-pad repeats)
+        if (keyCode is Keycode.ButtonL1 or Keycode.ButtonR1) MenuHold.ShoulderKey(keyCode == Keycode.ButtonR1, true); // (and L / R held: shape width / height)
         if (_renderer == null) return base.OnKeyDown(keyCode, e);
         if (TouchEditorUp)
         {
@@ -474,7 +478,7 @@ public class GameActivity : Activity
         if (keyCode == Keycode.ButtonSelect) _selectHeld = true;
         // online voice chat (O8): the push to talk button held (R3 unless moved) = push to talk in an online game's lobby
         if (e?.RepeatCount == 0) LobbyTalk(keyCode, true);
-        if (keyCode == Keycode.ButtonThumbr) return true; // (the menus don't use R3)
+        if (keyCode == Keycode.ButtonThumbr || CampaignActivity.RearButton(keyCode, e)) return true; // (the menus don't use R3, M1, M2)
         if (keyCode is Keycode.ButtonL2 or Keycode.ButtonR2)
         {
             (keyCode == Keycode.ButtonR2 ? _menuR2 : _menuL2).Button(true, MenuPress);
@@ -503,6 +507,9 @@ public class GameActivity : Activity
 
     public override bool OnKeyUp(Keycode keyCode, KeyEvent? e)
     {
+        if (keyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.Enter) MenuHold.Pad(false);
+        if (keyCode is >= Keycode.DpadUp and <= Keycode.DpadRight) MenuHold.DpadKey(keyCode - Keycode.DpadUp, false);
+        if (keyCode is Keycode.ButtonL1 or Keycode.ButtonR1) MenuHold.ShoulderKey(keyCode == Keycode.ButtonR1, false);
         if (TouchEditorUp) return true;
         if (keyCode == Keycode.ButtonSelect) _selectHeld = false;
         // a button let go while the customizer waits: the capture commits once every pressed button is up (combos)
@@ -514,7 +521,7 @@ public class GameActivity : Activity
             return true;
         }
         LobbyTalk(keyCode, false);
-        if (keyCode == Keycode.ButtonThumbr) return true;
+        if (keyCode == Keycode.ButtonThumbr || CampaignActivity.RearButton(keyCode, e)) return true;
         if (keyCode is Keycode.ButtonL2 or Keycode.ButtonR2)
         {
             (keyCode == Keycode.ButtonR2 ? _menuR2 : _menuL2).Button(false, MenuPress);
@@ -649,6 +656,7 @@ public class GameActivity : Activity
             int wasHeld = _hatX != 0 ? _hatX : _stickX;
             _hatX = hx; _hatY = hy;
             int sx = Step(e.GetAxisValue(Axis.X), 0.6f), sy = Step(e.GetAxisValue(Axis.Y), 0.6f);
+            MenuHold.Dir(hx != 0 ? hx : sx, -(hy != 0 ? hy : sy)); // (HUD editor DRAW: a held direction repeats the cursor)
             if (sx != _stickX && sx != 0) Direction(sx, 0);
             if (sy != _stickY && sy != 0) Direction(0, -sy);
             int held = hx != 0 ? hx : sx;
@@ -661,8 +669,12 @@ public class GameActivity : Activity
 
     static int Step(float v, float threshold = 0.5f) => v >= threshold ? 1 : v <= -threshold ? -1 : 0;
 
+    TouchEdges? _edges;
+
     public override bool OnTouchEvent(MotionEvent? e)
     {
+        if (e != null) _edges?.ToCanvas(e);
+        if (e?.ActionMasked == MotionEventActions.Cancel) _edges?.LogCancelled(e);
         // a second finger: a pinch (the main menu's CUSTOMIZE HUD sizes its picked part; FrontendSession.PinchCanvas)
         if (e != null && _renderer != null && e.PointerCount >= 2
             && e.ActionMasked is MotionEventActions.PointerDown or MotionEventActions.Move or MotionEventActions.PointerUp)

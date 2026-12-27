@@ -6,27 +6,33 @@ using MphRecomp.Online;
 
 namespace SecondHunt.Server
 {
-    // Online rank kept by the server (server 0.13.1; docs/PROFILE_SYNC.md Phase 3, §12). The rule stays vanilla's, worked out
-    // on the device after every match, LAN and online alike (owner 2026-12-03: "I want to have it be whatever vanilla mph is
-    // for now"; this replaces 0.13.0's "online only", which recounted only the matches the hub saw and so undid the rest at
-    // the next login). Each device reports every change it made (SetLicenseReq.Rank: a match, a quit penalty, a save import)
-    // and the server adds each one once (rank_taken), so the server's copy is every device's play together and a profile
-    // copied to a new device (Windows to Linux, CLOUD SAVE, RESTORE) can't add them up twice or roll a loss back.
-    //   rank_own: the server's copy of a player's online numbers. It starts at the player's first upload from an app that
-    //   reports its changes (SetLicenseReq.RankLedger), from the higher of each number on that card, the card stored
-    //   before it and the Gaming Hub's own count (owner 2026-12-03 "avoid losing anything": not at the server's start,
-    //   which missed what devices gained after their last login). That card already holds the changes it carries, so
-    //   those are only marked taken. After that only changes move it; a license upload never does.
-    // Profiles kept off the Gaming Hub (dev builds, test tools: hub_hidden) keep their device's own rank (Rank = null).
-    // Players whose app doesn't report changes yet keep theirs too, and the Gaming Hub counts their star points from match
-    // results as before (StoreStats.AddMatchStats); an owned player's star points are this copy's.
+    // Online rank kept by the hub (server 0.13.6; docs/PROFILE_SYNC.md §12 for 0.13.1's start, §19 for this). Owner 2026-12-15
+    // "yes bring hub rank back" + "yes this design": a device is never the authority for a number other players see. The hub
+    // keeps each player's rank and online numbers (rank_own) and moves them only from what it can check:
+    //   - a served match (the hub's own match host reports it: StoreStats.AddMatchStats' caller, HubServed.cs);
+    //   - a LAN or player-hosted online match whose result every human in it signed (HubRecords.cs, ResultSigning);
+    //   - a quit penalty a device reports for itself (RankChange.Quit: it can only lower the player's own rank).
+    // The rank rule is vanilla's (HubRules.After, the same table the device uses), worked out here from the hub's own levels.
+    // A device still moves its own rank at once after every match, LAN too (owner 2026-12-03, vanilla); the license upload's
+    // answer tells it which of its changes the hub took, refused, or is still waiting on (LicenseRankMsg).
+    //   rank_own starts once per player, from the higher of each number on their first upload, the card stored before it and
+    //   the Gaming Hub's own count (owner 2026-12-03 "avoid losing anything": what a device knew before this hub is kept).
+    //   rank_taken: a quit change's id, added once (400 days).
+    //   rank_result: per player and match key, whether the hub counted that match for them, refused it or waits.
+    //   rank_parked: a signed result naming a hunter who has never logged in (owner's default 2026-12-15: it counts once
+    //   they have); counted at that hunter's first login, dropped after ParkDays.
+    //   rank_pairs: LAN matches that moved rank per pair of hunters per UTC day (owner's default: the first 5 a day count).
+    // Profiles kept off the Gaming Hub (dev builds, test tools: hub_hidden) get no copy (Rank = null): their device keeps its own.
     public sealed partial class Store
     {
         public sealed record OnlineRank(int Points, int Level, int WifiWins, int OnlineMatches, long WifiSeconds, int BestWin, int BestKill);
 
+        public const int LanPairPerDay = 5;
+        public const int ParkDays = 60;
         private const long MaxSeedSeconds = 100L * 365 * 86400;
-        private const int MaxChangeCount = 1_000_000; // (a change's wins or matches: a save import adds a cart's at once)
         private static readonly long RankTakenKeep = 400L * 86400; // (a change id is remembered this long: a copy sent later is still known)
+
+        public const string ResultCounted = "counted", ResultRefused = "refused", ResultParked = "parked";
 
         private void CreateRankTables()
         {
@@ -34,44 +40,137 @@ namespace SecondHunt.Server
                    CREATE TABLE IF NOT EXISTS rank_own(
                      code TEXT PRIMARY KEY, points INTEGER NOT NULL, wins INTEGER NOT NULL, games INTEGER NOT NULL,
                      seconds INTEGER NOT NULL, best_win INTEGER NOT NULL, best_kill INTEGER NOT NULL, at INTEGER NOT NULL);
-                   CREATE TABLE IF NOT EXISTS rank_taken(code TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(code, id));");
+                   CREATE TABLE IF NOT EXISTS rank_taken(code TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(code, id));
+                   CREATE TABLE IF NOT EXISTS rank_result(code TEXT NOT NULL, match TEXT NOT NULL, state TEXT NOT NULL, why TEXT NOT NULL,
+                     at INTEGER NOT NULL, PRIMARY KEY(code, match));
+                   CREATE TABLE IF NOT EXISTS rank_parked(match TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
+                   CREATE TABLE IF NOT EXISTS rank_pairs(a TEXT NOT NULL, b TEXT NOT NULL, day INTEGER NOT NULL, n INTEGER NOT NULL,
+                     PRIMARY KEY(a, b, day));
+                   CREATE TABLE IF NOT EXISTS rank_start(code TEXT PRIMARY KEY, at INTEGER NOT NULL);");
             // (rank_seed: 0.13.0's head start, on the test hub only; the live hub never had it)
             Exec("DELETE FROM rank_taken WHERE at < $t", ("$t", Now - RankTakenKeep));
+            Exec("DELETE FROM rank_result WHERE at < $t", ("$t", Now - RankTakenKeep));
+            Exec("DELETE FROM rank_parked WHERE at < $t", ("$t", Now - ParkDays * 86400L));
+            Exec("DELETE FROM rank_pairs WHERE day < $d", ("$d", Now / 86400 - 3));
+            SeedEveryone();
         }
 
-        // a license upload from an app that reports its rank changes: the first one starts the server's copy (`before` = the
-        // card stored until now, `card` = this upload's), later ones add each change not taken yet. A profile kept off the
-        // Gaming Hub: nothing (its rank stays the device's). Returns how many changes moved the server's copy
-        public int TakeRankChanges(string code, string? before, string card, IReadOnlyList<RankChange> changes)
+        // (hub start) every player with a stored card and no copy yet gets one now, by the same rule as their first upload,
+        // so other players see their rank, not 0, before they next log in (found 12-15 by [cloud-walk2]; owner "Fix it first").
+        // rank_start marks these: their first upload raises each number to that card's once, as a first upload's seed would
+        private void SeedEveryone()
+        {
+            var codes = new List<(string Code, string License)>();
+            using (var cmd = Command("SELECT code, license FROM players WHERE license IS NOT NULL AND code NOT IN (SELECT code FROM rank_own)",
+                Array.Empty<(string, object?)>()))
+            using (var r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                {
+                    if (!_hubHidden.Contains(r.GetString(0))) codes.Add((r.GetString(0), r.GetString(1)));
+                }
+            }
+            if (codes.Count == 0)
+            {
+                return;
+            }
+            using var tx = _db.BeginTransaction();
+            foreach ((string code, string license) in codes)
+            {
+                SeedLocked(code, license, null);
+                Exec("INSERT OR IGNORE INTO rank_start(code, at) VALUES($c, $n)", ("$c", code), ("$n", Now));
+            }
+            tx.Commit();
+            Console.WriteLine($"store: the hub's rank copy started for {codes.Count} player(s) from their stored cards (0.13.6)");
+        }
+
+        // (under _lock) a copy started at hub start: the first upload's card raises each number once (what that player's
+        // devices knew before this hub), then never again. True = this was that first upload.
+        // An app from before 0.13.6 (0.6.2 and older) keeps its own rank, so its uploads raise the copy and leave the mark: the
+        // first upload after its update still brings what was won until then (owner 2026-12-27 "keep their points")
+        private bool RaiseStartSeedLocked(string code, string? card, bool olderApp)
+        {
+            using (var cmd = Command(olderApp ? "UPDATE rank_start SET at = at WHERE code = $c" : "DELETE FROM rank_start WHERE code = $c",
+                new (string, object?)[] { ("$c", code) }))
+            {
+                if (cmd.ExecuteNonQuery() == 0)
+                {
+                    return false;
+                }
+            }
+            var a = CardNumbers(card);
+            Exec(@"UPDATE rank_own SET points = MAX(points, $p), wins = MAX(wins, $w), games = MAX(games, $g), seconds = MAX(seconds, $s),
+                   best_win = MAX(best_win, $bw), best_kill = MAX(best_kill, $bk), at = $n WHERE code = $c",
+                ("$c", code), ("$p", a.Points), ("$w", a.Wins), ("$g", a.Games), ("$s", a.Seconds), ("$bw", a.BestWin), ("$bk", a.BestKill),
+                ("$n", Now));
+            using var q = Command("SELECT points FROM rank_own WHERE code = $c", new (string, object?)[] { ("$c", code) });
+            SetTotal(code, HubCategory.RankPoints, Convert.ToInt64(q.ExecuteScalar() ?? 0L));
+            return true;
+        }
+
+        // a license upload: the player's copy starts if it hasn't (from this card, the one stored before it and the hub's
+        // count), then each change gets its verdict. A profile kept off the Gaming Hub: nothing, null
+        public (List<string> Taken, List<string> Refused, List<string> Waiting)? TakeRankChanges(string code, string? before, string card,
+            IReadOnlyList<RankChange> changes, bool olderApp = false)
         {
             lock (_lock)
             {
                 if (_hubHidden.Contains(code))
                 {
-                    return 0;
+                    return null;
                 }
+                var taken = new List<string>();
+                var refused = new List<string>();
+                var waiting = new List<string>();
                 using var tx = _db.BeginTransaction();
                 bool owned = HasRankOwn(code);
                 if (!owned)
                 {
-                    SeedLocked(code, before, card); // (this card holds the changes it carries: marked taken below, not added)
+                    SeedLocked(code, before, card);
+                    if (olderApp) Exec("INSERT OR IGNORE INTO rank_start(code, at) VALUES($c, $n)", ("$c", code), ("$n", Now));
                 }
-                int moved = 0;
+                else if (RaiseStartSeedLocked(code, card, olderApp))
+                {
+                    // (a copy the hub started at its start: this first upload's card, once, and then as a first upload's seed:
+                    // a quit already on that card isn't taken off again)
+                    owned = false;
+                }
                 foreach (RankChange c in changes.Take(RankChange.MaxPerUpload))
                 {
-                    if (c.Id is not { Length: > 0 and <= 64 } id || RankTaken(code, id))
+                    if (c.Id is not { Length: > 0 and <= 64 } id)
                     {
                         continue;
                     }
-                    if (owned)
+                    if (c.Kind == RankChange.Quit)
                     {
-                        AddChangeLocked(code, c);
-                        moved++;
+                        // (a quit penalty: it can only lower this player's own rank; anything else on it is ignored)
+                        if (!RankTaken(code, id))
+                        {
+                            if (owned) AddPointsLocked(code, Math.Min(0, Math.Max(c.Points, -HubRules.MaxPoints)));
+                            Exec("INSERT OR IGNORE INTO rank_taken(code, id, at) VALUES($c, $i, $n)", ("$c", code), ("$i", id), ("$n", Now));
+                        }
+                        taken.Add(id);
                     }
-                    Exec("INSERT OR IGNORE INTO rank_taken(code, id, at) VALUES($c, $i, $n)", ("$c", code), ("$i", id), ("$n", Now));
+                    else if (c.Kind == RankChange.Served)
+                    {
+                        taken.Add(id); // (the hub's own match host reported it: already in the hub's numbers)
+                    }
+                    else if (c.Kind == RankChange.MatchKind && c.Match is { Length: > 0 and <= 64 } match)
+                    {
+                        switch (ResultState(code, match))
+                        {
+                        case ResultCounted: taken.Add(id); break;
+                        case ResultRefused: refused.Add(id); break;
+                        default: waiting.Add(id); break; // (parked, or its signed result hasn't come yet)
+                        }
+                    }
+                    else
+                    {
+                        refused.Add(id); // (an older app's change, or a match with no full set of signatures: the hub can't check it)
+                    }
                 }
                 tx.Commit();
-                return moved;
+                return (taken, refused, waiting);
             }
         }
 
@@ -87,6 +186,98 @@ namespace SecondHunt.Server
         {
             using var cmd = Command("SELECT 1 FROM rank_taken WHERE code = $c AND id = $i", new (string, object?)[] { ("$c", code), ("$i", id) });
             return cmd.ExecuteScalar() != null;
+        }
+
+        // (under _lock) counted / refused / parked, or null (nothing known of this match for this player)
+        private string? ResultState(string code, string match)
+        {
+            using var cmd = Command("SELECT state FROM rank_result WHERE code = $c AND match = $m", new (string, object?)[] { ("$c", code), ("$m", match) });
+            return cmd.ExecuteScalar() as string;
+        }
+
+        public string? RankResult(string code, string match)
+        {
+            lock (_lock)
+            {
+                return ResultState(code, match);
+            }
+        }
+
+        // whether a signed result with this key was handled already (counted or refused for anyone in it)
+        // a signed result for this match came at all, counted, refused or parked (a plain report of it then counts nothing)
+        public bool ResultSeen(string match)
+        {
+            lock (_lock)
+            {
+                using var cmd = Command("SELECT 1 FROM rank_result WHERE match = $m LIMIT 1", new (string, object?)[] { ("$m", match) });
+                return cmd.ExecuteScalar() != null;
+            }
+        }
+
+        public bool ResultKnown(string match)
+        {
+            lock (_lock)
+            {
+                using var cmd = Command("SELECT 1 FROM rank_result WHERE match = $m AND state != $p LIMIT 1",
+                    new (string, object?)[] { ("$m", match), ("$p", ResultParked) });
+                return cmd.ExecuteScalar() != null;
+            }
+        }
+
+        public void MarkResult(IEnumerable<string> codes, string match, string state, string why)
+        {
+            lock (_lock)
+            {
+                foreach (string code in codes)
+                {
+                    Exec(@"INSERT INTO rank_result(code, match, state, why, at) VALUES($c, $m, $s, $w, $n)
+                           ON CONFLICT(code, match) DO UPDATE SET state = $s, why = $w, at = $n",
+                        ("$c", code), ("$m", match), ("$s", state), ("$w", why), ("$n", Now));
+                }
+            }
+        }
+
+        // a signed result that names a hunter who has never logged in: kept until they do
+        public void Park(string match, string json, IEnumerable<string> knownCodes)
+        {
+            lock (_lock)
+            {
+                Exec("INSERT OR IGNORE INTO rank_parked(match, json, at) VALUES($m, $j, $n)", ("$m", match), ("$j", json), ("$n", Now));
+            }
+            MarkResult(knownCodes, match, ResultParked, "a player in it has never logged in");
+        }
+
+        // the parked results that name this code (its first login): taken off the list for the hub to count
+        public List<string> TakeParked(string code)
+        {
+            lock (_lock)
+            {
+                var found = new List<(string Match, string Json)>();
+                using (var cmd = Command("SELECT match, json FROM rank_parked", Array.Empty<(string, object?)>()))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        string json = r.GetString(1);
+                        if (json.Contains("\"" + code + "\"", StringComparison.Ordinal)) found.Add((r.GetString(0), json));
+                    }
+                }
+                foreach ((string match, _) in found)
+                {
+                    Exec("DELETE FROM rank_parked WHERE match = $m", ("$m", match));
+                }
+                return found.Select(f => f.Json).ToList();
+            }
+        }
+
+        // a player's public key as stored (null = never logged in)
+        public byte[]? KeyOf(string code)
+        {
+            lock (_lock)
+            {
+                using var cmd = Command("SELECT pubkey FROM players WHERE code = $c", new (string, object?)[] { ("$c", code) });
+                return cmd.ExecuteScalar() as byte[];
+            }
         }
 
         // the card's numbers, clamped as a card shows them (OnlineMenus.ParseLicense); nothing readable = zeros
@@ -120,9 +311,9 @@ namespace SecondHunt.Server
             return (points, wins, games, seconds, bestWin, bestKill);
         }
 
-        // (under _lock) the server's copy starts: each number the highest of the new card, the card stored before it and the
-        // Gaming Hub's own count, so nobody loses anything the server or any of their devices knew of
-        private void SeedLocked(string code, string? before, string card)
+        // (under _lock) the hub's copy starts: each number the highest of the new card, the card stored before it and the
+        // Gaming Hub's own count, so nobody loses anything the hub or any of their devices knew of before this hub
+        private void SeedLocked(string code, string? before, string? card)
         {
             var a = CardNumbers(card);
             var b = CardNumbers(before);
@@ -137,18 +328,107 @@ namespace SecondHunt.Server
             SetTotal(code, HubCategory.RankPoints, points); // (the Gaming Hub's stars are this copy's from now on)
         }
 
-        // (under _lock) one change onto the server's copy: points kept within vanilla's 0-849, counts never under 0, bests the larger
-        private void AddChangeLocked(string code, RankChange c)
+        // (under _lock) a player's copy, started from their stored card and the hub's count if it hasn't been yet
+        private int PointsLocked(string code)
         {
-            int Count(int n) => Math.Clamp(n, -MaxChangeCount, MaxChangeCount);
-            Exec(@"UPDATE rank_own SET points = MAX(0, MIN($max, points + $p)), wins = MAX(0, wins + $w), games = MAX(0, games + $g),
-                     seconds = MAX(0, seconds + $s), best_win = MAX(best_win, $bw), best_kill = MAX(best_kill, $bk), at = $n
-                   WHERE code = $c",
-                ("$c", code), ("$max", HubRules.MaxPoints), ("$p", Math.Clamp(c.Points, -HubRules.MaxPoints, HubRules.MaxPoints)),
-                ("$w", Count(c.Wins)), ("$g", Count(c.Matches)), ("$s", Math.Clamp(c.Seconds, -MaxSeedSeconds, MaxSeedSeconds)),
-                ("$bw", Math.Clamp(c.BestWin, 0, MaxChangeCount)), ("$bk", Math.Clamp(c.BestKill, 0, MaxChangeCount)), ("$n", Now));
+            if (!HasRankOwn(code))
+            {
+                SeedLocked(code, Players($"SELECT {PlayerColumns} FROM players WHERE code = $c", ("$c", code)).FirstOrDefault()?.License, null);
+            }
             using var cmd = Command("SELECT points FROM rank_own WHERE code = $c", new (string, object?)[] { ("$c", code) });
-            SetTotal(code, HubCategory.RankPoints, Convert.ToInt64(cmd.ExecuteScalar()));
+            return (int)Math.Clamp(Convert.ToInt64(cmd.ExecuteScalar() ?? 0L), 0, HubRules.MaxPoints);
+        }
+
+        // (under _lock) points onto the copy, kept within vanilla's 0-849, mirrored to the Gaming Hub's stars
+        private void AddPointsLocked(string code, int points)
+        {
+            Exec("UPDATE rank_own SET points = MAX(0, MIN($max, points + $p)), at = $n WHERE code = $c",
+                ("$c", code), ("$max", HubRules.MaxPoints), ("$p", points), ("$n", Now));
+            using var cmd = Command("SELECT points FROM rank_own WHERE code = $c", new (string, object?)[] { ("$c", code) });
+            SetTotal(code, HubCategory.RankPoints, Convert.ToInt64(cmd.ExecuteScalar() ?? 0L));
+        }
+
+        // one seat of a match the hub counts for rank (Kills: its best kill streak, for the online best)
+        public sealed record RankLine(string Code, int Place, int Team, int BestKill);
+
+        // a match the hub counts for rank: vanilla's rule against every opponent not on the player's team, from everyone's
+        // points before the match (the hub's own); online (served or signed) also counts the online numbers. LAN: a pair of
+        // hunters moves each other's rank in only LanPairPerDay matches a UTC day; the pairs that counted are returned.
+        // Returns the codes whose rank this match moved or could have moved (every player in it), or none when a profile
+        // kept off the Gaming Hub is in it
+        public List<string> AddMatchRank(IReadOnlyList<RankLine> lines, bool teams, bool lan, int seconds)
+        {
+            lock (_lock)
+            {
+                if (lines.Count < 2 || lines.Any(l => _hubHidden.Contains(l.Code)))
+                {
+                    return new();
+                }
+                using var tx = _db.BeginTransaction();
+                long day = Now / 86400;
+                var before = lines.ToDictionary(l => l.Code, l => PointsLocked(l.Code));
+                // (a LAN pair over today's limit: neither moves the other's rank this match)
+                var over = new HashSet<(string, string)>();
+                if (lan)
+                {
+                    foreach (RankLine a in lines)
+                    {
+                        foreach (RankLine b in lines)
+                        {
+                            if (string.CompareOrdinal(a.Code, b.Code) < 0 && PairCount(a.Code, b.Code, day) >= LanPairPerDay) over.Add((a.Code, b.Code));
+                        }
+                    }
+                }
+                bool Over(string x, string y) => over.Contains(string.CompareOrdinal(x, y) < 0 ? (x, y) : (y, x));
+                foreach (RankLine l in lines)
+                {
+                    var opponents = lines.Where(o => o.Code != l.Code && !Over(l.Code, o.Code)).Select(o => (before[o.Code], o.Place, o.Team));
+                    int after = HubRules.After(before[l.Code], l.Place, l.Team, teams, opponents);
+                    AddPointsLocked(l.Code, after - before[l.Code]);
+                    if (!lan)
+                    {
+                        bool won = l.Place == 0;
+                        long run = Stat(l.Code, StatTotal, WinRun); // (AddMatchStats ran first for a served or signed online match)
+                        Exec(@"UPDATE rank_own SET wins = wins + $w, games = games + 1, seconds = seconds + $s,
+                                 best_win = MAX(best_win, $bw), best_kill = MAX(best_kill, $bk), at = $n WHERE code = $c",
+                            ("$c", l.Code), ("$w", won ? 1 : 0), ("$s", Math.Clamp(seconds, 0, 86400)), ("$bw", won ? run : 0),
+                            ("$bk", Math.Max(0, l.BestKill)), ("$n", Now));
+                    }
+                }
+                if (lan)
+                {
+                    foreach (RankLine a in lines)
+                    {
+                        foreach (RankLine b in lines)
+                        {
+                            if (string.CompareOrdinal(a.Code, b.Code) < 0 && !over.Contains((a.Code, b.Code))
+                                && !(teams && a.Team >= 0 && a.Team == b.Team))
+                            {
+                                Exec(@"INSERT INTO rank_pairs(a, b, day, n) VALUES($a, $b, $d, 1)
+                                       ON CONFLICT(a, b, day) DO UPDATE SET n = n + 1", ("$a", a.Code), ("$b", b.Code), ("$d", day));
+                            }
+                        }
+                    }
+                }
+                tx.Commit();
+                return lines.Select(l => l.Code).ToList();
+            }
+        }
+
+        // (under _lock) LAN matches this pair counted for rank on that UTC day
+        private int PairCount(string a, string b, long day)
+        {
+            using var cmd = Command("SELECT n FROM rank_pairs WHERE a = $a AND b = $b AND day = $d",
+                new (string, object?)[] { ("$a", a), ("$b", b), ("$d", day) });
+            return (int)Convert.ToInt64(cmd.ExecuteScalar() ?? 0L);
+        }
+
+        public int LanPairToday(string a, string b)
+        {
+            lock (_lock)
+            {
+                return string.CompareOrdinal(a, b) < 0 ? PairCount(a, b, Now / 86400) : PairCount(b, a, Now / 86400);
+            }
         }
 
         // (under _lock) the Gaming Hub's own counts of this player
@@ -174,7 +454,7 @@ namespace SecondHunt.Server
         private void SetTotal(string code, string key, long n) => Exec(@"INSERT INTO stats(code, cat, key, value) VALUES($c, $t, $k, $n)
                    ON CONFLICT(code, cat, key) DO UPDATE SET value = $n", ("$c", code), ("$t", StatTotal), ("$k", key), ("$n", n));
 
-        // the server's online numbers for this player; null = the device's own (no copy yet, or kept off the Gaming Hub)
+        // the hub's online numbers for this player; null = the device's own (no copy yet, or kept off the Gaming Hub)
         public OnlineRank? Rank(string code)
         {
             lock (_lock)
@@ -194,6 +474,35 @@ namespace SecondHunt.Server
                 int points = (int)Math.Clamp(r.GetInt64(0), 0, HubRules.MaxPoints);
                 return new OnlineRank(points, HubRules.Level(points), I(r.GetInt64(1)), I(r.GetInt64(2)), Math.Max(0, r.GetInt64(3)),
                     I(r.GetInt64(4)), I(r.GetInt64(5)));
+            }
+        }
+
+        // the hub's verified totals for a card other players see: kills from the Gaming Hub's counts (online and served)
+        public (long Kills, long Headshots, long AltKills) VerifiedKills(string code)
+        {
+            lock (_lock)
+            {
+                return (Stat(code, StatTotal, Kills), Stat(code, StatTotal, HubCategory.Headshots), Stat(code, StatTotal, HubCategory.AltKills));
+            }
+        }
+
+        // the test hub's switch (count_dev_apps beside the db): profiles hidden only for being a dev build count again
+        public int UnhideDevBuilds()
+        {
+            lock (_lock)
+            {
+                var codes = new List<string>();
+                using (var cmd = Command("SELECT code FROM hub_hidden WHERE why IN ('app android-dev', 'app desktop-dev')", Array.Empty<(string, object?)>()))
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read()) codes.Add(r.GetString(0));
+                }
+                foreach (string c in codes)
+                {
+                    Exec("DELETE FROM hub_hidden WHERE code = $c", ("$c", c));
+                    _hubHidden.Remove(c);
+                }
+                return codes.Count;
             }
         }
     }

@@ -19,7 +19,9 @@ namespace MphRead
     // the Trilogy disc's extracted file tree (a folder holding MP3/*.pak; the Wii disc readers are not wired in yet):
     //   gun.bin      parsed: bones, palettes and structure equal; floats within 1e-4 relative (1e-6 absolute near zero)
     //   gun.gx.json  parsed: structurally equal, numbers within 1e-5
-    //   gun.cfg      equal lines
+    //   gun.cfg      equal lines; a recipe with "rules" (2026-12-24: the game's own gun rules, GunImporter) adds lines after
+    //                the reference's, and motion.bin, which the September reference doesn't have: those are checked by the
+    //                app's own loader instead (HdGun.Prime must come out complete)
     //   *.png        pixel-identical (decoded RGBA)
     // and loads the result the way the app does (HdGun.Load, GxJson.Read). Nothing is written outside --out (default:
     // a fresh folder under %TEMP%\mph-importcheck). "--recipes embedded" uses the recipes built into MphRecomp.Core.
@@ -60,6 +62,7 @@ namespace MphRead
             if (kind == "hd") { Hd(args, repo); return; }                      // ImportCheckHd.cs
             if (kind == "arenas") { Arenas(args, repo); return; }              // ImportCheckArenas.cs
             if (kind == "keep") { Keep(args, repo); return; }                  // ImportCheckKeep.cs
+            if (kind == "update") { Update(args); return; }                    // ImportCheckUpdate.cs
             if (kind != "guns")
             {
                 Console.WriteLine($"  -importcheck: unknown item kind '{kind}' (only 'guns', 'guns4', or 'readers' for the reader sweep)");
@@ -124,7 +127,8 @@ namespace MphRead
             var failed = new List<string>();
             foreach (ImportRecipe r in recipes)
             {
-                bool ok = CompareSuit(r.Name, Path.Combine(refRoot, kind, r.Name), Path.Combine(outRoot, kind, r.Name));
+                bool ok = CompareSuit(r.Name, Path.Combine(refRoot, kind, r.Name), Path.Combine(outRoot, kind, r.Name),
+                    rules: (r.OptStr("rules") ?? "").Length > 0, leftArm: (r.OptStr("leftArm") ?? "").Length > 0);
                 if (ok) pass++;
                 else failed.Add(r.Name);
             }
@@ -137,7 +141,7 @@ namespace MphRead
             Console.WriteLine($"  SUMMARY: {pass}/{recipes.Count} suits PASS" + (failed.Count > 0 ? "; FAIL: " + String.Join(", ", failed) : ""));
         }
 
-        static bool CompareSuit(string suit, string refDir, string outDir)
+        static bool CompareSuit(string suit, string refDir, string outDir, bool rules = false, bool leftArm = false)
         {
             Console.WriteLine($"  == {suit}");
             if (!Directory.Exists(refDir))
@@ -167,15 +171,23 @@ namespace MphRead
                 {
                     "gun.bin" => CompareGunBin(a, b),
                     "gun.gx.json" => CompareJson(a, b),
-                    "gun.cfg" => CompareLines(a, b),
+                    "gun.cfg" => CompareLines(a, b, extraAllowed: rules),
                     _ when f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) => ComparePng(a, b),
                     _ => (File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b)), "bytes"),
                 };
                 Console.WriteLine($"    {(ok ? "PASS" : "FAIL")} {f}: {info}");
                 all &= ok;
             }
+            // the left arm's files (LeftArmImporter), which the September reference doesn't have either: complete, or a FAIL
+            HashSet<string>? armFiles = null;
+            if (leftArm)
+            {
+                all &= CheckLeftArm(outDir, out armFiles);
+            }
             foreach (string extra in outFiles.OrderBy(x => x, StringComparer.Ordinal))
             {
+                if (rules && extra == "motion.bin") continue; // checked by the app load below
+                if (armFiles != null && armFiles.Contains(extra)) continue;
                 Console.WriteLine($"    FAIL {extra}: produced but not in the reference");
                 all = false;
             }
@@ -188,6 +200,14 @@ namespace MphRead
                 Console.WriteLine($"    {(same ? "PASS" : "FAIL")} app load: HdGun {g.BoneCount} bones, {g.Materials.Length} materials, {g.Anims.Count} animations, "
                     + $"lights [{String.Join(" ", g.LightMaterials)}] scale {g.Scale.ToString(CultureInfo.InvariantCulture)}; GxJson {gx.Count} materials");
                 all &= same;
+                if (rules)
+                {
+                    HdGun.PrimeRules? pr = g.Prime;
+                    Console.WriteLine(pr == null ? "    FAIL game rules: gun.cfg / motion.bin did not load as a complete set"
+                        : $"    PASS game rules: {pr.Game}, {pr.Clips.Count} actions, arm motion {pr.Motion!.BoneCount} bones {pr.Motion.Anims.Count} clips, "
+                            + $"{pr.Fidgets.Count} fidgets, gun at {pr.GunPos}, fov {pr.Fov.ToString(CultureInfo.InvariantCulture)}");
+                    all &= pr != null;
+                }
             }
             catch (Exception e)
             {
@@ -196,6 +216,35 @@ namespace MphRead
             }
             Console.WriteLine($"    => {(all ? "PASS" : "FAIL")} {suit}");
             return all;
+        }
+
+        // arm.bin + arm.gx.json + arm.cfg: every fidget that shows the arm has its clip, the way back too, one GX program per
+        // material and every texture it names; `files`: what belongs to it
+        static bool CheckLeftArm(string dir, out HashSet<string> files)
+        {
+            files = new HashSet<string> { "arm.bin", "arm.gx.json", "arm.cfg" };
+            string? missing = files.FirstOrDefault(f => !File.Exists(Path.Combine(dir, f)));
+            if (missing != null)
+            {
+                Console.WriteLine($"    FAIL left arm: no {missing}");
+                return false;
+            }
+            GunBin bin = ParseGunBin(Path.Combine(dir, "arm.bin"));
+            List<GxMaterial> gx = GxJson.Read(Path.Combine(dir, "arm.gx.json"));
+            string[][] cfg = File.ReadAllLines(Path.Combine(dir, "arm.cfg")).Select(l => l.Split(' ')).ToArray();
+            var clips = cfg.Where(t => t[0] == "fidget").ToDictionary(t => t[2] + " " + t[3], t => t[4]);
+            string back = cfg.First(t => t[0] == "fidgetend")[2];
+            string[] textures = gx.SelectMany(m => m.Layers).Select(l => l?.Name ?? "").Where(n => n != "").Distinct().Select(n => n + ".png").ToArray();
+            files.UnionWith(textures);
+            string[] want = { "0 1", "1 0", "1 1", "1 2", "1 3", "1 4", "1 5" };
+            var have = bin.Anims.Select(a => a.Name).ToHashSet();
+            string[] bad = want.Where(w => !clips.TryGetValue(w, out string? c) || !have.Contains(c)).Select(w => "fidget " + w)
+                .Concat(have.Contains(back) ? Array.Empty<string>() : new[] { "way back" })
+                .Concat(textures.Where(t => !File.Exists(Path.Combine(dir, t))))
+                .Concat(gx.Count == bin.Mats.Count ? Array.Empty<string>() : new[] { $"{gx.Count} programs for {bin.Mats.Count} materials" }).ToArray();
+            Console.WriteLine($"    {(bad.Length == 0 ? "PASS" : "FAIL")} left arm: {bin.Mats.Count} materials, {have.Count} clips, {textures.Length} textures, blended: {gx.Count(m => MphRecomp.Render.GxShader.Pack(m).Blend)}"
+                + (bad.Length > 0 ? "; missing: " + String.Join(", ", bad) : ""));
+            return bad.Length == 0;
         }
 
         // ---- gun.bin
@@ -363,7 +412,8 @@ namespace MphRead
             case JsonValueKind.Object:
                 {
                     var ka = a.EnumerateObject().Select(p => p.Name).ToList();
-                    var kb = b.EnumerateObject().Select(p => p.Name).ToList();
+                    // a Prime 1 gun's texture layers say more since 2026-12-25 (recipe "look"): the reference is older
+                    var kb = b.EnumerateObject().Select(p => p.Name).Where(k => k is not ("strip" or "world" or "mips") || ka.Contains(k)).ToList();
                     if (!ka.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(kb.OrderBy(x => x, StringComparer.Ordinal)))
                     {
                         errs.Add($"{path}: keys [{String.Join(",", ka)}] vs [{String.Join(",", kb)}]");
@@ -404,7 +454,7 @@ namespace MphRead
 
         // ---- gun.cfg
 
-        static (bool, string) CompareLines(string refPath, string outPath)
+        static (bool, string) CompareLines(string refPath, string outPath, bool extraAllowed = false)
         {
             static List<string> Lines(string p)
             {
@@ -413,6 +463,10 @@ namespace MphRead
                 return l;
             }
             List<string> a = Lines(refPath), b = Lines(outPath);
+            if (extraAllowed && b.Count > a.Count && a.SequenceEqual(b.Take(a.Count)))
+            {
+                return (true, $"{String.Join(" | ", a)} | + {b.Count - a.Count} game-rule lines");
+            }
             bool ok = a.SequenceEqual(b);
             return (ok, ok ? String.Join(" | ", a) : $"[{String.Join(" | ", a)}] vs [{String.Join(" | ", b)}]");
         }

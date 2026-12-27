@@ -39,6 +39,30 @@ public static class LogFormat
     public static string Line(string stamp, string tid, char level, string tag, string message) =>
         $"{stamp} {tid,5} {level} {WithTags(tag)}: {message}";
 
+    // Line written straight into a file, the same text without making it a string first (Android's file log: a fight is 20-30
+    // lines a second, 12-23). Returns its length.
+    public static int WriteLine(TextWriter file, DateTimeOffset time, int tid, char level, string tag, string message)
+    {
+        Span<char> head = stackalloc char[64];
+        time.TryFormat(head, out int n, "yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture);
+        head[n++] = ' ';
+        Span<char> id = stackalloc char[12];
+        tid.TryFormat(id, out int digits, default, CultureInfo.InvariantCulture);
+        for (int pad = digits; pad < 5; pad++) head[n++] = ' ';
+        id[..digits].CopyTo(head[n..]);
+        n += digits;
+        head[n++] = ' ';
+        head[n++] = level;
+        head[n++] = ' ';
+        string tags = WithTags(tag);
+        file.Write(head[..n]);
+        file.Write(tags);
+        file.Write(": ");
+        file.Write(message);
+        file.WriteLine();
+        return n + tags.Length + 2 + message.Length;
+    }
+
     // "area[a,b]" (Log's tagged lines); no tags = the area alone
     public static string Tagged(string area, string[] tags) => tags.Length == 0 ? area : area + "[" + string.Join(',', tags) + "]";
 
@@ -49,8 +73,20 @@ public static class LogFormat
         return open < 0 ? tag : tag[..open];
     }
 
-    // the tag as written: the line's own tags, then its area's (AreaTags) not already there
+    // the tag as written: the line's own tags, then its area's (AreaTags) not already there. Kept per tag (the same few
+    // hundred come again and again; a runaway number of them starts over)
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _withTags = new();
+
     public static string WithTags(string tag)
+    {
+        if (_withTags.TryGetValue(tag, out string? full)) return full;
+        full = MakeWithTags(tag);
+        if (_withTags.Count >= 4096) _withTags.Clear();
+        _withTags[tag] = full;
+        return full;
+    }
+
+    static string MakeWithTags(string tag)
     {
         string area = Area(tag);
         if (!AreaTags.TryGetValue(area, out string[]? more) || more.Length == 0)
@@ -75,17 +111,19 @@ public static class LogFormat
     {
         ["MPHPlay"] = [],
         ["MPHAudio"] = ["sound"], ["MPHMusic"] = ["sound", "music"], ["MPHVoice"] = ["sound", "voice", "net"], ["VoiceHud"] = ["voice", "hud"],
-        ["MPHInput"] = ["input"], ["MPHPad"] = ["input", "pad"], ["MPHTouch"] = ["input", "touch"], ["MPHRumble"] = ["input", "rumble"], ["MPHGyro"] = ["input", "gyro"],
+        ["MPHInput"] = ["input"], ["MPHPad"] = ["input", "pad"], ["MPHSplit"] = ["input", "pad"], ["MPHTouch"] = ["input", "touch"], ["MPHRumble"] = ["input", "rumble"], ["MPHGyro"] = ["input", "gyro"],
         ["MPHNet"] = ["net"], ["MPHOnline"] = ["net", "online"], ["MPHLobby"] = ["net", "lobby"],
         ["MPHRender"] = ["render"], ["MPHGl"] = ["render", "gpu"], ["MPHGpu"] = ["render", "gpu"], ["MPHView"] = ["render", "camera"],
         ["MPHHud"] = ["hud", "render"], ["MPHVis"] = ["render", "player"], ["MPHSmooth"] = ["render", "net"], ["MPHIce"] = ["render", "ice"],
         ["MPHReplay"] = ["replay"], ["MPHReplayPrep"] = ["replay"], ["MPHReplayBench"] = ["replay", "perf"], ["MPHReplayDump"] = ["replay"], ["MPHKfTime"] = ["replay", "perf"],
+        ["MPHReplaySelfTest"] = ["replay"],
         ["MPHCampaign"] = ["campaign"], ["MPHSpeedrun"] = ["campaign", "timer"], ["MPHFirstHunt"] = ["campaign", "firsthunt"],
         ["MPHMatch"] = ["match"], ["MPHArena"] = ["match", "arena"], ["MPHBot"] = ["match", "bot"], ["MPHShot"] = ["weapon"],
+        ["MPHMoveSolve"] = ["bot", "import"],
         ["MPHPerf"] = ["perf"], ["MPHFrameStats"] = ["perf"],
-        ["MPHFrontend"] = ["menu"], ["MPHPause"] = ["menu"], ["MPHMenu"] = ["menu"],
-        ["MPHSave"] = ["app", "save"], ["MPHUpdate"] = ["app", "update"], ["MPHCrash"] = ["app", "crash"], ["MPHLog"] = ["app"],
-        ["MPHRun"] = ["app"], ["MPHDesktop"] = ["app"], ["MPHExtract"] = ["app", "import"], ["MPHMods"] = ["mods"],
+        ["MPHFrontend"] = ["menu"], ["MPHPause"] = ["menu"], ["MPHMenu"] = ["menu"], ["MPHMenuPace"] = ["menu", "perf"],
+        ["MPHSave"] = ["app", "save"], ["MPHUpdate"] = ["app", "update"], ["MPHCrash"] = ["app", "crash"], ["MPHExit"] = ["app", "crash"],["MPHLog"] = ["app"],
+        ["MPHRun"] = ["app"], ["MPHDesktop"] = ["app"], ["MPHExtract"] = ["app", "import"], ["MPHKeptCheck"] = ["app", "import"], ["MPHBodyImport"] = ["import", "perf"], ["MPHMods"] = ["mods"],
         ["MapMaker"] = ["editor"],
         ["MPHPlace"] = ["editor"], ["MPHPhoto"] = ["capture"], ["MPHMovie"] = ["capture", "sound"],
     };

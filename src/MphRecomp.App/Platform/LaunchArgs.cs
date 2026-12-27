@@ -26,7 +26,9 @@ public sealed class LaunchArgs
 // X left, Y top). The hosts map their own key codes onto these.
 public enum PadButton
 {
-    A, B, X, Y, L1, R1, L2, R2, ThumbL, ThumbR, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Select, Count
+    A, B, X, Y, L1, R1, L2, R2, ThumbL, ThumbR, DpadUp, DpadDown, DpadLeft, DpadRight, Start, Select,
+    M1, M2, // a handheld's rear buttons (the AYN Odin's; Android only: CampaignActivity.PadFor)
+    Count
 }
 
 // Raw controller state: written by the host's input thread, read on the GL thread once per simulation step.

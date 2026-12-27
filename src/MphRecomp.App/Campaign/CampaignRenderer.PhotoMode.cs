@@ -415,7 +415,11 @@ internal sealed partial class CampaignRenderer
     // ---- the capture: right after the picture is drawn (OnDrawFrame), before any overlay or menu
     void PhotoCapture()
     {
-        if (!_shotPending) return;
+        if (_shotPending) PhotoCaptureNow(); // (apart: the save's closure was made every frame, 12-23)
+    }
+
+    void PhotoCaptureNow()
+    {
         _shotPending = false;
         if (_menuShotPick && PhotoOpen) { MenuShotSave(); return; } // SHOT saves the camera (CampaignRenderer.MenuShotPick.cs)
         int w = _width, h = _height;

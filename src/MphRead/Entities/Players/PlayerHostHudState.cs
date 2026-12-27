@@ -29,9 +29,9 @@ namespace MphRead.Entities
             public string ScoreLabel, ScoreText; // the mode's score (POINTS 3 / 7)
             public float MatchTime;         // seconds left (-1: no time limit)
             public float DroneBurst, DroneLaser; // 1 = ready, 0..1 refilling, -1 = in use
-            public bool DronesSwapped;
             // the modes' own parts (owner 2026-11-29: MATCH INFO split into POINTS, CONTROL POINTS and the rest)
             public int Nodes, NodeStates, NodesHeld; // CONTROL POINTS: how many, 2 bits each (0 nobody, 1 theirs, 2 ours), ours
+            public int NodeTeams;                    // with teams: 2 bits each, the team's colour where NodeStates isn't nobody; -1 without teams
             public float Capture;                    // CAPTURE PROGRESS: 0..1 (-1: not capturing)
             public float Octolith;                   // OCTOLITH: 1 carried, 0.5 a teammate's, 0 none
             public bool PrimeHunter;                 // PRIME HUNTER: you are
@@ -47,6 +47,12 @@ namespace MphRead.Entities
         private HostHudBar _hostTargetBar, _hostOpponentBar;
         public HostHudBar HostTargetBar => _hostTargetBar;
         public HostHudBar HostOpponentBar => _hostOpponentBar;
+
+        // the bombs the BOMBS part shows, every style. Sylux's ammo reads 0 through each bomb's short cooldown (PlayerProcess),
+        // which emptied all three for a moment (owner 12-23, the MPH counter too 12-27): show the bombs not laid yet, and none
+        // only during the long overuse lockout
+        public int HostBombsLeft => Hunter == Hunter.Sylux && _bombCooldown <= (ushort)(Values.BombCooldown * 2) + 1
+            ? Math.Max(0, 3 - SyluxBombCount) : _bombAmmo;
 
         public void HostHudRead(ref HostHudState s)
         {
@@ -66,8 +72,17 @@ namespace MphRead.Entities
                 s.Weapon = PreviousWeapon;
                 info = PirateBlaster.Info(PreviousWeapon);
             }
+            // the Hyper Ball: the UA it uses, with the Hyper Beam's icon (its weapon in hand isn't what drains it)
+            bool ball = HostHyperBallAmmo;
+            if (ball)
+            {
+                lastBeam = false;
+                info = HostAmmoInfo();
+                s.Weapon = BeamType.HyperBeam;
+                s.MissilesInHand = false;
+            }
             s.WeaponIconFile = _hudObjects?.WeaponIcon;
-            s.AmmoShown = info != null && info.AmmoCost != 0 && (lastBeam || _ammoBarMeter?.BarInst.Enabled == true) && !HostAmmoIsMissiles(info);
+            s.AmmoShown = info != null && info.AmmoCost != 0 && (lastBeam || _ammoBarMeter?.BarInst.Enabled == true) && (ball || !HostAmmoIsMissiles(info));
             WeaponInfo missile = Weapons.Current[(int)BeamType.Missile];
             int cost = Math.Max(1, (int)missile.AmmoCost);
             s.Missiles = HostAmmoAmount(missile) / cost;
@@ -75,13 +90,14 @@ namespace MphRead.Entities
             if (s.AmmoShown)
             {
                 s.AmmoType = info!.AmmoType;
-                s.Ammo = HostAmmoAmount(info) / info.AmmoCost;
-                s.AmmoMax = Math.Max(1, _ammoMax[info.AmmoType] / info.AmmoCost);
+                int shot = ball ? HostHyperBallShot() : info.AmmoCost;
+                s.Ammo = HostAmmoAmount(info) / shot;
+                s.AmmoMax = Math.Max(1, _ammoMax[info.AmmoType] / shot);
             }
             s.HasBombs = _abilities.TestFlag(AbilityFlags.Bombs) && Hunter != Hunter.Kanden;
             s.HasBoost = _abilities.TestFlag(AbilityFlags.Boost);
             s.BoostReady = _altAttackCooldown == 0;
-            s.Bombs = _bombAmmo;
+            s.Bombs = HostBombsLeft;
             s.DoubleDamage = _doubleDmgTimer / 60f; // (900 * 2 frames at 60 = 30 s)
             s.Cloak = _cloakTimer > 0 && Flags2.TestFlag(PlayerFlags2.Cloaking) ? _cloakTimer / 60f : 0;
             s.EscapeTime = GameState.SinglePlayer ? GameState.EscapeTimer : -1;
@@ -113,6 +129,7 @@ namespace MphRead.Entities
             s.Nodes = nodes ? _hostNodeCount : 0;
             s.NodeStates = nodes ? _hostNodeStates : 0;
             s.NodesHeld = nodes ? _hostNodesHeld : 0;
+            s.NodeTeams = nodes && GameState.Teams && !standIn ? _hostNodeTeams : -1;
             s.Capture = !nodes ? -1 : _nodesHudState == 1 ? _nodesProgressAmount / 40f : standIn ? 0.6f : -1;
             s.Octolith = 0;
             if (GameState.IsOctolithMode)
@@ -127,19 +144,29 @@ namespace MphRead.Entities
                 }
             }
             s.PrimeHunter = GameState.Mode == GameMode.PrimeHunter && (_hudIsPrimeHunter || standIn);
-            s.DronesSwapped = HostDroneDialsSwapped;
             s.DroneBurst = _droneFireState != 0 ? -1 : 1 - Math.Clamp(_droneCooldown / (float)_droneBurstWaitFrames, 0, 1);
             s.DroneLaser = _droneLaserFrame >= 0 ? -1 : 1 - Math.Clamp(_droneLaserWait / (float)_droneLaserWaitFrames, 0, 1);
         }
 
         // the weapon whose ammo the HUD shows: the one held, or in the menu HUD editor's view (Scene.HostHudStandIn) with a
         // weapon that uses none (the Power Beam at a spawn), the Volt Driver's universal ammo as AMMO's stand-in (owner
-        // 2026-11-29: "it seems ammo is not an element that can be edited")
+        // 2026-11-29: "it seems ammo is not an element that can be edited"); in the Hyper Ball, the universal ammo it uses
         private WeaponInfo HostAmmoInfo()
         {
+            if (HostHyperBallAmmo) return PirateBlaster.Info(BeamType.HyperBeam);
             WeaponInfo info = EquipInfo.Weapon;
             if (_scene.HostHudStandIn && (info == null || info.AmmoCost == 0)) return Weapons.Current[(int)BeamType.VoltDriver];
             return info!;
+        }
+
+        // the Hyper Ball's ammo number counts in the shots the number on foot counts in, so it doesn't change on morphing (owner
+        // 12-23): the UA beam in hand (or, with SPLIT MISSILES, the one before the missiles), else the Hyper Beam's
+        private int HostHyperBallShot()
+        {
+            BeamType beam = HostMissilesOwn && CurrentWeapon == BeamType.Missile ? PreviousWeapon : CurrentWeapon;
+            WeaponInfo? info = beam == CurrentWeapon ? EquipInfo.Weapon : PirateBlaster.IsPlayerBeam(beam) ? PirateBlaster.Info(beam) : null;
+            if (info == null || info.AmmoType != UA || info.AmmoCost == 0) info = PirateBlaster.Info(BeamType.HyperBeam);
+            return info.AmmoCost;
         }
 
         // that weapon's ammo (the stand-in's: full)
@@ -150,19 +177,20 @@ namespace MphRead.Entities
         }
 
         // CONTROL POINTS as DrawNodesIcons drew them this frame (PlayerHud.cs; read by HostHudRead)
-        private int _hostNodeCount, _hostNodeStates, _hostNodesHeld;
+        private int _hostNodeCount, _hostNodeStates, _hostNodesHeld, _hostNodeTeams;
 
         private void HostNodesBegin()
         {
-            _hostNodeCount = _hostNodeStates = _hostNodesHeld = 0;
+            _hostNodeCount = _hostNodeStates = _hostNodesHeld = _hostNodeTeams = 0;
         }
 
-        private void HostNoteNode(int frame, bool ours)
+        // state: 0 nobody, 1 theirs, 2 ours; team: whose colour it shows (with teams)
+        private void HostNoteNode(int state, bool ours, int team = 0)
         {
             if (_hostNodeCount < 15)
             {
-                int state = frame == 4 ? 2 : frame == 2 ? 1 : 0;
                 _hostNodeStates |= state << (_hostNodeCount * 2);
+                if (state != 0) _hostNodeTeams |= (team & 3) << (_hostNodeCount * 2);
             }
             _hostNodeCount++;
             if (ours) _hostNodesHeld++;
@@ -180,8 +208,9 @@ namespace MphRead.Entities
                 _nodesInst.PositionX = (_hudObjects.NodeIconPosX + startX - posX + _objShiftX) / 256f;
                 _nodesInst.PositionY = (_hudObjects.NodeIconPosY - 8 + _objShiftY) / 192f;
                 _nodesInst.SetIndex(frames[i], _scene);
+                _nodesInst.SetPalette(0, _scene);
                 _scene.DrawHudObject(_nodesInst);
-                HostNoteNode(frames[i], ours: i == 0);
+                HostNoteNode(frames[i] / 2, ours: i == 0);
                 posX += 16;
             }
             string text = Strings.GetHudMessage(8); // NODES
@@ -192,6 +221,10 @@ namespace MphRead.Entities
         // and height in DS pixels of height), from this hunter's HUD layout: the HUD editor's boxes for the parts not drawn
         // yet (a pickup not held, the clock that shows only over the scoreboard...), so the pause's editor can still pick
         // them. Approximate: the real box replaces it once the part draws
+        // how far below their place (DS pixels) the bombs, the boost and the drone's dials are now: they slide in from below the
+        // screen on a morph, and out on an unmorph (UpdateBoostBombs)
+        public float HostAltPartsSlide => _boostBombsYOffset - 160;
+
         public void HostHudSpots(List<(string Id, float X, float Y, int Align, float W, float H)> into)
         {
             into.Clear();
@@ -202,19 +235,33 @@ namespace MphRead.Entities
             into.Add(("messages", 128, HostMessageY, 2, 140, 8));
             // RETICLE and IMPERIALIST RETICLE: the one not up now, at the screen's centre (the game's own sizes; owner
             // 2026-11-29 "the imp reticle needs to be specifically editable ... in the hud editor")
-            if (_targetCircleObj != null && _sniperCircleObj != null)
+            bool alt = _scene.HostHudStandInAlt; // (the menu editor's ALT FORM view: no aim or weapon parts)
+            if (_targetCircleObj != null && _sniperCircleObj != null && !alt)
             {
                 into.Add(("reticle", 128, 96 - _targetCircleObj.Height / 2f, 2, _targetCircleObj.Width, _targetCircleObj.Height));
                 into.Add(("sniper", 128, 96 - _sniperCircleObj.Height / 2f, 2, _sniperCircleObj.Width, _sniperCircleObj.Height));
             }
             // AMMO: the bar (DrawMeter: 8 px tiles stacked up from the bar's spot), while the Power Beam is held
-            if (_ammoBarMeter != null)
+            if (_ammoBarMeter != null && !alt)
             {
                 int tiles = (_ammoBarMeter.Length + 7) / 8;
                 float bw = _ammoBarMeter.BarInst?.Width ?? 8;
                 into.Add(("ammo", o.AmmoBarPosX + sx, o.AmmoBarPosY + sy - (tiles - 1) * 8, 0, bw, tiles * 8));
                 (float mx, float my) = HostMissilesSpot();
                 into.Add(("missiles", mx, my - (tiles - 1) * 8, 0, bw, tiles * 8));
+            }
+            // BOMBS, BOOST and the drone's two dials: on foot in the pause, where alt form shows them (owner 2026-12-26: "you cant
+            // locate it to change it individually"); the menu editor has its ALT FORM view for them
+            if (!_scene.HostHudStandIn)
+            {
+                float wide = _scene.Size.Y > 0 ? _scene.Size.X / 256f / (_scene.Size.Y / 192f) : 1; // (DS px across -> DS px of height)
+                if (_abilities.TestFlag(AbilityFlags.Bombs) && Hunter != Hunter.Kanden) into.Add(("bomb", 230, 160, 2, 28 * wide + 16, 26));
+                if (_abilities.TestFlag(AbilityFlags.Boost)) into.Add(("boost", 29, 144, 2, 32, 42));
+                if (HostScoutDrone)
+                {
+                    into.Add(("droneburst", 227, 151, 2, 30, 34));
+                    into.Add(("dronelaser", 29, 151, 2, 30, 34));
+                }
             }
             if (GameState.Multiplayer)
             {

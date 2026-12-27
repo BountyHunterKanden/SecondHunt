@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Threading.Tasks;
 using MphRead;
 using MphRead.Entities;
@@ -81,8 +83,29 @@ namespace MphRecomp.Frontend
         // the first room of an area): the map shows nothing until it's in
         private static readonly Dictionary<string, Task<AreaMapModel?>> _loading = new(StringComparer.OrdinalIgnoreCase);
         private static float[] _buf = Array.Empty<float>();
+        // per row of _buf the samples painted, first to last (last < first = none): only those are cleared and resolved
+        private static int[] _rowFirst = Array.Empty<int>(), _rowLast = Array.Empty<int>();
+        private static Vector3[] _points = Array.Empty<Vector3>(); // a part's points in the view (DrawPart)
         private static readonly List<(Vector2 A, Vector2 B, Vector2 C, float Depth, Vector3 Colour, float Alpha)> _tris = new();
-        private static readonly Dictionary<(Vector2, Vector2), int> _edges = new();
+        private static readonly Dictionary<(Vector2, Vector2), int> _edges = new(new EdgeComparer());
+
+        // the default comparer's equality (float ==, so -0 is 0) with a cheaper hash
+        private sealed class EdgeComparer : IEqualityComparer<(Vector2 A, Vector2 B)>
+        {
+            public bool Equals((Vector2 A, Vector2 B) x, (Vector2 A, Vector2 B) y)
+                => x.A.X == y.A.X && x.A.Y == y.A.Y && x.B.X == y.B.X && x.B.Y == y.B.Y;
+
+            public int GetHashCode((Vector2 A, Vector2 B) e)
+            {
+                uint h = BitConverter.SingleToUInt32Bits(e.A.X + 0f);
+                h = (h ^ h >> 15) * 0x85EBCA6B + BitConverter.SingleToUInt32Bits(e.A.Y + 0f);
+                h = (h ^ h >> 15) * 0x85EBCA6B + BitConverter.SingleToUInt32Bits(e.B.X + 0f);
+                h = (h ^ h >> 15) * 0x85EBCA6B + BitConverter.SingleToUInt32Bits(e.B.Y + 0f);
+                h = (h ^ h >> 15) * 0xC2B2AE35;
+                return (int)(h ^ h >> 16);
+            }
+        }
+
         private static readonly List<(AreaMapModel.Part? Part, int Door, float Depth)> _draw = new();
         // a room's doors (entity type 3) from its entity file, by room name + boss layer
         private sealed record DoorInfo(Vector3 Position, Matrix3 Rot, int EntityId, uint Palette, bool Locked);
@@ -477,37 +500,27 @@ namespace MphRecomp.Frontend
         private static void PaintRooms(Room room, AreaMapModel.Part area, int size, ColorRgba[] pixels)
         {
             int n = size * Super;
-            if (_buf.Length != n * n * 4)
-            {
-                _buf = new float[n * n * 4];
-            }
-            else
-            {
-                Array.Clear(_buf);
-            }
+            Begin(n);
             Matrix4 view = _view;
             float k = _viewK = n / 2f / _viewHalf;
             float c = _viewC = n / 2f;
-            Vector2 Screen(Vector3 v) => new Vector2(c + v.X * k, c - v.Y * k);
             // what's shown, farthest first (PauseMap.Build3D's order): the room, and around it what the map knows
             _draw.Clear();
-            float DepthOf(AreaMapModel.Part p) => Vector3.TransformPosition(p.Centre, view).Z;
-            _draw.Add((room.Part, -1, DepthOf(room.Part)));
+            _draw.Add((room.Part, -1, Vector3.TransformPosition(room.Part.Centre, view).Z));
             foreach ((AreaMapModel.Part con, List<AreaMapModel.Part> sides) in room.Connectors)
             {
                 // the connector Samus is in always shows (Prime draws the area you're in); one past an unseen piece's door
                 // doesn't
-                if (con == area || sides.Count >= 2 && sides.All(r => r == room.Part || Visited(r))
-                    && !sides.Any(r => HiddenConnector(con, r, r == room.Part ? _current : null)))
+                if (con == area || Shows(con, sides, room.Part))
                 {
-                    _draw.Add((con, -1, DepthOf(con)));
+                    _draw.Add((con, -1, Vector3.TransformPosition(con.Centre, view).Z));
                 }
             }
             foreach (AreaMapModel.Part near in room.Near)
             {
                 if (Visited(near))
                 {
-                    _draw.Add((near, -1, DepthOf(near)));
+                    _draw.Add((near, -1, Vector3.TransformPosition(near.Centre, view).Z));
                 }
             }
             if (LoadDoor())
@@ -524,15 +537,64 @@ namespace MphRecomp.Frontend
                 if (part != null)
                 {
                     bool pieces = !part.IsConnector && CorridorMap.Of(part.Name).Length > 0;
-                    DrawPart(n, view, Screen, room.Model, part, pieces ? CorridorMap.PolyPieces(room.Model, part) : null,
+                    DrawPart(n, view, k, c, room.Model, part, pieces ? CorridorMap.PolyPieces(room.Model, part) : null,
                         pieces ? ShowPieces(part, part == room.Part ? _current : null) : null);
                 }
                 else
                 {
-                    DrawSmall(n, view, _door!, _doors[door].Pos, _doors[door].Rot, _doors[door].Colour, Screen);
+                    DrawSmall(n, view, _door!, _doors[door].Pos, _doors[door].Rot, _doors[door].Colour, k, c);
                 }
             }
             Resolve(n, size, pixels);
+        }
+
+        // a connector between two rooms or more, all of them known, none an unseen piece's
+        private static bool Shows(AreaMapModel.Part con, List<AreaMapModel.Part> sides, AreaMapModel.Part own)
+        {
+            if (sides.Count < 2)
+            {
+                return false;
+            }
+            foreach (AreaMapModel.Part side in sides)
+            {
+                if (side != own && !Visited(side))
+                {
+                    return false;
+                }
+            }
+            foreach (AreaMapModel.Part side in sides)
+            {
+                if (HiddenConnector(con, side, side == own ? _current : null))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static Vector2 Screen(Vector3 v, float k, float c) => new Vector2(c + v.X * k, c - v.Y * k);
+
+        // an empty picture, n x n samples
+        private static void Begin(int n)
+        {
+            if (_buf.Length != n * n * 4)
+            {
+                _buf = new float[n * n * 4];
+                _rowFirst = new int[n];
+                _rowLast = new int[n];
+            }
+            else
+            {
+                for (int y = 0; y < n; y++)
+                {
+                    if (_rowLast[y] >= _rowFirst[y])
+                    {
+                        Array.Clear(_buf, (y * n + _rowFirst[y]) * 4, (_rowLast[y] - _rowFirst[y] + 1) * 4);
+                    }
+                }
+            }
+            Array.Fill(_rowFirst, n);
+            Array.Fill(_rowLast, -1);
         }
 
         // the player marker alone, pointing up as it does over the map (the view's forward), filling the texture; share =
@@ -545,11 +607,11 @@ namespace MphRecomp.Frontend
                 return false;
             }
             int n = size * Super;
-            _buf = new float[n * n * 4];
+            Begin(n);
             Matrix4 view = ViewOf(Vector3.Zero, -Vector3.UnitZ);
             float k = n / 2f / (_markerRadius * MarkerMargin);
             float c = n / 2f;
-            DrawMarker(n, view, Vector3.Zero, -Vector3.UnitZ, 1, v => new Vector2(c + v.X * k, c - v.Y * k));
+            DrawMarker(n, view, Vector3.Zero, -Vector3.UnitZ, 1, k, c);
             Resolve(n, size, pixels);
             share = MarkerShare * MarkerMargin;
             return true;
@@ -558,9 +620,20 @@ namespace MphRecomp.Frontend
         // Super x Super down, premultiplied -> straight alpha
         private static void Resolve(int n, int size, ColorRgba[] pixels)
         {
+            Array.Clear(pixels, 0, size * size);
             for (int y = 0; y < size; y++)
             {
-                for (int x = 0; x < size; x++)
+                int first = n, last = -1;
+                for (int sy = 0; sy < Super; sy++)
+                {
+                    first = Math.Min(first, _rowFirst[y * Super + sy]);
+                    last = Math.Max(last, _rowLast[y * Super + sy]);
+                }
+                if (last < first)
+                {
+                    continue; // nothing painted on this row
+                }
+                for (int x = first / Super, x1 = last / Super; x <= x1; x++)
                 {
                     float r = 0, gr = 0, b = 0, a = 0;
                     for (int sy = 0; sy < Super; sy++)
@@ -583,12 +656,17 @@ namespace MphRecomp.Frontend
         }
 
         // one part in Prime's visited look: its surfaces far to near, then its outline (the edges one triangle owns)
-        private static void DrawPart(int n, Matrix4 view, Func<Vector3, Vector2> screen, AreaMapModel model, AreaMapModel.Part part,
+        private static void DrawPart(int n, Matrix4 view, float k, float c, AreaMapModel model, AreaMapModel.Part part,
             sbyte[]? polyPiece = null, bool[]? showPiece = null)
         {
             MapGeometry g = part.Nav;
-            var points = new Vector3[g.Points.Count];
-            for (int i = 0; i < points.Length; i++)
+            int count = g.Points.Count;
+            if (_points.Length < count)
+            {
+                _points = new Vector3[count];
+            }
+            Vector3[] points = _points;
+            for (int i = 0; i < count; i++)
             {
                 points[i] = Vector3.TransformPosition(g.Points[i], view);
             }
@@ -631,11 +709,11 @@ namespace MphRecomp.Frontend
                     depth += points[g.Indices[p.Start + i]].Z;
                 }
                 depth /= p.Count;
-                Vector2 sa = screen(a);
+                Vector2 sa = Screen(a, k, c);
                 for (int i = 1; i + 1 < p.Count; i++)
                 {
-                    Vector2 sb = screen(points[g.Indices[p.Start + i]]);
-                    Vector2 sc = screen(points[g.Indices[p.Start + i + 1]]);
+                    Vector2 sb = Screen(points[g.Indices[p.Start + i]], k, c);
+                    Vector2 sc = Screen(points[g.Indices[p.Start + i + 1]], k, c);
                     _tris.Add((sa, sb, sc, depth, colour, al));
                     if (front && !p.Top)
                     {
@@ -699,7 +777,7 @@ namespace MphRecomp.Frontend
             foreach (DoorInfo door in DoorsOf(part.Name, layer))
             {
                 Vector3 pos = door.Position + part.Origin;
-                if (_doors.Any(d => (d.Pos - pos).LengthSquared < 0.01f) || HiddenDoor(part.Name, door.EntityId))
+                if (HasDoorAt(pos) || HiddenDoor(part.Name, door.EntityId))
                 {
                     continue;
                 }
@@ -728,6 +806,18 @@ namespace MphRecomp.Frontend
                 }
                 _doors.Add((pos, door.Rot, colour));
             }
+        }
+
+        private static bool HasDoorAt(Vector3 pos)
+        {
+            foreach ((Vector3 Pos, Matrix3 Rot, Vector3 Colour) d in _doors)
+            {
+                if ((d.Pos - pos).LengthSquared < 0.01f)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // a door at a connector the map draws (PrimeMap.WalkedThrough: within 3 units of its bounds)
@@ -792,7 +882,7 @@ namespace MphRecomp.Frontend
 
         // a small MPH model (a door) as PauseMap.DrawSmall: the DS's winding, its light, one colour, opaque
         private static void DrawSmall(int n, Matrix4 view, PauseMap.SmallModel model, Vector3 pos, Matrix3 rot, Vector3 colour,
-            Func<Vector3, Vector2> screen)
+            float k, float c)
         {
             _tris.Clear();
             for (int t = 0; t + 2 < model.Corners.Count; t += 3)
@@ -811,7 +901,7 @@ namespace MphRecomp.Frontend
                     continue;
                 }
                 float lit = 0.8f + 0.2f * MathF.Abs(normal.Z);
-                _tris.Add((screen(a), screen(b), screen(d), (a.Z + b.Z + d.Z) / 3, colour * lit, 1));
+                _tris.Add((Screen(a, k, c), Screen(b, k, c), Screen(d, k, c), (a.Z + b.Z + d.Z) / 3, colour * lit, 1));
             }
             _tris.Sort((x, y) => x.Depth.CompareTo(y.Depth));
             foreach (var t in _tris)
@@ -842,7 +932,7 @@ namespace MphRecomp.Frontend
         }
 
         // the pause map's marker (PauseMap.DrawSmall: the DS's winding, its light, its own colours) at scale
-        private static void DrawMarker(int n, Matrix4 view, Vector3 at, Vector3 forward, float scale, Func<Vector3, Vector2> screen)
+        private static void DrawMarker(int n, Matrix4 view, Vector3 at, Vector3 forward, float scale, float k, float c)
         {
             if (!LoadMarker())
             {
@@ -866,7 +956,7 @@ namespace MphRecomp.Frontend
                     continue;
                 }
                 float lit = 0.8f + 0.2f * MathF.Abs(normal.Z);
-                _tris.Add((screen(a), screen(b), screen(d), (a.Z + b.Z + d.Z) / 3, _marker.Colours[t / 3] * lit, 1));
+                _tris.Add((Screen(a, k, c), Screen(b, k, c), Screen(d, k, c), (a.Z + b.Z + d.Z) / 3, _marker.Colours[t / 3] * lit, 1));
             }
             _tris.Sort((x, y) => x.Depth.CompareTo(y.Depth));
             foreach (var t in _tris)
@@ -875,22 +965,18 @@ namespace MphRecomp.Frontend
             }
         }
 
-        private static byte ToByte(float v) => (byte)MathF.Round(Math.Clamp(v, 0, 1) * 255);
+        // (byte)MathF.Round(Math.Clamp(v, 0, 1) * 255): added to 2^23 a float keeps no fraction (the same rounding, half to
+        // even) and its low byte is the number
+        private static byte ToByte(float v)
+        {
+            v = v < 0 ? 0 : v > 1 ? 1 : v;
+            return (byte)BitConverter.SingleToInt32Bits(v * 255 + 8388608f);
+        }
 
         private static void AddEdge(Vector2 a, Vector2 b)
         {
             (Vector2, Vector2) key = a.X < b.X || a.X == b.X && a.Y < b.Y ? (a, b) : (b, a);
-            _edges[key] = _edges.TryGetValue(key, out int count) ? count + 1 : 1;
-        }
-
-        private static void Blend(int n, int x, int y, Vector3 colour, float alpha)
-        {
-            int i = (y * n + x) * 4;
-            float keep = 1 - alpha;
-            _buf[i] = colour.X * alpha + _buf[i] * keep;
-            _buf[i + 1] = colour.Y * alpha + _buf[i + 1] * keep;
-            _buf[i + 2] = colour.Z * alpha + _buf[i + 2] * keep;
-            _buf[i + 3] = alpha + _buf[i + 3] * keep;
+            CollectionsMarshal.GetValueRefOrAddDefault(_edges, key, out _)++;
         }
 
         // a triangle by scanline spans: per row of sample centres, the x range all three edge functions keep >= 0
@@ -902,6 +988,9 @@ namespace MphRecomp.Frontend
                 return;
             }
             float sign = MathF.Sign(area);
+            float keep = 1 - alpha;
+            float red = colour.X * alpha, green = colour.Y * alpha, blue = colour.Z * alpha;
+            Vector128<float> over = Vector128.Create(red, green, blue, alpha), under = Vector128.Create(keep);
             int y0 = Math.Max(0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))));
             int y1 = Math.Min(n - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y))));
             for (int y = y0; y <= y1; y++)
@@ -915,9 +1004,27 @@ namespace MphRecomp.Frontend
                 }
                 int x0 = Math.Max(0, (int)MathF.Ceiling(lo - 0.5f));
                 int x1 = Math.Min(n - 1, (int)MathF.Floor(hi - 0.5f));
-                for (int x = x0; x <= x1; x++)
+                if (x1 < x0)
                 {
-                    Blend(n, x, y, colour, alpha);
+                    continue;
+                }
+                if (x0 < _rowFirst[y]) _rowFirst[y] = x0;
+                if (x1 > _rowLast[y]) _rowLast[y] = x1;
+                Span<float> row = _buf.AsSpan((y * n + x0) * 4, (x1 - x0 + 1) * 4);
+                if (Vector128.IsHardwareAccelerated)
+                {
+                    foreach (ref Vector128<float> sample in MemoryMarshal.Cast<float, Vector128<float>>(row))
+                    {
+                        sample = over + sample * under;
+                    }
+                    continue;
+                }
+                for (int i = 0; i + 3 < row.Length; i += 4) // 32-bit ARM
+                {
+                    row[i] = red + row[i] * keep;
+                    row[i + 1] = green + row[i + 1] * keep;
+                    row[i + 2] = blue + row[i + 2] * keep;
+                    row[i + 3] = alpha + row[i + 3] * keep;
                 }
             }
         }
@@ -952,8 +1059,8 @@ namespace MphRecomp.Frontend
             {
                 return;
             }
-            Vector2 side = new Vector2(-d.Y, d.X).Normalized() * (width / 2);
             Vector2 along = d.Normalized() * (width / 2); // square caps, so joined edges meet without gaps
+            Vector2 side = new Vector2(-along.Y, along.X);
             Vector2 p0 = a - along - side, p1 = b + along - side, p2 = b + along + side, p3 = a - along + side;
             FillTriangle(n, p0, p1, p2, colour, alpha);
             FillTriangle(n, p0, p2, p3, colour, alpha);

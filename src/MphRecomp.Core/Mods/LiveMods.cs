@@ -339,6 +339,11 @@ namespace MphRecomp.Mods
         {
             var manager = new ModManager();
             manager.Discover(modsDir);
+            return Arrange(manager, settings);
+        }
+
+        internal static ModManager Arrange(ModManager manager, RecompSettings settings)
+        {
             manager.SetOrder(settings.ModOrder);
             foreach (string id in settings.DisabledMods) manager.SetEnabled(id, false);
             return manager;

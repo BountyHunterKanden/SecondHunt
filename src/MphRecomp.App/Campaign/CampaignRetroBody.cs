@@ -8,6 +8,7 @@ using MphRead;
 using MphRead.Entities;
 using MphRecomp.Anim;
 using MphRecomp.Assets;
+using MphRecomp.Arenas;
 using MphRecomp.Campaign;
 using MphRecomp.Render;
 using OpenTK.Mathematics;
@@ -25,6 +26,7 @@ internal sealed partial class CampaignRetroBody
 {
     const string Tag = "MPHCampaign";
     const float Dt = 1f / 60f; // one MphRead step
+    static readonly float[] s_scroll = new float[72]; // the scrolling texture matrices of the draw at hand (GL thread)
 
     public readonly string Id;
     public readonly NativeBody Body;
@@ -37,6 +39,7 @@ internal sealed partial class CampaignRetroBody
     {
         public int Material, Start, Count, Pass; // pass: 0 opaque, 1 blended, 2 additive
         public int Spec = -1, Prog;
+        public int SeatSpec = -1, SeatProg; // ... in its seat's team / copy colours (GunPrograms.SeatTintFrag); 0 = the interpreter
         // a Brawl body's own pixel-engine state (her layered hair: back faces culled, blended shells still writing
         // depth); the Retro bodies draw their opaque parts unculled, blended parts culled as their material says, without depth
         public int Cull;            // GX cull mode: 0 none, 1 front, 2 back, 3 all
@@ -58,6 +61,7 @@ internal sealed partial class CampaignRetroBody
     static readonly string[] OverchargedSkin = { "0aa4aed0", "76c58b0b" };
     static readonly string[] OverchargedPhazon = { "6294e431", "50c52d95" };
     bool _warm;
+    readonly ArenaGxSpec.SeatLook _seatLook; // whose team and copy colours it takes: which programs its materials get for them
     bool _drone;                    // the Prime drone (Alpha): seat tints colour only its metal
 
     readonly List<Batch> _batches = new();
@@ -67,7 +71,7 @@ internal sealed partial class CampaignRetroBody
     readonly List<string> _specSrc = new();
     int[] _specProg = Array.Empty<int>();
     int _prog, _depthProg, _vao, _vbo, _cur, _step;
-    bool _glReady, _fadeOk, _interpOnly;
+    bool _glReady, _fadeOk, _interpOnly, _seatOnly;
     Vector4 _tint;
     static readonly Vector4 DamageTint = new(1f, 0.28f, 0.22f, 1f);
     // the seat being drawn's team / duplicate tint (LookAlikes.BodyTint; w = 0 none), set by MatchSkins around each draw:
@@ -80,7 +84,7 @@ internal sealed partial class CampaignRetroBody
     // recomp: the seat's fitted ice while it's frozen (SuitIce.cs; set by MatchSkins around its body's draw, null = none)
     public IceLook? Ice { get; set; }
     public float[] DdMtx { get; } = new float[9];
-    readonly Dictionary<(int, string), int> _u = new();
+    readonly UniformNames _u = new(); // (Gl/UniformNames.cs)
     readonly Dictionary<string, int> _texIds = new();
     readonly float[] _mvp16 = new float[16], _m16 = new float[16], _viewRot = new float[9], _pal = new float[32 * 16];
 
@@ -102,19 +106,74 @@ internal sealed partial class CampaignRetroBody
 
     // a worker thread: the body, its clip map, its batches and programs (CPU side) and every texture's pixels; null when
     // it isn't there or isn't a body this app knows the clips of
-    public static CampaignRetroBody? TryLoad(string bodiesRoot, string id)
+    // (keep: a match's load, kept for the next match; the menus' import pictures pass false)
+    public static CampaignRetroBody? TryLoad(string bodiesRoot, string id, bool keep = true)
     {
         string dir = DirOf(bodiesRoot, id);
         if (!Imported(bodiesRoot, id)) return null;
-        return Load(dir, id, null);
+        if (!keep) return Load(dir, id, null);
+        // the last match's, if its folder is unchanged (RetroBodyKeep.cs: owner 12-19, START hitched with six HD seats)
+        string stamp = RetroBodyKeep.Stamp(dir);
+        if (RetroBodyKeep.Take(dir, stamp) is CampaignRetroBody kept) return kept;
+        CampaignRetroBody? b = Load(dir, id, null);
+        if (b != null) b.KeepStamp = stamp;
+        return b;
+    }
+
+    // -------- kept across matches (RetroBodyKeep.cs) --------
+
+    // set when the body may be kept for the next match: its pixels and vertices then stay after the GL upload
+    public string? KeepStamp { get; private set; }
+    public string KeepDir => _dir;
+    public bool HasCpuCopy => _verts != null;
+    public long KeptBytes
+    {
+        get
+        {
+            long n = (_verts?.Length ?? 0) * 4L;
+            foreach ((int[] px, _, _) in _pixels.Values) n += px.Length * 4L;
+            return n;
+        }
+    }
+
+    // a worker, before the next match uses it: the last match's seat clocks and poses dropped, its GL objects made again
+    // in the new context (the pixels and vertices are still here)
+    public void ReuseInNewMatch()
+    {
+        _anims.Clear();
+        _altPose = null;
+        _still = null;
+        SeatTint = SeatTint2 = Vector4.Zero;
+        DdTex = 0;
+        Ice = null;
+        ResetGl();
     }
 
     // a body the app ships (Core TrooperStandin: Limoki's no-import Trooper, written to a cache folder), not an import;
     // repaint: each texture's pixels as loaded (its name, RGBA) -> what's drawn
     public static CampaignRetroBody? TryLoadShipped(string dir, string id, Func<string, int[], int[]>? repaint) =>
-        NativeBody.Exists(dir) ? Load(dir, id, repaint) : null;
+        NativeBody.Exists(dir) ? Load(dir, id, repaint, true) : null;
 
-    static CampaignRetroBody? Load(string dir, string id, Func<string, int[], int[]>? repaint)
+    // an HD Brawl hunter's trophy in its own pose, for his still pictures (Core HdTrophyPose); null: draw his body instead
+    public static CampaignRetroBody? TryLoadTrophyPose(string dir, string id, string skin)
+    {
+        try
+        {
+            if (HdTrophyPose.Load(dir, skin) is not { } pose) return null;
+            string file = Path.Combine(dir, "body.brres");
+            List<GxMaterial> all = Mdl0Gx.Read(file);
+            var mats = new List<GxMaterial>();
+            foreach (string name in pose.Materials) mats.Add(Mdl0Gx.Find(file, all, name) ?? throw new InvalidDataException($"body.brres has no material {name}"));
+            return new CampaignRetroBody(id, dir, pose.Body, pose.Clips, null, true, mats);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(Tag, $"body {id}: no trophy pose ({ex.Message}), his standing body instead");
+            return null;
+        }
+    }
+
+    static CampaignRetroBody? Load(string dir, string id, Func<string, int[], int[]>? repaint, bool shipped = false)
     {
         long t0 = Stopwatch.GetTimestamp();
         try
@@ -126,7 +185,7 @@ internal sealed partial class CampaignRetroBody
                 Log.Warn(Tag, $"body {id}: no clip map for its clips -- the HD suit or MphRead's own model instead");
                 return null;
             }
-            var b = new CampaignRetroBody(id, dir, body, clips, repaint);
+            var b = new CampaignRetroBody(id, dir, body, clips, repaint, shipped);
             Log.Info(Tag, $"body {id}: {body.Data.BoneCount} bones, {body.Data.Materials.Length} materials, {body.Data.Anims.Count} clips, "
                 + $"height {body.Height:0.00} (scale {body.Scale:0.000}), {b._texNames.Count} textures; loaded in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
             return b;
@@ -154,14 +213,16 @@ internal sealed partial class CampaignRetroBody
         p.Reg[10] = rgb[2];
     }
 
-    CampaignRetroBody(string id, string dir, NativeBody body, BodyClips clips, Func<string, int[], int[]>? repaint = null)
+    CampaignRetroBody(string id, string dir, NativeBody body, BodyClips clips, Func<string, int[], int[]>? repaint = null, bool shipped = false,
+        List<GxMaterial>? materials = null)
     {
         Id = id;
+        _seatLook = GunPrograms.SeatLookOf(id, shipped);
         _repaint = repaint;
         _dir = dir;
         Body = body;
         Clips = clips;
-        List<GxMaterial> mats = Materials(dir, body.Data.Materials.Length);
+        List<GxMaterial> mats = materials ?? Materials(dir, body.Data.Materials.Length);
         bool brawl = body.Game == "ssbb";
         int total = 0, at = 0;
         foreach (HdGun.Material m in body.Data.Materials) total += m.Vertices.Length;
@@ -180,7 +241,8 @@ internal sealed partial class CampaignRetroBody
                 Cull = brawl || gx.Additive || gx.BlendEnable ? gx.CullMode & 3 : 0, BlendDepth = brawl && gx.DepthWrite,
                 Decal = !brawl && (gx.Additive || gx.BlendEnable) && !gx.DepthWrite,
             };
-            GameRegister1(id, batch.P);
+            GameRegister1(id.StartsWith("picture:", StringComparison.Ordinal) && id.EndsWith(Path.GetFileName(dir), StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(dir) : id, batch.P); // (a Trooper's still picture too)
             at += mat.Vertices.Length;
             string? src = GunPrograms.SuitFrag(batch.P);
             if (src != null)
@@ -192,7 +254,8 @@ internal sealed partial class CampaignRetroBody
                     _specSrc.Add(src);
                 }
             }
-            _batches.Add(batch);
+            // (made with the others at load: a seat's colour is only known in the match, and a link there is a hitch)
+            // (Overcharged Dark Samus: her skin and phazon only, the rest keeps its own program: KeepColour)
             if (id.Equals("MP2DarkSamusFinal", StringComparison.OrdinalIgnoreCase))
             {
                 _warm = true;
@@ -202,6 +265,18 @@ internal sealed partial class CampaignRetroBody
                     else if (Array.IndexOf(OverchargedSkin, batch.P.Units[u]?.Name ?? "") >= 0) skin = true;
                 batch.KeepColour = !skin && !batch.Phazon;
             }
+            ArenaGxSpec.SeatLook look = batch.KeepColour ? ArenaGxSpec.SeatLook.None
+                : _warm ? batch.Phazon ? ArenaGxSpec.SeatLook.WarmPhazon : ArenaGxSpec.SeatLook.WarmSkin : _seatLook;
+            if (look != ArenaGxSpec.SeatLook.None && GunPrograms.SeatTintFrag(batch.P, look) is string seat)
+            {
+                batch.SeatSpec = _specSrc.IndexOf(seat);
+                if (batch.SeatSpec < 0)
+                {
+                    batch.SeatSpec = _specSrc.Count;
+                    _specSrc.Add(seat);
+                }
+            }
+            _batches.Add(batch);
             if (id.Equals("MP1AlphaDrone", StringComparison.OrdinalIgnoreCase))
                 _drone = true;
             for (int u = 0; u < 8; u++)
@@ -228,7 +303,7 @@ internal sealed partial class CampaignRetroBody
             if (t.Length < 3 || t[0] != "material" || !int.TryParse(t[1], out int i) || i < 0 || i >= count) continue;
             string file = t.Length >= 4 ? t[3] : "body.brres";
             if (!files.TryGetValue(file, out List<GxMaterial>? mats)) files[file] = mats = Mdl0Gx.Read(Path.Combine(dir, file));
-            res[i] = mats.Find(m => m.Name == t[2]) ?? throw new InvalidDataException($"{file} has no material {t[2]}");
+            res[i] = Mdl0Gx.Find(Path.Combine(dir, file), mats, t[2]) ?? throw new InvalidDataException($"{file} has no material {t[2]}");
         }
         for (int i = 0; i < count; i++) if (res[i] == null) throw new InvalidDataException($"body.cfg names no material {i}");
         return new List<GxMaterial>(res);
@@ -425,6 +500,8 @@ internal sealed partial class CampaignRetroBody
     // -------- GL --------
 
     // a few GL steps this frame, for about budgetMs (at least one); true once the body is ready to draw
+    public bool GlReady => _glReady;
+
     public bool Warm(double budgetMs)
     {
         if (_glReady) return true;
@@ -511,9 +588,13 @@ internal sealed partial class CampaignRetroBody
                 for (int u = 0; u < 8; u++) b.Tex[u] = _texIds[b.P.Units[u]?.Name ?? ""];
                 int own = b.Spec >= 0 ? _specProg[b.Spec] : 0;
                 b.Prog = own != 0 ? own : _prog;
+                b.SeatProg = b.SeatSpec >= 0 ? _specProg[b.SeatSpec] : 0;
             }
-            _pixels.Clear();
-            _verts = null;
+            if (KeepStamp == null) // (a body kept for the next match keeps them: RetroBodyKeep.cs)
+            {
+                _pixels.Clear();
+                _verts = null;
+            }
             _fadeOk = GLES30.GlGetUniformLocation(_prog, "uFade") >= 0;
             _glReady = true;
             int own2 = 0;
@@ -554,12 +635,14 @@ internal sealed partial class CampaignRetroBody
         Draw(a, null, Body.ModelMatrix(hunter, t.HostBodyPosition, t.FacingVector, Clips.Lift), view, proj, pass, t.Owner.CurAlpha, flash); // cloaks with its owner
     }
 
-    void Draw(NativeBodyAnimator a, PlayerEntity? who, Matrix4 model, Matrix4 view, Matrix4 proj, SuitPass pass, float alpha, bool flash)
+    // a null: Body.World is already posed (the HD Stinglarva's segments: CampaignRetroBody.HdAlt.cs)
+    void Draw(NativeBodyAnimator? a, PlayerEntity? who, Matrix4 model, Matrix4 view, Matrix4 proj, SuitPass pass, float alpha, bool flash)
     {
         if (alpha <= 0f || Failed || !Warm(1000)) return;
         try
         {
             _interpOnly = flash || SeatTint.W > 0 || DdTex != 0;
+            _seatOnly = !flash && DdTex == 0 && GunPrograms.SeatTintFits(_seatLook, SeatTint.W, SeatTint2.W);
             _tint = flash ? DamageTint : SeatTint;
             bool rebuild = pass == SuitPass.DepthRebuild;
             int p = rebuild ? 0 : (int)pass;
@@ -571,8 +654,9 @@ internal sealed partial class CampaignRetroBody
             if (RagdollPose(who) is SuitRagdoll fit) model = fit.Model; // dead: the ragdoll's pose where it fell from
             else
             {
-                if (!a.Pose(who)) return;
-                if (who != null && a.GrappleArm(who, model) is Vector3 hand) who.HostGrappleHand = hand; // the Echoes grapple's arm
+                if (a != null && !a.Pose(who)) return;
+                if (a != null && who != null && LegsToTurret?.Invoke(who) == true) LegsAway(); // the Halfturret morph: his legs are the turret's (CampaignRetroBody.HdTurret.cs)
+                if (a != null && who != null && a.GrappleArm(who, model) is Vector3 hand) who.HostGrappleHand = hand; // the Echoes grapple's arm
             }
             Begin(view, proj, model);
             double s = Environment.TickCount64 / 1000.0;
@@ -586,7 +670,7 @@ internal sealed partial class CampaignRetroBody
                 else
                 {
                     // pass 4: the alpha-tested parts' depth through their colour programs (the caller masks colour)
-                    foreach (Batch b in _batches) if (b.Pass == 0 && !b.DepthFirst) Emit(b, 1f, s);
+                    foreach (Batch b in _batches) if (b.Pass == 0 && !b.DepthFirst && !Fading(b)) Emit(b, 1f, s);
                 }
             }
             else if (own) DrawPass(p, fade ? alpha : 1f, s);
@@ -606,7 +690,7 @@ internal sealed partial class CampaignRetroBody
         }
         finally
         {
-            _interpOnly = false;
+            _interpOnly = _seatOnly = false;
             _tint = Vector4.Zero;
             GLES30.GlDisable(0x0B44); // GL_CULL_FACE: as Begin left it
             GLES30.GlActiveTexture(GLES30.GlTexture0);
@@ -616,16 +700,50 @@ internal sealed partial class CampaignRetroBody
 
     bool Has(int pass)
     {
-        foreach (Batch b in _batches) if (b.Pass == pass) return true;
+        foreach (Batch b in _batches) if (Fading(b) ? pass == 1 : b.Pass == pass) return true;
         return false;
     }
+
+    // an opaque part an HD alt form is fading (MaterialFade below 1: the HD Stinglarva's tail leaving as the bomb and fading back,
+    // the DS tail_mat's TailOut / TailIn;): drawn in the blended pass, depth then colour at its alpha, and kept out of
+    // the opaque pass and its depth (at 0 it would still hide what's behind it)
+    bool Fading(Batch b) => b.Pass == 0 && MaterialFade is { } mf && b.Material < mf.Length && mf[b.Material] < 1f;
 
     void DrawPass(int pass, float fade, double seconds, bool lequal = false)
     {
         foreach (Batch b in _batches)
         {
-            if (b.Pass != pass) continue;
-            Emit(b, fade, seconds, lequal && b.DepthFirst);
+            bool fading = Fading(b);
+            if (fading ? pass != 1 : b.Pass != pass) continue;
+            float f = MaterialFade is { } mf && b.Material < mf.Length ? fade * mf[b.Material] : fade; // (the HD alt forms' animated parts: CampaignRetroBody.HdAlt.cs)
+            if (f <= 0f) continue;
+            if (fading) EmitFading(b, f, seconds);
+            else Emit(b, f, seconds, lequal && b.DepthFirst);
+        }
+    }
+
+    // Fading's part at f: its own depth (colour masked, through its colour program and alpha test), then its colour blended where
+    // that depth is (DrawFaded's method for one part)
+    void EmitFading(Batch b, float f, double seconds)
+    {
+        GLES30.GlColorMask(false, false, false, false);
+        Emit(b, 1f, seconds);
+        GLES30.GlColorMask(true, true, true, true);
+        Material(b, f, seconds);
+        GLES30.GlEnable(GLES30.GlBlend);
+        GLES30.GlBlendFunc(GLES30.GlSrcAlpha, GLES30.GlOneMinusSrcAlpha);
+        GLES30.GlDepthMask(false);
+        GLES30.GlDepthFunc(GLES30.GlLequal);
+        if (b.Decal)
+        {
+            GLES30.GlEnable(GLES30.GlPolygonOffsetFill);
+            GLES30.GlPolygonOffset(-1f, -1f);
+        }
+        GLES30.GlDrawArrays(GLES30.GlTriangles, b.Start, b.Count);
+        if (b.Decal)
+        {
+            GLES30.GlPolygonOffset(0f, 0f);
+            GLES30.GlDisable(GLES30.GlPolygonOffsetFill);
         }
     }
 
@@ -633,7 +751,7 @@ internal sealed partial class CampaignRetroBody
     {
         foreach (Batch b in _batches)
         {
-            if (!b.DepthFirst) continue;
+            if (!b.DepthFirst || Fading(b)) continue;
             Use(_depthProg);
             Palette(_depthProg, b);
             GLES30.GlDisable(GLES30.GlBlend);
@@ -657,7 +775,7 @@ internal sealed partial class CampaignRetroBody
         GLES30.GlDepthMask(true);
         foreach (Batch b in _batches)
         {
-            if (b.Pass != 0 || _depthProg != 0 && b.DepthFirst) continue;
+            if (b.Pass != 0 || _depthProg != 0 && b.DepthFirst || Fading(b)) continue; // (Fading's parts: DrawPass(1))
             Material(b, 1f, seconds);
             GLES30.GlDepthFunc(DepthFunc(b.P.DepthFunc));
             GLES30.GlDrawArrays(GLES30.GlTriangles, b.Start, b.Count);
@@ -667,7 +785,7 @@ internal sealed partial class CampaignRetroBody
         GLES30.GlDepthFunc(GLES30.GlLequal);
         foreach (Batch b in _batches)
         {
-            if (b.Pass != 0) continue;
+            if (b.Pass != 0 || Fading(b)) continue;
             Material(b, alpha, seconds);
             GLES30.GlDrawArrays(GLES30.GlTriangles, b.Start, b.Count);
         }
@@ -711,7 +829,7 @@ internal sealed partial class CampaignRetroBody
         }
     }
 
-    int U(int prog, string n) => _u.TryGetValue((prog, n), out int l) ? l : _u[(prog, n)] = GLES30.GlGetUniformLocation(prog, n);
+    int U(int prog, string n) => _u.Get(prog, n);
 
     static void Put(float[] dst, Matrix4 m)
     {
@@ -752,6 +870,7 @@ internal sealed partial class CampaignRetroBody
         GlUniforms.Uniform3fv(U(prog, "uLightSpecK"), 4, LightSpecK, 0);
         GLES30.GlUniform1f(U(prog, "uExposure"), 1f);
         GLES30.GlUniform1i(U(prog, "uRawEnvNormal"), 0);
+        BodyRoomLight.Use(_u, prog);
         GLES30.GlUniform4f(U(prog, "uTint"), _tint.X, _tint.Y, _tint.Z, _tint.W);
         GLES30.GlUniform4f(U(prog, "uTint2"), SeatTint2.X, SeatTint2.Y, SeatTint2.Z, SeatTint2.W);
         GLES30.GlUniform1i(U(prog, "uDD"), DdTex != 0 ? 1 : 0);
@@ -773,7 +892,7 @@ internal sealed partial class CampaignRetroBody
     void Material(Batch b, float fade, double seconds)
     {
         GxShader.Params P = b.P;
-        int prog = _interpOnly ? _prog : b.Prog;
+        int prog = _seatOnly && b.KeepColour ? b.Prog : _seatOnly && b.SeatProg != 0 ? b.SeatProg : _interpOnly ? _prog : b.Prog;
         Use(prog);
         Palette(prog, b);
         if (prog == _prog)
@@ -797,8 +916,9 @@ internal sealed partial class CampaignRetroBody
         GlUniforms.Uniform2iv(U(prog, "uAttn"), 2, P.Attn, 0);
         GlUniforms.Uniform4fv(U(prog, "uChanMat"), 2, P.ChanMat, 0); GlUniforms.Uniform4fv(U(prog, "uChanAmb"), 2, P.ChanAmb, 0);
         GlUniforms.Uniform1iv(U(prog, "uTgMode"), 8, P.TgMode, 0);
-        GlUniforms.UniformMatrix3fv(U(prog, "uTexMtx"), 8, false, P.Scrolls ? GxShader.ScrolledTexMtx(b.Gx, P, seconds) : P.TexMtx, 0);
+        GlUniforms.UniformMatrix3fv(U(prog, "uTexMtx"), 8, false, P.Scrolls ? GxShader.ScrolledTexMtx(b.Gx, P, seconds, s_scroll) : P.TexMtx, 0);
         GLES30.GlUniform1f(U(prog, "uFade"), fade);
+        BodyRoomLight.Material(_u, prog, P, DdTex != 0 || _tint.W > 0.5f && _tint.W < 1.5f); // (w 1: the damage flash; double damage keeps its own purple)
         for (int u = 0; u < 8; u++)
         {
             GLES30.GlActiveTexture(GLES30.GlTexture0 + u);

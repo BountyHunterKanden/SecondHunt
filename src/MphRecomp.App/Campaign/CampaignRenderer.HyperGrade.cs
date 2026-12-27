@@ -41,7 +41,7 @@ internal sealed partial class CampaignRenderer
     {
         _hgOn = _hgTrack = false;
         if (pass != SuitPass.Additive || _host == null || scene != _host.Scene || HyperHidden("grade")) return false;
-        bool any = _hbBolts.Count > 0 || _hbDying.Count > 0;
+        bool any = _hbBolts.Count > 0 || _hbDying.Count > 0 || _hoHits.Count > 0;
         foreach (DroneFxLive fx in _fxLive)
         {
             if (any) break;

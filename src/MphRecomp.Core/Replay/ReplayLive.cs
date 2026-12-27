@@ -124,7 +124,7 @@ namespace MphRecomp.Replay
                         if (_head == null)
                         {
                             var ms = new MemoryStream();
-                            ms.WriteByte(ReplayFeed.StepBytes);
+                            ms.WriteByte((byte)ReplayFeed.StepBytes);
                             _file.Write(ms);
                             _head = ms.ToArray();
                             _headSteps = n;

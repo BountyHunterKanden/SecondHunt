@@ -26,6 +26,10 @@ namespace MphRecomp.Online
 
         // the device's list: set once by the menus (the profile folder), the match overlay and Voice read it
         public static PlayerMutes Current { get; private set; } = new(null);
+        // after the file is written (the game sets it: CLOUD SAVE, Profile/CloudSync.cs)
+        // the lock the game's CLOUD SAVE reads synced files under (ProfilePack.FileGate is this object)
+        public static readonly object WriteGate = new();
+        public static Action? MutesSaved { get; set; }
 
         // fired (on the calling thread) after a change
         public event Action? Changed;
@@ -70,6 +74,19 @@ namespace MphRecomp.Online
                 Console.Error.WriteLine($"online: {path}: {ex.Message}");
             }
             return mutes;
+        }
+
+        // the file again (a profile import or a cloud sync added to it)
+        public void Reload()
+        {
+            if (_dir == null) return;
+            PlayerMutes read = Load(_dir);
+            lock (_lock)
+            {
+                _entries.Clear();
+                foreach (var kv in read._entries) _entries[kv.Key] = kv.Value;
+            }
+            Changed?.Invoke();
         }
 
         public bool Chat(string code)
@@ -133,7 +150,8 @@ namespace MphRecomp.Online
             try
             {
                 Directory.CreateDirectory(_dir);
-                File.WriteAllText(Path.Combine(_dir, FileName), JsonSerializer.Serialize(_entries));
+                lock (WriteGate) File.WriteAllText(Path.Combine(_dir, FileName), JsonSerializer.Serialize(_entries)); // (CLOUD SAVE's worker never reads half a file)
+                MutesSaved?.Invoke(); // (CLOUD SAVE: they go up now; a hook, because the server compiles this folder without the game)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

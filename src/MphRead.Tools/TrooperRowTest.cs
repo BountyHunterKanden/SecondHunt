@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using MphRecomp.Campaign;
 using MphRecomp.Config;
@@ -8,12 +9,14 @@ using MphRecomp.Frontend;
 
 namespace MphRead
 {
-    // -trooperrow <data dir with hd/>: SECOND HUNT SETTINGS' CAMPAIGN TROOPER TYPE row (owner 2026-10-28). With the Troopers
-    // imported it steps through them (POWER, ICE, WAVE, PLASMA) and saves TrooperSkin; it shows only once the campaign's
-    // hunters are unlocked and a save plays the Trooper, and never with no hd/ folder.
+    // -trooperrow: SECOND HUNT SETTINGS' CAMPAIGN TROOPER TYPE row (owner 2026-10-28). It steps through the Troopers
+    // (Characters.Skins: the imported ones, then the ones not imported as their stand-ins (owner 2026-10-27), then the
+    // low-poly ones (owner 2026-12-05)) and saves TrooperSkin; it shows only once the campaign's hunters are unlocked and a
+    // save plays the Trooper, and never with no hd/ folder. Makes its own data folder (hd/ with POWER, WAVE and PLASMA as
+    // stand-in .dae files, ICE not imported), so it needs no import.
     internal static partial class CampaignSim
     {
-        public static void TrooperRow(string[] args)
+        public static void TrooperRow()
         {
             int pass = 0, fail = 0;
             void Check(string name, bool ok)
@@ -34,11 +37,16 @@ namespace MphRead
             void Step(object row, int s) => ((Action<int>)row.GetType().GetField("Step")!.GetValue(row)!)(s);
 
             if (!ToolPaths.UseDesktopExtraction()) return; // (a campaign save's story reads the ROM's scan strings)
-            string settingsPath = Path.Combine(args[1], "trooperrow_test_settings.json");
             string empty = Path.Combine(Path.GetTempPath(), "mph_trooperrow_" + Environment.ProcessId);
+            string data = Path.Combine(empty, "data"), settingsPath = Path.Combine(data, "s.json");
             string savesDir = Path.Combine(empty, "saves");
             try
             {
+                foreach (string id in new[] { "MP1PowerTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper" })
+                {
+                    Directory.CreateDirectory(Path.Combine(data, "hd", id));
+                    File.WriteAllText(Path.Combine(data, "hd", id, id + ".dae"), "");
+                }
                 Directory.CreateDirectory(savesDir);
                 var saves = new CampaignSaves(savesDir);
                 var settings = new RecompSettings();
@@ -57,18 +65,18 @@ namespace MphRead
                 Check("unlocked with a Trooper file: the row is there", row != null);
                 if (row != null)
                 {
+                    string[] order = { "POWER", "WAVE", "PLASMA", "ICE", "LOW-POLY POWER", "LOW-POLY ICE", "LOW-POLY WAVE", "LOW-POLY PLASMA", "POWER" };
                     var seen = new System.Collections.Generic.List<string>();
-                    for (int i = 0; i < 5; i++)
+                    for (int i = 0; i < order.Length; i++)
                     {
-                        seen.Add($"{Value(row)} ({settings.TrooperSkin})");
+                        seen.Add(Value(row));
                         Step(row, 1);
                     }
                     Console.WriteLine("  steps: " + String.Join(" -> ", seen));
-                    Check("POWER first, then ICE, WAVE, PLASMA and back to POWER", seen[0].StartsWith("POWER") && seen[1].StartsWith("ICE")
-                        && seen[2].StartsWith("WAVE") && seen[3].StartsWith("PLASMA") && seen[4].StartsWith("POWER"));
+                    Check("the imported ones, then ICE (not imported), the low-poly ones and back to POWER", seen.SequenceEqual(order));
                     settings.TrooperSkin = "MP1PowerTrooper";
                     Step(row, -1);
-                    Check("left from POWER wraps to PLASMA", settings.TrooperSkin == "MP1PlasmaTrooper");
+                    Check("left from POWER wraps to LOW-POLY PLASMA", settings.TrooperSkin == "MP1LowPolyPlasmaTrooper");
                     settings.TrooperSkin = "MP1WaveTrooper";
                     settings.Save(settingsPath);
                     Check("TrooperSkin saves and loads", RecompSettings.Load(settingsPath).TrooperSkin == "MP1WaveTrooper");
@@ -89,7 +97,6 @@ namespace MphRead
             }
             finally
             {
-                try { File.Delete(settingsPath); File.Delete(settingsPath + ".bak"); } catch { }
                 try { Directory.Delete(empty, recursive: true); } catch { }
             }
             Console.WriteLine($"  {pass}/{pass + fail} passed");

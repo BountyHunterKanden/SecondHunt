@@ -15,13 +15,17 @@ namespace MphRecomp.Import.Brawl
     // (1-3); unused slots are 0.
     public sealed record BrawlVertexArray(string Name, int Number, int Components, IReadOnlyList<Vector3> Values);
 
-    // One vertex of a triangle: indices into the object's position, normal and texture set 0 arrays (-1 when absent).
-    public readonly record struct BrawlMeshVertex(int Position, int Normal, int Tex0);
+    // A decoded vertex colour array: each entry RGBA, 0-1 (3-component types: alpha 1).
+    public sealed record BrawlColourArray(string Name, int Number, IReadOnlyList<Vector4> Values);
+
+    // One vertex of a triangle: indices into the object's position, normal, texture set 0 and colour 0 arrays (-1 when
+    // absent).
+    public readonly record struct BrawlMeshVertex(int Position, int Normal, int Tex0, int Colour = -1);
 
     // An object: Node = the node number of the bone it hangs on (-1 = weighted to several), array fields = the array
     // numbers it uses (-1 = none). Triangles in the hardware's vertex order (spec 6.4).
     public sealed record BrawlMeshObject(string Name, int Number, int Node, int PositionArray, int NormalArray, int Tex0Array,
-        IReadOnlyList<(BrawlMeshVertex A, BrawlMeshVertex B, BrawlMeshVertex C)> Triangles);
+        IReadOnlyList<(BrawlMeshVertex A, BrawlMeshVertex B, BrawlMeshVertex C)> Triangles, int ColourArray = -1);
 
     // A draw step: draw object number Object with the named material on bone number Bone (the bone's +0x0C number).
     // SeeThrough = from DrawXlu (the see-through pass), otherwise DrawOpa (opaque).
@@ -32,13 +36,14 @@ namespace MphRecomp.Import.Brawl
     // Clean-room from docs/cleanroom/E_brawl_effects_spec.md (section 6).
     public sealed class BrawlMesh
     {
-        const int SecDraw = 0, SecBones = 1, SecPositions = 2, SecNormals = 3, SecTexCoords = 5, SecMaterials = 6, SecObjects = 8;
+        const int SecDraw = 0, SecBones = 1, SecPositions = 2, SecNormals = 3, SecColours = 4, SecTexCoords = 5, SecMaterials = 6, SecObjects = 8;
 
         public string Name { get; }
         public IReadOnlyList<BrawlBone> Bones { get; }
         public IReadOnlyList<BrawlVertexArray> Positions { get; }
         public IReadOnlyList<BrawlVertexArray> Normals { get; }
         public IReadOnlyList<BrawlVertexArray> TexCoords { get; }
+        public IReadOnlyList<BrawlColourArray> Colours { get; private init; } = Array.Empty<BrawlColourArray>();
         public IReadOnlyList<string> Materials { get; }
         public IReadOnlyList<BrawlMeshObject> Objects { get; }
         public IReadOnlyList<BrawlDrawStep> DrawSteps { get; }
@@ -63,6 +68,7 @@ namespace MphRecomp.Import.Brawl
         public BrawlVertexArray? PositionArrayByNumber(int number) => Find(Positions, a => a.Number == number);
         public BrawlVertexArray? NormalArrayByNumber(int number) => Find(Normals, a => a.Number == number);
         public BrawlVertexArray? TexCoordArrayByNumber(int number) => Find(TexCoords, a => a.Number == number);
+        public BrawlColourArray? ColourArrayByNumber(int number) => Find(Colours, a => a.Number == number);
 
         static T? Find<T>(IReadOnlyList<T> list, Func<T, bool> match) where T : class
         {
@@ -121,9 +127,10 @@ namespace MphRecomp.Import.Brawl
                     materials.Add(mname);
                 }
             }
-            var objects = ReadObjects(d, sections[SecObjects], positions, normals, texCoords, part);
+            var colours = ReadColours(d, sections[SecColours], part);
+            var objects = ReadObjects(d, sections[SecObjects], positions, normals, texCoords, colours, part);
             var steps = ReadDrawSteps(d, sections[SecDraw], bones, materials, objects, part);
-            return new BrawlMesh(name, bones, positions, normals, texCoords, materials, objects, steps);
+            return new BrawlMesh(name, bones, positions, normals, texCoords, materials, objects, steps) { Colours = colours };
         }
 
         // ---- bones (6.2) ----
@@ -250,10 +257,61 @@ namespace MphRecomp.Import.Brawl
             return arrays;
         }
 
+        // The colour arrays (section folder 4), laid out like the others (spec 6.3) with a colour's component type at +0x18,
+        // its entry size at +0x1C and the entry count at +0x1E. Read off the six Metroid trophies (2026-12-24): types 0
+        // (RGB565) and 5 (RGBA8) occur; the others are the hardware's own list.
+        static List<BrawlColourArray> ReadColours(ReadOnlySpan<byte> d, long folder, string mesh)
+        {
+            var arrays = new List<BrawlColourArray>();
+            if (folder < 0) return arrays;
+            foreach (var (fname, at) in Records(d, folder, mesh + " colour arrays folder"))
+            {
+                string part = $"{mesh} colour array {fname}";
+                BrawlBytes.Need(d, at, 0x20, part);
+                uint valuesPos = BrawlBytes.U32(d, at + 0x08, part);
+                int number = (int)BrawlBytes.U32(d, at + 0x10, part);
+                uint type = BrawlBytes.U32(d, at + 0x18, part);
+                int stride = BrawlBytes.U8(d, at + 0x1C, part);
+                int count = BrawlBytes.U16(d, at + 0x1E, part);
+                int size = type switch
+                {
+                    0 or 3 => 2,
+                    1 or 4 => 3,
+                    2 or 5 => 4,
+                    _ => throw new InvalidDataException($"{part}: colour type {type} not supported"),
+                };
+                long start = at + valuesPos;
+                if (count > 0) BrawlBytes.Need(d, start, (long)stride * (count - 1) + size, part + " values");
+                var values = new Vector4[count];
+                for (int i = 0; i < count; i++)
+                {
+                    long e = start + (long)stride * i;
+                    uint v = 0;
+                    for (int k = 0; k < size; k++) v = v << 8 | BrawlBytes.U8(d, e + k, part);
+                    static float Bits(uint x, int shift, int bits)
+                    {
+                        uint q = x >> shift & (1u << bits) - 1;
+                        return (bits switch { 4 => q * 17, 5 => q << 3 | q >> 2, 6 => q << 2 | q >> 4, _ => q }) / 255f;
+                    }
+                    values[i] = type switch
+                    {
+                        0 => new Vector4(Bits(v, 11, 5), Bits(v, 5, 6), Bits(v, 0, 5), 1),
+                        1 => new Vector4(Bits(v, 16, 8), Bits(v, 8, 8), Bits(v, 0, 8), 1),
+                        2 => new Vector4(Bits(v, 24, 8), Bits(v, 16, 8), Bits(v, 8, 8), 1),
+                        3 => new Vector4(Bits(v, 12, 4), Bits(v, 8, 4), Bits(v, 4, 4), Bits(v, 0, 4)),
+                        4 => new Vector4(Bits(v, 18, 6), Bits(v, 12, 6), Bits(v, 6, 6), Bits(v, 0, 6)),
+                        _ => new Vector4(Bits(v, 24, 8), Bits(v, 16, 8), Bits(v, 8, 8), Bits(v, 0, 8)),
+                    };
+                }
+                arrays.Add(new BrawlColourArray(fname, number, values));
+            }
+            return arrays;
+        }
+
         // ---- objects (6.4) ----
 
         static List<BrawlMeshObject> ReadObjects(ReadOnlySpan<byte> d, long folder, List<BrawlVertexArray> positions,
-            List<BrawlVertexArray> normals, List<BrawlVertexArray> texCoords, string mesh)
+            List<BrawlVertexArray> normals, List<BrawlVertexArray> texCoords, List<BrawlColourArray> colours, string mesh)
         {
             var objects = new List<BrawlMeshObject>();
             if (folder < 0) return objects;
@@ -273,6 +331,7 @@ namespace MphRecomp.Import.Brawl
                 int posArr = BrawlBytes.I16(d, at + 0x48, part);
                 int nrmArr = BrawlBytes.I16(d, at + 0x4A, part);
                 int texArr = BrawlBytes.I16(d, at + 0x50, part);
+                int colArr = BrawlBytes.I16(d, at + 0x4C, part);
                 foreach (var o in objects)
                 {
                     if (o.Number == number) throw new InvalidDataException($"{part}: object number {number} used twice");
@@ -286,11 +345,13 @@ namespace MphRecomp.Import.Brawl
                 string[] fieldNames = { "position", "normal", "colour 0", "colour 1" };
                 for (int k = 0; k < 4; k++) widths[9 + k] = Width((wordA >> (9 + 2 * k)) & 3, fieldNames[k], part);
                 for (int k = 0; k < 8; k++) widths[13 + k] = Width((wordB >> (2 * k)) & 3, $"texture set {k}", part);
-                const int PosSlot = 9, NrmSlot = 10, TexSlot = 13;
+                const int PosSlot = 9, NrmSlot = 10, ColSlot = 11, TexSlot = 13;
 
                 var posA = ArrayFor(positions, posArr, widths[PosSlot] != 0, "position", part);
                 var nrmA = ArrayFor(normals, nrmArr, widths[NrmSlot] != 0, "normal", part);
                 var texA = ArrayFor(texCoords, texArr, widths[TexSlot] != 0, "texture set 0", part);
+
+                BrawlColourArray? colA = colArr < 0 ? null : colours.Find(a => a.Number == colArr);
 
                 long listAt = at + 0x24 + (long)listPos;
                 string lp = part + " draw list";
@@ -313,7 +374,7 @@ namespace MphRecomp.Import.Brawl
                     verts.Clear();
                     for (int v = 0; v < count; v++)
                     {
-                        int pi = -1, ni = -1, ti = -1;
+                        int pi = -1, ni = -1, ti = -1, ci = -1;
                         for (int s = 0; s < widths.Length; s++)
                         {
                             int w = widths[s];
@@ -322,13 +383,14 @@ namespace MphRecomp.Import.Brawl
                             p += w;
                             if (s == PosSlot) pi = Index(idx, posA, "position", lp);
                             else if (s == NrmSlot) ni = Index(idx, nrmA, "normal", lp);
+                            else if (s == ColSlot) ci = colA != null && idx < colA.Values.Count ? idx : -1;
                             else if (s == TexSlot) ti = Index(idx, texA, "texture set 0", lp);
                         }
-                        verts.Add(new BrawlMeshVertex(pi, ni, ti));
+                        verts.Add(new BrawlMeshVertex(pi, ni, ti, ci));
                     }
                     AddTriangles(shape, verts, tris, lp);
                 }
-                objects.Add(new BrawlMeshObject(name, number, node, posArr, nrmArr, texArr, tris));
+                objects.Add(new BrawlMeshObject(name, number, node, posArr, nrmArr, texArr, tris, colArr));
             }
             return objects;
         }

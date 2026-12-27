@@ -55,6 +55,30 @@ namespace MphRecomp.PrimeMusic
 
         public static string Folder(string importRoot, string name) => Path.Combine(importRoot, Kind, name);
 
+        // a song made from another disc in that disc's own mix carries its label in this file (owner 2026-12-11 songs pick
+        // "Import, labelled"; ImportService writes it from the edition's "labelled" list): "Europe mix"
+        public const string LabelFile = "label.txt";
+        static readonly Dictionary<string, string?> s_labels = new();
+
+        // the song's label on this import ("Europe mix"), or null for the canonical (US / Trilogy) song
+        public static string? Label(string? importRoot, Track t)
+        {
+            if (importRoot == null || t.Hunters) return null;
+            string path = Path.Combine(Folder(importRoot, t.Name), LabelFile);
+            lock (s_labels)
+            {
+                if (s_labels.TryGetValue(path, out string? kept)) return kept;
+                string? l = File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+                return s_labels[path] = String.IsNullOrEmpty(l) ? null : l;
+            }
+        }
+
+        // a song was imported or deleted: read the labels again
+        public static void LabelsChanged()
+        {
+            lock (s_labels) s_labels.Clear();
+        }
+
         // imported and current (ImportedContent: a public build only counts a complete import of the current recipe)
         public static bool Usable(string? importRoot, Track t) =>
             importRoot != null && (t.Hunters || ImportedContent.Usable(importRoot, Kind, t.Name)); // (MPH's own: the ROM)

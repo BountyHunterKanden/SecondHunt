@@ -139,6 +139,7 @@ namespace MphRead.Entities
                         var result = new CollisionResult();
                         if (!CollisionDetection.CheckBetweenPoints(from, from + new Vector3(d.X, 0, d.Y) * PerchReach,
                             TestFlags.Players, _scene, ref result)
+                            || WallClingRefused(result)
                             || result.Plane.Y < WallClingMinNormalY || result.Plane.Y > WallClingMaxNormalY
                             || result.Plane.X * d.X + result.Plane.Z * d.Y > -0.9f)
                         {

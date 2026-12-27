@@ -12,6 +12,11 @@ namespace MphRead
         public static void Run(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
+            if (Environment.GetEnvironmentVariable("FE_DESKTOP") == "1")
+            {
+                MphRecomp.Config.RecompSettings.DesktopHost = true;
+                FrontendTool.StandInWindow();
+            }
             string dir = Path.Combine(Path.GetTempPath(), $"hintdump_{Environment.ProcessId}");
             Directory.CreateDirectory(dir);
             FrontendSession s = FrontendSession.Load(Paths.FileSystem, settingsPath: Path.Combine(dir, "recomp_settings.json"),

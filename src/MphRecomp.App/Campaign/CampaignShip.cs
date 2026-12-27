@@ -9,6 +9,8 @@ using MphRecomp.Campaign;
 using MphRecomp.Frontend;
 using MphRecomp.Media;
 
+using OpenTK.Windowing.GraphicsLibraryFramework;
+
 namespace MphRecomp.App;
 
 // The gunship between planets: the adventure's progression loop around CampaignHost. Boarding the ship (the hatch's
@@ -25,8 +27,9 @@ namespace MphRecomp.App;
 // still get the plain gamepad-driven text panel (the ending's save prompt, game over), plus a --es save slot that can't be read.
 internal sealed partial class CampaignRenderer
 {
-    // Veil: the screen held white while the next view loads (VeilThen)
-    enum ShipPage { Closed, Menu, Takeoff, Briefing, SavePrompt, PlanetSelect, GameOver, Veil }
+    // Veil: the screen held white while the next view loads (VeilThen). Landing: a first landing's film, its room loading
+    // under it (CampaignRenderer.Landing.cs)
+    enum ShipPage { Closed, Menu, Takeoff, Briefing, SavePrompt, PlanetSelect, GameOver, Veil, Landing }
 
     ShipBriefing? _briefing;
     ShipPlanetSelect? _planetSelect;
@@ -105,7 +108,7 @@ internal sealed partial class CampaignRenderer
     int _shipCursor;
     string _shipNote = "";
     long _playFrames;
-    bool _sPrevA, _sPrevB, _sPrevUp, _sPrevDown, _sPrevLeft, _sPrevRight;
+    bool _sPrevA, _sPrevB, _sPrevY, _sPrevUp, _sPrevDown, _sPrevLeft, _sPrevRight;
 
     bool ShipOpen => _shipPage != ShipPage.Closed;
     long PlaySeconds => _playFrames / 60;
@@ -185,7 +188,7 @@ internal sealed partial class CampaignRenderer
     {
         _hunter = file.Hunter;
         _character = file.Character;
-        _characterSkin = TrooperSkinFromSettings() ?? SyluxFileSkin(file.Skin);
+        _characterSkin = TrooperSkinFromSettings() ?? DarkSamusSkinFromSettings() ?? SyluxFileSkin(file.Skin);
         // (its colour came with the launch, colour arg: the seats were set up before the save is read; a file whose colour
         // differs from the arg, an older launcher's, keeps the file's on its next room and save)
         if (file.Colour != _colour) Log.Info("MPHCampaign", $"save colour {file.Colour} (launched with {_colour})");
@@ -660,7 +663,12 @@ internal sealed partial class CampaignRenderer
         if (_shipPage == ShipPage.Takeoff && _takeoff != null)
         {
             _takeoffPresenter ??= new MoviePresenter();
+            _takeoffPresenter.DualLayout = MovieLayout; // (the cutscenes' own choice: CampaignMovie.cs)
             _takeoffPresenter.Draw(_takeoff, _width, _height);
+        }
+        else if (_shipPage == ShipPage.Landing && _movie != null)
+        {
+            MovieDraw(); // CampaignMovie.cs
         }
         else if (_shipPage == ShipPage.Briefing && _briefing != null)
         {
@@ -783,7 +791,7 @@ internal sealed partial class CampaignRenderer
         }
         _shipCursor = 0;
         // swallow whatever is still held from gameplay (a button or the stick needs a release first)
-        _sPrevA = _sPrevB = _sPrevUp = _sPrevDown = _sPrevLeft = _sPrevRight = true;
+        _sPrevA = _sPrevB = _sPrevY = _sPrevUp = _sPrevDown = _sPrevLeft = _sPrevRight = true;
         PushShipText();
     }
 
@@ -983,6 +991,9 @@ internal sealed partial class CampaignRenderer
     // LAND SHIP: the chosen planet's landing room, arriving (its landing movie, then the landing camera sequence)
     void LandShip(int index)
     {
+        // the suit, gun and skins the star map's frames were still loading (OnSurfaceChanged): in before any room
+        FinishGearLoad();
+        FinishSkinLoads();
         StopShipMusic(); // CampaignAudio.cs: leaving the planet select stops SEQ_SHIP
         _planetSelect?.Close();
         _shipPlanet = (Planet)index;
@@ -1008,7 +1019,8 @@ internal sealed partial class CampaignRenderer
                 () => VeilThen(() => OpenShip(ShipPage.Menu), VeilLandIn, VeilLandHold), white: true);
             return;
         }
-        LaunchSession(planet.LandingRoom, CampaignSaves.Clone(_shipStory!));
+        // its film at once with the room loading under it (CampaignRenderer.Landing.cs), or the room first, then its film
+        if (!LandUnderFilm(planet)) LaunchSession(planet.LandingRoom, CampaignSaves.Clone(_shipStory!));
     }
 
     // ---------------------------------------------------------------- input
@@ -1018,17 +1030,19 @@ internal sealed partial class CampaignRenderer
     void ShipInput()
     {
         PadState pad = Pad;
-        bool a = pad[PadButton.A], b = pad[PadButton.B] || _shipBackTap;
+        // (a PC's Enter / Space / a click, Backspace and the arrows: CampaignRenderer.PcKeys.cs)
+        bool a = pad[PadButton.A] || KeyConfirm || ClickHeld, b = pad[PadButton.B] || KeyHeld(Keys.Backspace) || _shipBackTap;
         _shipBackTap = false;
-        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp] || pad.Ly <= -0.6f;
-        bool down = pad.HatY >= 0.5f || pad[PadButton.DpadDown] || pad.Ly >= 0.6f;
-        bool left = pad.HatX <= -0.5f || pad[PadButton.DpadLeft] || pad.Lx <= -0.6f;
-        bool right = pad.HatX >= 0.5f || pad[PadButton.DpadRight] || pad.Lx >= 0.6f;
+        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp] || pad.Ly <= -0.6f || KeyUp;
+        bool down = pad.HatY >= 0.5f || pad[PadButton.DpadDown] || pad.Ly >= 0.6f || KeyDown;
+        bool left = pad.HatX <= -0.5f || pad[PadButton.DpadLeft] || pad.Lx <= -0.6f || KeyLeft;
+        bool right = pad.HatX >= 0.5f || pad[PadButton.DpadRight] || pad.Lx >= 0.6f || KeyRight;
         bool pressA = a && !_sPrevA, pressB = b && !_sPrevB;
+        bool y = pad[PadButton.Y] || KeyHeld(Keys.Y), pressY = y && !_sPrevY;
         int move = (down && !_sPrevDown || right && !_sPrevRight ? 1 : 0) - (up && !_sPrevUp || left && !_sPrevLeft ? 1 : 0);
         int moveX = (right && !_sPrevRight ? 1 : 0) - (left && !_sPrevLeft ? 1 : 0);
         int moveY = (up && !_sPrevUp ? 1 : 0) - (down && !_sPrevDown ? 1 : 0);
-        _sPrevA = a; _sPrevB = b; _sPrevUp = up; _sPrevDown = down; _sPrevLeft = left; _sPrevRight = right;
+        _sPrevA = a; _sPrevB = b; _sPrevY = y; _sPrevUp = up; _sPrevDown = down; _sPrevLeft = left; _sPrevRight = right;
         // the control customizer is open over the ship: it has the input (the presses above are spent here, so the B that
         // closes it doesn't also close the ship's page)
         if (PauseMenu?.IsOpen == true) return;
@@ -1043,10 +1057,16 @@ internal sealed partial class CampaignRenderer
         if (!hostTicksSfx) _sfx?.Update((float)dt);
         // CampaignAudio.cs: Music.UpdateMusic, likewise the host's job -- not while a cockpit room loads on a worker
         // (Music.Init runs there) or waits to be adopted (its load queued the room's track, the cockpit plays its own)
-        if (!hostTicksSfx && _cockpitPreload == null) ShipMusicTick();
+        if (!hostTicksSfx && _cockpitPreload == null && _landing == null) ShipMusicTick();
         if (_musicStopIn >= 0 && (_musicStopIn -= dt) < 0 && MphRead.Music.CurrentSeq == _musicStopSeq)
         {
             MphRead.Music.Stop(); // FadeOutShipMusic: the faded tail has played out
+        }
+        if (_shipPage == ShipPage.Landing)
+        {
+            while (_shipTouches.TryDequeue(out _)) { }
+            StepLanding(); // CampaignRenderer.Landing.cs (its film's buttons are MovieUpdate's, as in the game)
+            return;
         }
         if (StepVeil(dt)) return;
         _shipTickAccum = Math.Min(_shipTickAccum + dt, 4 / 60.0);
@@ -1101,6 +1121,7 @@ internal sealed partial class CampaignRenderer
             while (_shipTouches.TryDequeue(out _)) { }
             if (_takeoff == null) { EndTakeoff(); return; }
             if (pressA || pressB) _takeoff.Skip();
+            else if (pressY && _takeoff.DualScreen) SetMovieLayout(MoviePresenter.Next(MovieLayout)); // (the Story Intro; owner 2026-12-26)
             _takeoff.Update(dt);
             if (_takeoff.Finished && _movieWhite)
             {
@@ -1248,7 +1269,7 @@ internal sealed partial class CampaignRenderer
 
     string ShipText()
     {
-        if (_shipPage is ShipPage.Menu or ShipPage.Takeoff or ShipPage.Briefing or ShipPage.PlanetSelect or ShipPage.Veil)
+        if (_shipPage is ShipPage.Menu or ShipPage.Takeoff or ShipPage.Briefing or ShipPage.PlanetSelect or ShipPage.Veil or ShipPage.Landing)
         {
             return ""; // drawn in GL
         }

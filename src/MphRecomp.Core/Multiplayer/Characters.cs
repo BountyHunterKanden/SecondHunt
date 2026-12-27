@@ -83,10 +83,68 @@ namespace MphRecomp.Multiplayer
             Id = "sylux", Name = "SYLUX", Base = Hunter.Sylux, HasOriginal = true,
             Known = new[] { "MP4Sylux" },
             Claims = id => id.StartsWith("MP", StringComparison.OrdinalIgnoreCase) && TrophyRigs.TryHunterFor(id, out Hunter h) && h == Hunter.Sylux
-                && !id.EndsWith("Rest", StringComparison.OrdinalIgnoreCase) && !id.EndsWith("Tpose", StringComparison.OrdinalIgnoreCase),
+                && !id.EndsWith("Rest", StringComparison.OrdinalIgnoreCase) && !id.EndsWith("Tpose", StringComparison.OrdinalIgnoreCase)
+                || IsSyluxBrawl(id),
         };
+        // his Brawl trophy on the credited Garry's Mod pack's 47 bones (bodies/SSBBSylux, Core Campaign/HdTrophyBody.cs;
+        // 2026-12-18): an extra skin on the existing SYLUX,
+        // public since 0.7.0 like Kanden's; Beyond's MP4Sylux unchanged
+        public const string SyluxBrawlSkin = "SSBBSylux";
+        static bool IsSyluxBrawl(string id) => id.Equals(SyluxBrawlSkin, StringComparison.OrdinalIgnoreCase);
 
-        public static readonly IReadOnlyList<Character> All = new[] { Samus, Trooper, DarkSamus, ZeroSuit, Sylux };
+        // Kanden in his Brawl trophy on the credited Garry's Mod pack's 37 bones (bodies/SSBBKanden, Core Campaign/KandenBrawlBody.cs;
+        // owner 2026-12-17: "i wanted it in the game so i can try loading it from the menus into a match like samus and sylux
+        // and dark samus skins"). Public since 0.7.0 (owner 2026-12-24 "i want this in this release"): built on the player's device
+        // from their own Brawl disc (Import/BrawlBody)
+        public static readonly Character Kanden = new()
+        {
+            Id = "kanden", Name = "KANDEN", Base = Hunter.Kanden, HasOriginal = true,
+            Known = new[] { KandenBrawlSkin },
+            Claims = id => id.Equals(KandenBrawlSkin, StringComparison.OrdinalIgnoreCase),
+        };
+        public const string KandenBrawlSkin = "SSBBKanden";
+
+        // Noxus the same way (bodies/SSBBNoxus, Core Campaign/HdTrophyBody.cs; session 2026-12-17, the second hunter of
+        // the owner's "start a fresh fable session for noxus").
+        public static readonly Character Noxus = new()
+        {
+            Id = "noxus", Name = "NOXUS", Base = Hunter.Noxus, HasOriginal = true,
+            Known = new[] { NoxusBrawlSkin },
+            Claims = id => id.Equals(NoxusBrawlSkin, StringComparison.OrdinalIgnoreCase),
+        };
+        public const string NoxusBrawlSkin = "SSBBNoxus";
+
+        // Trace the same way (bodies/SSBBTrace, Core Campaign/HdTrophyBody.cs; session 2026-12-17, the owner's "start a fresh
+        // opus session for trace").
+        public static readonly Character Trace = new()
+        {
+            Id = "trace", Name = "TRACE", Base = Hunter.Trace, HasOriginal = true,
+            Known = new[] { TraceBrawlSkin },
+            Claims = id => id.Equals(TraceBrawlSkin, StringComparison.OrdinalIgnoreCase),
+        };
+        public const string TraceBrawlSkin = "SSBBTrace";
+
+        // Weavel the same way (bodies/SSBBWeavel, Core Campaign/HdTrophyBody.cs; session 2026-12-18, the WEAVEL brief).
+        public static readonly Character Weavel = new()
+        {
+            Id = "weavel", Name = "WEAVEL", Base = Hunter.Weavel, HasOriginal = true,
+            Known = new[] { WeavelBrawlSkin },
+            Claims = id => id.Equals(WeavelBrawlSkin, StringComparison.OrdinalIgnoreCase),
+        };
+        public const string WeavelBrawlSkin = "SSBBWeavel";
+        // Spire the same way (bodies/SSBBSpire, Core Campaign/HdTrophyBody.cs; 2026-12-18).
+        public static readonly Character Spire = new()
+        {
+            Id = "spire", Name = "SPIRE", Base = Hunter.Spire, HasOriginal = true,
+            Known = new[] { SpireBrawlSkin },
+            Claims = id => id.Equals(SpireBrawlSkin, StringComparison.OrdinalIgnoreCase),
+        };
+        public const string SpireBrawlSkin = "SSBBSpire";
+        // the hunters whose only extra skin is their HD body from Brawl (Sylux has Beyond's too)
+        public static readonly IReadOnlyList<Character> BrawlHunters = new[] { Kanden, Noxus, Trace, Weavel, Spire };
+
+        private static readonly IReadOnlyList<Character> s_all = new[] { Samus, Trooper, DarkSamus, ZeroSuit, Sylux, Kanden, Noxus, Trace, Weavel, Spire };
+        public static IReadOnlyList<Character> All => s_all;
 
         // the campaign's SAMUS SUIT row (owner 2026-11-01): Samus's own suits only (her rig, Brawl's too in dev builds), never
         // another hunter (Beyond's Sylux had a guns/ folder), Dark Samus or the Zero Suit; those are new-file hunters
@@ -132,7 +190,9 @@ namespace MphRecomp.Multiplayer
         public static bool CrawlFor(MatchSettings settings, MatchPlayer seat) =>
             settings.ZeroSuitCrawl != false && settings.Paralyzer != false && IsZeroSuit(seat) && IsBrawlZeroSuit(seat.Skin);
 
-        static bool IsTrooper(MatchPlayer seat) =>
+        public static bool IsTrooperSkin(string? skin) => Trooper.Known.Contains(skin, StringComparer.OrdinalIgnoreCase);
+
+        public static bool IsTrooper(MatchPlayer seat) =>
             seat.Hunter == Trooper.Base && string.Equals(seat.Character, Trooper.Id, StringComparison.OrdinalIgnoreCase);
 
         // character abilities are on in local matches and replays; in LAN/online matches when the host's settings say so
@@ -142,15 +202,16 @@ namespace MphRecomp.Multiplayer
             settings.IsClient || settings.Players.Any(p => p.Remote) ? settings.Abilities == true : true;
 
         // the seat's app affinity weapon (owner 2026-10-09: the Trooper's is the Pirate Blaster, MatchSettings.PirateBlaster;
-        // Zero Suit's the Paralyzer; Dark Samus's the Hyper Beam, dev only: MatchSettings.HyperBeam); null = its hunter's own
+        // Zero Suit's the Paralyzer; Dark Samus's the Hyper Beam: MatchSettings.HyperBeam); null = its hunter's own
         public static BeamType? AffinityBeamFor(MatchSettings settings, MatchPlayer seat) =>
             settings.PirateBlaster != false && IsTrooper(seat) ? BeamType.PirateBlaster
             : settings.PirateBlaster != false && settings.Paralyzer != false && IsZeroSuit(seat) ? BeamType.Paralyzer
             : settings.PirateBlaster != false && HyperBeamOn(settings) && IsDarkSamus(seat) ? BeamType.HyperBeam : null;
 
-        // the Hyper Beam is dev only (owner 2026-10-24): null = on in a dev build, off in a public one
-        public static bool HyperBeamOn(MatchSettings settings) =>
-            settings.HyperBeam ?? !MphRecomp.Config.RecompSettings.PublicBuild;
+        // the Hyper Beam, and Dark Samus's Hyper Ball in place of her bombs: null = on, public builds too since 0.7.0 (older
+        // replays say off)
+        public static bool HyperBeamOn(MatchSettings settings) => settings.HyperBeam ?? true;
+        public static bool HyperBallOn(MatchSettings settings) => settings.HyperBall ?? true;
 
 
         // Zero Suit Samus has no armour: 90 health where every other hunter has 100 (owner 2026-10-12, MatchSettings.Paralyzer)
@@ -215,9 +276,12 @@ namespace MphRecomp.Multiplayer
             if (c.HasOriginal) list.Add(Original);
             if (hdRoot == null)
             {
+                if (c == Sylux) list.Add(SyluxBrawlSkin);
                 list.AddRange(c.Known);
                 return list;
             }
+            // Sylux's Brawl body, where bodies/SSBBSylux is here: before Beyond's (owner 2026-12-26)
+            if (c == Sylux && Imported(hdRoot, SyluxBrawlSkin)) list.Add(SyluxBrawlSkin);
             foreach (string id in c.Known)
             {
                 if (Imported(hdRoot, id)) list.Add(id);
@@ -228,7 +292,7 @@ namespace MphRecomp.Multiplayer
                 foreach (string dir in Directory.EnumerateDirectories(hdRoot))
                 {
                     string id = Path.GetFileName(dir);
-                    if (c.Claims(id) && !c.Known.Contains(id, StringComparer.OrdinalIgnoreCase) && Imported(hdRoot, id)) extra.Add(id);
+                    if (c.Claims(id) && !list.Contains(id, StringComparer.OrdinalIgnoreCase) && Imported(hdRoot, id)) extra.Add(id);
                 }
                 extra.Sort(StringComparer.OrdinalIgnoreCase);
                 list.AddRange(extra);
@@ -254,9 +318,18 @@ namespace MphRecomp.Multiplayer
         // the skin a seat picks for Limoki's Dark Samus stand-in (DarkSamus.Claims takes it; Normalize gives it no HD model)
         public const string DarkSamusStandinSkin = "DarkSamusStandin";
 
+        // the look a Dark Samus campaign file wears (owner 2026-12-27 "Add her first"): the picked one
+        // (RecompSettings.DarkSamusSkin) where this device has it, else her first here; Limoki's stand-in with none imported
+        public static string CampaignDarkSamusSkin(string? want, string? hdRoot)
+        {
+            if (hdRoot == null) return DarkSamusStandinSkin;
+            List<string> skins = Skins(DarkSamus, hdRoot);
+            return skins.FirstOrDefault(s => s.Equals(want, StringComparison.OrdinalIgnoreCase)) ?? skins[0];
+        }
+
         // Zero Suit Samus isn't in the next release (owner 2026-10-17): a public build has no skins for
         // her, so no picker entry, TRY CONTROLS look or look-alike; dev builds keep her
-        public static bool Offered(Character c) => c != ZeroSuit || !MphRecomp.Config.RecompSettings.PublicBuild;
+        public static bool Offered(Character c) => !MphRecomp.Config.RecompSettings.PublicBuild || c != ZeroSuit;
 
         // a character can be picked when it has at least one skin to wear
         public static bool Available(Character c, string? hdRoot) => c.HasOriginal || Skins(c, hdRoot).Count > 0;
@@ -298,6 +371,7 @@ namespace MphRecomp.Multiplayer
             ["SSBBZeroSuit"] = "BRAWL ZERO SUIT", ["SSBBZeroSuit01"] = "BRAWL PINK", ["SSBBZeroSuit02"] = "BRAWL GREEN",
             ["SSBBZeroSuit03"] = "BRAWL BLUE", ["SSBBZeroSuit04"] = "BRAWL WHITE", ["SSBBZeroSuit05"] = "BRAWL BLACK",
             ["MP4Sylux"] = "BEYOND SYLUX",
+            [KandenBrawlSkin] = "BRAWL KANDEN", [NoxusBrawlSkin] = "BRAWL NOXUS", [TraceBrawlSkin] = "BRAWL TRACE", [WeavelBrawlSkin] = "BRAWL WEAVEL", [SpireBrawlSkin] = "BRAWL SPIRE", [SyluxBrawlSkin] = "BRAWL SYLUX",
         };
     }
 }

@@ -166,7 +166,7 @@ namespace MphRead.Entities
                     if ((!player.IsBot || flags.TestFlag(TriggerFlags.IncludeBots))
                         && (player.IsAltForm && flags.TestFlag(TriggerFlags.PlayerAlt)
                         || !player.IsAltForm && flags.TestFlag(TriggerFlags.PlayerBiped))
-                        && player.LoadFlags.TestFlag(LoadFlags.Spawned) && _volume.TestPoint(player.Position))
+                        && player.LoadFlags.TestFlag(LoadFlags.Spawned) && _volume.TestPoint(player.TriggerPoint)) // recomp: PlayerTriggerPoint.cs
                     {
                         Trigger();
                         colliding = true;

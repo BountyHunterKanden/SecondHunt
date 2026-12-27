@@ -33,6 +33,12 @@ namespace MphRecomp.Frontend
         // drawn as Limoki's low-poly Trooper (TrooperStandin: her own body on the GPU, CharacterPictureRender) in this
         // look's paint; a copy colour is her red one in that seat colour's tint, as a match draws it. None: not her
         public MphRecomp.Multiplayer.LookAlikes.Look StandinTrooper { get; init; } = MphRecomp.Multiplayer.LookAlikes.Look.None;
+        // drawn from its own native body: an HD hunter in his trophy's pose (Campaign/HdTrophyBody: bodies/<skin>, no hd/
+        // folder), a Pirate Trooper in its ready stance (TrooperBody)
+        public string? BodyDir { get; init; }
+        public bool Trooper { get; init; } // BodyDir is a Pirate Trooper's
+        public string? Bust => !Trooper && BodyDir != null && Copy < 0 ? BustOf(Head) : null; // the third picture (BustW)
+        public static string BustOf(string head) => head[..^"_head.png".Length] + "_bust.png";
     }
 
     public static class CharacterPictures
@@ -45,6 +51,12 @@ namespace MphRecomp.Frontend
         // the head framed on its own middle, dark pictures lifted; v3 (owner 2026-10-18: the Early Phazon suit showed Samus's
         // eyes): its visor drawn solid like the other suits' (MenuSamus.json "visor")
         public const string Look = "v3"; // a framing made anew is drawn again (in the pictures' names)
+        // the native bodies' own (owner 2026-12-25: the HD hunters in "their trophy pose", the Pirate Troopers in the ready
+        // stance the Veteran Trooper mod's picture has), so only theirs are drawn again
+        public const string BodyLook = "v5";
+        // an HD hunter's head and chest on IMPORT GAMES' tile, the tile's plate's shape (310 x 128); the Brawl card cuts
+        // its cells from the middle (owner 2026-12-25: "show more of the face and bust area")
+        public const int BustW = 744, BustH = 308;
 
         // the app renders the jobs (it sets this); else nothing is queued
         public static bool HostRenders { get; set; }
@@ -80,16 +92,18 @@ namespace MphRecomp.Frontend
             // from its DS model (owner 2026-10-27), the rest none
             bool standin = dae == null && trooper == MphRecomp.Multiplayer.LookAlikes.Look.None && StandinPictures.Of(skin) != null
                 && !MphRecomp.Multiplayer.Characters.Imported(hdRoot, skin);
-            if (dae == null && !standin && trooper == MphRecomp.Multiplayer.LookAlikes.Look.None)
+            string? body = dae == null ? TrophyBody(hdRoot, skin) : TrooperBody(hdRoot, skin);
+            bool pirate = dae != null && body != null;
+            if (dae == null && !standin && body == null && trooper == MphRecomp.Multiplayer.LookAlikes.Look.None)
             {
                 s_known[skin] = ("", "");
                 return null;
             }
-            string stamp = dae != null ? File.GetLastWriteTimeUtc(dae).Ticks.ToString("x")
+            string stamp = (body ?? dae) is string made ? File.GetLastWriteTimeUtc(made).Ticks.ToString("x")
                 : trooper != MphRecomp.Multiplayer.LookAlikes.Look.None ? MphRecomp.Multiplayer.TrooperStandin.PictureStamp : StandinPictures.Stamp;
-            string stem = Path.Combine(picturesDir, $"{skin}_{stamp}_{Look}");
+            string stem = Path.Combine(picturesDir, $"{skin}_{stamp}_{(body != null ? BodyLook : Look)}");
             (string Full, string Head) pics = (stem + "_full.png", stem + "_head.png");
-            if (File.Exists(pics.Full) && File.Exists(pics.Head))
+            if (File.Exists(pics.Full) && File.Exists(pics.Head) && (body == null || pirate || File.Exists(CharacterPictureJob.BustOf(pics.Head))))
             {
                 s_known[skin] = pics;
                 return pics;
@@ -98,7 +112,7 @@ namespace MphRecomp.Frontend
             if (HostRenders && s_pending.TryAdd(skin, true))
             {
                 Hunter rig = MphRecomp.Anim.TrophyRigs.TryHunterFor(skin, out Hunter h) ? h : Hunter.Samus;
-                s_jobs.Enqueue(new CharacterPictureJob(skin, hdRoot, rig, pics.Full, pics.Head, standin) { StandinTrooper = trooper });
+                s_jobs.Enqueue(new CharacterPictureJob(skin, hdRoot, rig, pics.Full, pics.Head, standin) { StandinTrooper = trooper, BodyDir = Path.GetDirectoryName(body), Trooper = pirate });
             }
             return null;
         }
@@ -111,6 +125,22 @@ namespace MphRecomp.Frontend
             if (own != MphRecomp.Multiplayer.LookAlikes.Look.None) return own;
             return StandinPictures.Of(skin) is { } of && MphRecomp.Multiplayer.TrooperStandin.IsLook(of.Look)
                 && !MphRecomp.Multiplayer.Characters.Imported(hdRoot, skin) ? of.Look : MphRecomp.Multiplayer.LookAlikes.Look.None;
+        }
+
+        // an HD hunter imported from Brawl (HdTrophyBody's skins): its body.bin, null when it isn't one or isn't imported here
+        private static string? TrophyBody(string hdRoot, string skin)
+        {
+            if (MphRecomp.Campaign.HdTrophyBody.OfSkin(skin) == null || !MphRecomp.Multiplayer.Characters.Imported(hdRoot, skin)) return null;
+            string file = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(hdRoot)) ?? "", "bodies", skin, "body.bin");
+            return File.Exists(file) ? file : null;
+        }
+
+        // a Pirate Trooper's own native body (bodies/<skin>, imported beside its HD suit), null where only the suit is here
+        private static string? TrooperBody(string hdRoot, string skin)
+        {
+            if (!MphRecomp.Multiplayer.Characters.IsTrooperSkin(skin)) return null;
+            string file = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(hdRoot)) ?? "", "bodies", skin, "body.bin");
+            return File.Exists(file) ? file : null;
         }
 
         private static string? Dae(string hdRoot, string skin)
@@ -153,15 +183,25 @@ namespace MphRecomp.Frontend
             {
                 (draw, dae) = (pal, palDae);
             }
-            string? dsModel = null, stamp;
+            string? dsModel = null, stamp, body = null;
             Hunter rig = seat.Hunter;
             bool floatPose = false;
             var look = MphRecomp.Multiplayer.LookAlikes.Look.None;
             var trooper = MphRecomp.Multiplayer.LookAlikes.Look.None;
-            if (dae != null)
+            bool pirate = false;
+            if (dae != null && (body = TrooperBody(hdRoot, draw)) != null)
+            {
+                stamp = File.GetLastWriteTimeUtc(body).Ticks.ToString("x");
+                pirate = true;
+            }
+            else if (dae != null)
             {
                 stamp = File.GetLastWriteTimeUtc(dae).Ticks.ToString("x");
                 rig = MphRecomp.Anim.TrophyRigs.TryHunterFor(draw, out Hunter h) ? h : Hunter.Samus;
+            }
+            else if (!original && (body = TrophyBody(hdRoot, skin!)) != null)
+            {
+                stamp = File.GetLastWriteTimeUtc(body).Ticks.ToString("x");
             }
             else if (!original && TrooperStandinLook(hdRoot, skin!) != MphRecomp.Multiplayer.LookAlikes.Look.None)
             {
@@ -186,7 +226,7 @@ namespace MphRecomp.Frontend
                 s_known[key] = ("", "");
                 return null;
             }
-            string stem = Path.Combine(picturesDir, $"{key}_{stamp}_{Look}{ColourLook}");
+            string stem = Path.Combine(picturesDir, $"{key}_{stamp}_{(body != null ? BodyLook : Look)}{ColourLook}");
             (string Full, string Head) pics = (stem + "_full.png", stem + "_head.png");
             if (File.Exists(pics.Full) && File.Exists(pics.Head))
             {
@@ -200,10 +240,12 @@ namespace MphRecomp.Frontend
                 s_jobs.Enqueue(new CharacterPictureJob(original ? "" : draw, hdRoot, rig, pics.Full, pics.Head)
                 {
                     Key = key, Copy = copy, Seat = who, DsModel = dsModel, Float = floatPose, DsLook = look, StandinTrooper = trooper,
+                    BodyDir = Path.GetDirectoryName(body), Trooper = pirate,
                 });
             }
             return null;
         }
+
 
         // a lobby colour's drawn variant (LookAlikes: copies 4-7 are Fifth-Eighth)
         public static MphRecomp.Multiplayer.LookAlikes.Variant VariantOf(int copy) =>

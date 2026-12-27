@@ -12,7 +12,7 @@ namespace MphRecomp.App;
 // a fixed set of flakes, each its own place and fall speed, wrapped into a 127 m box centred ahead of the camera, so the
 // whole view is snowing from the first frame and nothing ever appears or loads as you turn. A flake is drawn where it is
 // ahead of the camera, nearer than the fog's far edge (faded in over the last 5 m), not under a roof and not over empty
-// space (HolidaySnow.Map, the room's roof grid built when it loads). One draw, additive, after the room. Draw-only: matches,
+// space but the gap between two outdoor areas (HolidaySnow.Map, the room's roof grid built when it loads). One draw, additive, after the room. Draw-only: matches,
 // replays and online play are the same with it on or off. Rooms with their own Shorelines snow keep only theirs.
 internal sealed partial class CampaignRenderer
 {
@@ -70,6 +70,9 @@ internal sealed partial class CampaignRenderer
         if (pass != SuitPass.Additive || !HolidaySnow.Enabled || _host == null || scene != _host.Scene) return;
         if (_p1Fx is { } lib && lib.Flakes.Length > 0) return; // the room's own Shorelines snow
         if (HolidaySnow.Map is not { } map || map.RoomId != _host.RoomId || _hsRoom != _host.RoomId || !(_hsFalls || _hsFarOnly)) return;
+        // an indoor room, no cell open to the sky: no flake passes SeesSky below, so the 7,320-flake loop isn't run at all
+        // (12-11 perf review: it took ~1.0-1.4 ms a frame in Main Gyro Chamber for nothing; perfoff snowfast runs it)
+        if (!_hsFarOnly && map.OpenCells == 0 && PerfOff.SnowFast) return;
         if (!FxGl()) return;
         if (_hsTex == 0 || !_u.ContainsKey("holidaysnow")) MakeHolidayFlake();
         if (_hsFlakes == null)
@@ -101,8 +104,16 @@ internal sealed partial class CampaignRenderer
         float fogNear = P1SnowFogNear * s, fogFar = P1SnowFogFar * s, half = P1SnowFlake * s / 2;
         Matrix4 vp = scene.ViewMatrix * scene.PerspectiveMatrix;
         Vector3 ax = right * half, ay = up * half;
+        // the flakes on the GPU, the same maths (CampaignRenderer.SnowGpu.cs; perfoff snowgpu: the loop below)
+        if (SnowGpuRoof(map, _hsFarOnly))
+        {
+            SnowGpuDraw(vp, cam, fwd, ax, ay, corner, _hsDrift, s, field, t, 1, fogNear, fogFar, _hsFlakes.Length, _hsTex);
+            return;
+        }
         Vector3[] flakes = _hsFlakes;
         float[] fall = _hsFall!;
+        bool fastSnow = PerfOff.SnowFast;
+        if (fastSnow) SnowAxes(vp, ax, ay);
         int n = 0;
         for (int i = 0; i < flakes.Length; i++)
         {
@@ -115,9 +126,12 @@ internal sealed partial class CampaignRenderer
             if (Vector3.Dot(d, fwd) <= 0) continue;
             float dist = d.Length;
             if (dist >= fogFar) continue;
-            if (_hsFarOnly ? !map.FarOut(at) : !map.SeesSky(at)) continue;
+            Vector4 clip = default;
+            if (fastSnow && !SnowInView(vp, at, out clip)) continue; // off the screen whole (CampaignRenderer.SnowFast.cs)
+            if (_hsFarOnly ? !map.FarOut(at) : !map.SnowsAt(at)) continue;
             float a = MathF.Min(1, (fogFar - dist) / (fogFar - fogNear));
-            Quad(ref n, vp, at - ax + ay, at + ax + ay, at - ax - ay, at + ax - ay, new Vector4(1, 1, 1, a));
+            if (fastSnow) SnowQuad(ref n, clip, a);
+            else Quad(ref n, vp, at - ax + ay, at + ax + ay, at - ax - ay, at + ax - ay, new Vector4(1, 1, 1, a));
         }
         if (n == 0) return;
         GLES30.GlUseProgram(_fxProg);

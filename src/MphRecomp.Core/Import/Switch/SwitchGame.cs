@@ -220,6 +220,24 @@ namespace MphRecomp.Import.Switch
             }
         }
 
+        // the game's own icon (its control data's: a 256 x 256 JPEG, American English's first), null without one
+        public static byte[]? Icon(Stream game, SwitchKeys keys)
+        {
+            using var pkg = new SwitchPackage(game, keys, leaveOpen: true);
+            foreach (Nca n in pkg.Ncas.Where(n => n.ContentType == NcaContentType.Control))
+            {
+                foreach (NcaSection? s in n.Sections)
+                {
+                    if (s == null || !s.IsRomFs) continue;
+                    using var fs = new SwitchRomFs(n.OpenSection(s), s.HashData, n.ProgramId, patched: false);
+                    string? icon = fs.Paths.Where(p => p.Contains("icon_", StringComparison.OrdinalIgnoreCase) && p.EndsWith(".dat", StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(p => p.Contains("AmericanEnglish", StringComparison.OrdinalIgnoreCase) ? 0 : p.Contains("English", StringComparison.OrdinalIgnoreCase) ? 1 : 2).FirstOrDefault();
+                    if (icon != null) return fs.ReadFile(icon);
+                }
+            }
+            return null;
+        }
+
         // every Program NCA with a RomFS section
         static IEnumerable<(Nca nca, NcaSection romfs)> Programs(SwitchPackage pkg)
         {

@@ -40,11 +40,17 @@ internal sealed class HudLayout
     // element id -> where the game draws it, as shipped: the union of its boxes since the screen, hunter or HUD style
     // last changed, so a counter's width or a blinking icon doesn't shift the centre an edit is measured from
     public readonly Dictionary<string, Box> Homes = new();
+    // the same in the game's own look, whatever the style (the renderer's), and the boxes of the parts not drawn yet (the
+    // editor's spots): what a pair saved before 0.7.0 is placed by (PairCentre)
+    public Dictionary<string, Box> MphHomes = new();
+    public readonly Dictionary<string, Box> SpotHomes = new();
     // the elements in the order the HUD draws them (the editor's L / R order)
     public readonly List<string> Order = new();
     // the elements drawn in the frame just shown (the editor shows the others as outlines only)
     public readonly HashSet<string> Live = new();
     public int Width, Height;
+    // the HUD drawn is the menu editor's ALT FORM view (Scene.HostHudAltShown)
+    public bool AltShown;
     // the hunter whose HUD this is (the RETICLE page's preview of the game's reticle)
     public int HunterIndex;
     // bumped on every Resolve (the renderer re-measures its parts when the styles change)
@@ -160,9 +166,53 @@ internal sealed class HudLayout
     // where an element's centre goes: its stored place, else where it ships
     public (float x, float y) Centre(string id, Box home, LayoutEdit edit)
     {
-        if (!edit.Moved || !Movable(id)) return (home.CentreX, home.CentreY);
-        return LayoutEdit.Place(edit.Anchor, edit.X!.Value, edit.Y!.Value, Width, Height);
+        if (edit.Pair != 0 && Partner(id) is string partner && MphHome(id) is Box own)
+        {
+            // half of a pair saved as one part before 0.7.0: the old box's place, then this half's in it, at its size
+            Box two = own;
+            Box other = MphHome(partner) ?? own;
+            two = new Box { Left = MathF.Min(own.Left, other.Left), Top = MathF.Min(own.Top, other.Top),
+                Right = MathF.Max(own.Right, other.Right), Bottom = MathF.Max(own.Bottom, other.Bottom) };
+            string style = HudStyleArt.Effective(id, Style(id));
+            float dx, dy;
+            if (style == HudStyles.Mph)
+            {
+                Box at = edit.Pair == 2 ? other : own;
+                (dx, dy) = (at.CentreX - two.CentreX, at.CentreY - two.CentreY);
+            }
+            else
+            {
+                float u = Height / 192f;
+                (float w, float h, float ox, float oy) = HudStyleArt.OldPair(id, style);
+                (dx, dy) = (ox * u, oy * u);
+                two.Bottom += SlideDs * u; // (as HudStyleBox places it)
+                two = HudStyleArt.Place(two, w * u, h * u, Width, Height);
+            }
+            (float px, float py) = PlacedCentre(id, two, edit);
+            return (px + dx * edit.Scale, py + dy * edit.Scale);
+        }
+        return PlacedCentre(id, home, edit);
     }
+
+    static string? Partner(string id) => id switch
+    {
+        "bomb" => "boost", "boost" => "bomb", "droneburst" => "dronelaser", "dronelaser" => "droneburst", _ => null
+    };
+
+    Box? MphHome(string id) => MphHomes.TryGetValue(id, out Box b) || SpotHomes.TryGetValue(id, out b) ? b : null;
+
+    (float x, float y) PlacedCentre(string id, Box home, LayoutEdit edit)
+    {
+        // (an alt form part saved before 0.7.0: their box was the whole slide, its middle half the slide under the part's own)
+        float half = Slides(id) && !edit.AtRest && HudStyleArt.Effective(id, Style(id)) == HudStyles.Mph ? SlideDs / 2 * Height / 192f : 0;
+        if (!edit.Moved || !Movable(id)) return (home.CentreX, home.CentreY + half * (1 - edit.Scale));
+        (float x, float y) = LayoutEdit.Place(edit.Anchor, edit.X!.Value, edit.Y!.Value, Width, Height);
+        return (x, y - half * edit.Scale);
+    }
+
+    // the parts that slide in from below the screen on a morph (PlayerHud UpdateBoostBombs), and how far (DS pixels)
+    public static bool Slides(string id) => id is "bomb" or "boost" or "droneburst" or "dronelaser";
+    public const float SlideDs = 48;
 
     // the reticle stays on the aim (the aim view moves it, CampaignLookAhead.cs): it can be sized, faded or hidden only
     // (the IMPERIALIST RETICLE as well)
@@ -178,7 +228,7 @@ internal sealed class HudLayout
     // every part of the HUD the editor knows (the settings page's "every part" rows; helmet / visor are settings of their own)
     // (MATCH INFO split, owner 2026-11-29: POINTS, CONTROL POINTS and the other modes' own parts, HudProfiles.MatchParts)
     public static readonly string[] Parts = { "energy", "ammo", "missiles", "reticle", "sniper", "radar", "minimap", "points", "timer",
-        "nodes", "capture", "octolith", "primehunter", "messages", "escape", "opponent", "bombs", "drone", "doubledamage", "cloak",
+        "nodes", "capture", "octolith", "primehunter", "messages", "escape", "opponent", "bomb", "boost", "droneburst", "dronelaser", "doubledamage", "cloak",
         "target" };
 
     public static string Name(string id) => id switch
@@ -200,8 +250,10 @@ internal sealed class HudLayout
         "messages" => "MESSAGES",
         "escape" => "ESCAPE TIMER",
         "opponent" => "OPPONENT",
-        "bombs" => "BOMBS",
-        "drone" => "DRONE",
+        "bomb" => "BOMBS",
+        "boost" => "BOOST",
+        "droneburst" => "DRONE BLASTER",
+        "dronelaser" => "DRONE LASER",
         "doubledamage" => "DOUBLE DAMAGE",
         "cloak" => "CLOAK",
         "target" => "TARGET",

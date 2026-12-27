@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using OpenTK.Mathematics;
 
 namespace MphRead
@@ -351,12 +352,13 @@ namespace MphRead
     public class Model
     {
         private static int _nextId = 0;
-        public int Id { get; } = _nextId++;
+        public int Id { get; } = System.Threading.Interlocked.Increment(ref _nextId) - 1; // (models are read on workers too: no two alike)
 
         public string Name { get; }
         public bool FirstHunt { get; }
         public Header Header { get; }
         public IReadOnlyList<Node> Nodes { get; }
+        private readonly Node[] _nodes; // recomp: the same nodes, for the walks below that run on every draw
         public IReadOnlyList<Mesh> Meshes { get; }
         public IReadOnlyList<Material> Materials { get; }
         public IReadOnlyList<DisplayList> DisplayLists { get; }
@@ -376,23 +378,54 @@ namespace MphRead
 
         public Vector3 Scale { get; }
 
+        // recomp: what the meshes and materials were made from (HostCopy), and what this model's node maps are kept under
+        // (NodeAnimationGroup.NodeMap: a copy has the same nodes, so it shares the first one's)
+        private readonly IReadOnlyList<RawMesh> _rawMeshes;
+        private readonly IReadOnlyList<RawMaterial> _rawMaterials;
+        internal object NodeKey { get; private set; }
+
+        // recomp: another copy of this model as it was loaded, for work that poses it apart from the scene's: its own nodes,
+        // meshes, materials and matrix stack, and the same textures, display lists and animations (none change after loading)
+        public Model HostCopy()
+        {
+            return new Model(Name, FirstHunt, Header, RawNodes, _rawMeshes, _rawMaterials, DisplayLists, RenderInstructionLists,
+                AnimationGroups, TextureMatrices, Recolors, NodeMatrixIds, NodePos, NodeInitPos, NodePosCounts, NodePosScales)
+            {
+                NodeKey = NodeKey
+            };
+        }
+
         public Model(string name, bool firstHunt, Header header, IEnumerable<RawNode> nodes, IEnumerable<RawMesh> meshes,
             IEnumerable<RawMaterial> materials, IReadOnlyList<DisplayList> dlists,
             IReadOnlyList<IReadOnlyList<RenderInstruction>> renderInstructions, AnimationResults animations,
             IReadOnlyList<Matrix4> textureMatrices, IReadOnlyList<Recolor> recolors, IReadOnlyList<int> nodeWeights,
             IReadOnlyList<Vector3Fx> nodePos, IReadOnlyList<Vector3Fx> nodeInitPos, IReadOnlyList<int> posCounts, IReadOnlyList<Fixed> posScales)
+            : this(name, firstHunt, header, nodes, meshes, materials, dlists, renderInstructions, new AnimationGroups(animations),
+                textureMatrices, recolors, nodeWeights, nodePos, nodeInitPos, posCounts, posScales)
         {
+        }
+
+        private Model(string name, bool firstHunt, Header header, IEnumerable<RawNode> nodes, IEnumerable<RawMesh> meshes,
+            IEnumerable<RawMaterial> materials, IReadOnlyList<DisplayList> dlists,
+            IReadOnlyList<IReadOnlyList<RenderInstruction>> renderInstructions, AnimationGroups animations,
+            IReadOnlyList<Matrix4> textureMatrices, IReadOnlyList<Recolor> recolors, IReadOnlyList<int> nodeWeights,
+            IReadOnlyList<Vector3Fx> nodePos, IReadOnlyList<Vector3Fx> nodeInitPos, IReadOnlyList<int> posCounts, IReadOnlyList<Fixed> posScales)
+        {
+            NodeKey = this;
+            _rawMeshes = meshes as IReadOnlyList<RawMesh> ?? meshes.ToArray();
+            _rawMaterials = materials as IReadOnlyList<RawMaterial> ?? materials.ToArray();
             Name = name;
             FirstHunt = firstHunt;
             Header = header;
             Nodes = nodes.Select(n => new Node(n)).ToList();
+            _nodes = Nodes.ToArray();
             RawNodes = nodes.ToList();
             NodePos = nodePos;
             NodeInitPos = nodeInitPos;
             NodePosCounts = posCounts;
             NodePosScales = posScales;
-            Meshes = meshes.Select(m => new Mesh(m)).ToList();
-            Materials = materials.Select(m => new Material(m)).ToList();
+            Meshes = _rawMeshes.Select(m => new Mesh(m)).ToList();
+            Materials = _rawMaterials.Select(m => new Material(m)).ToList();
             DisplayLists = dlists;
             RenderInstructionLists = renderInstructions;
             TextureMatrices = textureMatrices;
@@ -412,7 +445,7 @@ namespace MphRead
             {
                 _matrixStackValues = Array.Empty<float>();
             }
-            AnimationGroups = new AnimationGroups(animations);
+            AnimationGroups = animations;
             float scale = Header.ScaleBase.FloatValue * (1 << (int)Header.ScaleFactor);
             Scale = new Vector3(scale, scale, scale);
         }
@@ -540,32 +573,56 @@ namespace MphRead
 
         public void ComputeNodeMatrices(int index)
         {
-            if (Nodes.Count == 0 || index == -1)
+            if (_nodes.Length == 0 || index == -1)
             {
                 return;
             }
+            ComputeNodeMatrices(index, made: (byte)(MathF.HostDeterministic ? 2 : 1));
+        }
+
+        // recomp: a node's matrix is only made again when something it comes from was set (Node.RestMade): every model is
+        // asked for these on every step, and hardly any node's own values ever change
+        private void ComputeNodeMatrices(int index, byte made)
+        {
+            Node[] nodes = _nodes;
             for (int i = index; i != -1;)
             {
-                Node node = Nodes[i];
-                // the scale division isn't done by the game, which is why transforms on room nodes don't work,
-                // which is probably why they're disabled. they can be reenabled with a switch in the viewer
-                var position = new Vector3(
-                    node.Position.X / Scale.X,
-                    node.Position.Y / Scale.Y,
-                    node.Position.Z / Scale.Z
-                );
-                Matrix4 transform = ComputeNodeTransforms(node.Scale, node.Angle, position);
+                Node node = nodes[i];
+                bool kept = node.RestMade == made && node.TransformVersion == node.RestVersion;
+                if (node.RestMade != made)
+                {
+                    // the scale division isn't done by the game, which is why transforms on room nodes don't work,
+                    // which is probably why they're disabled. they can be reenabled with a switch in the viewer
+                    var position = new Vector3(
+                        node.Position.X / Scale.X,
+                        node.Position.Y / Scale.Y,
+                        node.Position.Z / Scale.Z
+                    );
+                    node.Rest = ComputeNodeTransforms(node.Scale, node.Angle, position);
+                    node.RestMade = made;
+                }
                 if (node.ParentIndex == -1)
                 {
-                    node.Transform = transform;
+                    if (!kept)
+                    {
+                        node.Transform = node.Rest;
+                        node.RestVersion = node.TransformVersion;
+                    }
                 }
                 else
                 {
-                    node.Transform = transform * Nodes[node.ParentIndex].Transform;
+                    Node parent = nodes[node.ParentIndex];
+                    if (!kept || node.RestParentVersion != parent.TransformVersion)
+                    {
+                        Matrix4.Mult(in node.Rest, in parent.TransformRef, out Matrix4 transform);
+                        node.Transform = transform;
+                        node.RestVersion = node.TransformVersion;
+                        node.RestParentVersion = parent.TransformVersion;
+                    }
                 }
                 if (node.ChildIndex != -1)
                 {
-                    ComputeNodeMatrices(node.ChildIndex);
+                    ComputeNodeMatrices(node.ChildIndex, made);
                 }
                 i = node.NextIndex;
             }
@@ -574,12 +631,9 @@ namespace MphRead
         // todo: rename/relocate (and now also deduplicate)
         private Matrix4 ComputeNodeTransforms(Vector3 scale, Vector3 angle, Vector3 position)
         {
-            float sinAx = MathF.Sin(angle.X);
-            float sinAy = MathF.Sin(angle.Y);
-            float sinAz = MathF.Sin(angle.Z);
-            float cosAx = MathF.Cos(angle.X);
-            float cosAy = MathF.Cos(angle.Y);
-            float cosAz = MathF.Cos(angle.Z);
+            MathF.SinAndCos(angle.X, out float sinAx, out float cosAx);
+            MathF.SinAndCos(angle.Y, out float sinAy, out float cosAy);
+            MathF.SinAndCos(angle.Z, out float sinAz, out float cosAz);
 
             float v18 = cosAx * cosAz;
             float v19 = cosAx * sinAz;
@@ -617,95 +671,139 @@ namespace MphRead
 
         public void AnimateNodes(int index, bool useNodeTransform, Matrix4 parentTansform, Vector3 scale, AnimationInfo info)
         {
-            for (int i = index; i != -1;)
-            {
-                Node node = Nodes[i];
-                Matrix4 transform = useNodeTransform ? node.Transform : Matrix4.Identity;
-                NodeAnimationGroup? group = info.Node.Group;
-                if (group != null && group.Animations.TryGetValue(node.Name, out NodeAnimation animation))
-                {
-                    transform = AnimateNode(group, animation, scale, info.NodeFrame);
-                    if (node.ParentIndex != -1 && !node.AnimIgnoreParent)
-                    {
-                        transform *= Nodes[node.ParentIndex].Animation;
-                    }
-                }
-                node.Animation = transform;
-                if (node.ChildIndex != -1 && !node.AnimIgnoreChild)
-                {
-                    AnimateNodes(node.ChildIndex, useNodeTransform, parentTansform, scale, info);
-                }
-                if (node.AfterTransform.HasValue)
-                {
-                    node.Animation = node.AfterTransform.Value * node.Animation * parentTansform;
-                }
-                else if (node.BeforeTransform.HasValue)
-                {
-                    node.Animation = node.Animation * parentTansform * node.BeforeTransform.Value;
-                }
-                node.Animation *= parentTansform;
-                i = node.NextIndex;
-            }
+            AnimateNodes(index, useNodeTransform, in parentTansform, in scale, info, childrenFirst: true);
         }
 
         // todo: merge this into one that works for everything
         public void AnimateNodes2(int index, bool useNodeTransform, Matrix4 parentTansform, Vector3 scale, AnimationInfo info)
         {
+            AnimateNodes(index, useNodeTransform, in parentTansform, in scale, info, childrenFirst: false);
+        }
+
+        private void AnimateNodes(int index, bool useNodeTransform, in Matrix4 parentTansform, in Vector3 scale, AnimationInfo info,
+            bool childrenFirst)
+        {
+            NodeAnimationGroup? group = info.Node.Group;
+            int[]? map = group?.NodeMap(this);
+            int frame = group != null ? info.NodeFrame : 0;
+            // what every node with no transform of its own ends up with
+            Matrix4.Mult(in Matrix4.Identity, in parentTansform, out Matrix4 plain);
+            AnimateNodes(index, useNodeTransform, in parentTansform, in plain, in scale, group, map, frame, childrenFirst);
+        }
+
+        // childrenFirst: a node's children come before its Before/AfterTransform (AnimateNodes), or after (AnimateNodes2)
+        private void AnimateNodes(int index, bool useNodeTransform, in Matrix4 parentTansform, in Matrix4 plain, in Vector3 scale,
+            NodeAnimationGroup? group, int[]? map, int frame, bool childrenFirst)
+        {
+            Node[] nodes = _nodes;
             for (int i = index; i != -1;)
             {
-                Node node = Nodes[i];
-                Matrix4 transform = useNodeTransform ? node.Transform : Matrix4.Identity;
-                NodeAnimationGroup? group = info.Node.Group;
-                if (group != null && group.Animations.TryGetValue(node.Name, out NodeAnimation animation))
+                Node node = nodes[i];
+                ref Matrix4 animation = ref node.AnimationRef;
+                int played = map != null ? map[i] : -1;
+                if (played >= 0)
                 {
-                    transform = AnimateNode(group, animation, scale, info.NodeFrame);
+                    AnimateNode(group!, in group!.Table[played], in scale, frame, out animation);
                     if (node.ParentIndex != -1 && !node.AnimIgnoreParent)
                     {
-                        transform *= Nodes[node.ParentIndex].Animation;
+                        Matrix4.Mult(in animation, in nodes[node.ParentIndex].AnimationRef, out animation);
                     }
                 }
-                node.Animation = transform;
+                else if (useNodeTransform)
+                {
+                    animation = node.TransformRef;
+                }
+                else
+                {
+                    animation = Matrix4.Identity;
+                }
+                if (childrenFirst && node.ChildIndex != -1 && !node.AnimIgnoreChild)
+                {
+                    AnimateNodes(node.ChildIndex, useNodeTransform, in parentTansform, in plain, in scale, group, map, frame, childrenFirst);
+                }
+                bool changed = false;
                 if (node.AfterTransform.HasValue)
                 {
-                    node.Animation = node.AfterTransform.Value * node.Animation * parentTansform;
+                    animation = node.AfterTransform.Value * animation * parentTansform;
+                    changed = true;
                 }
                 else if (node.BeforeTransform.HasValue)
                 {
-                    node.Animation = node.Animation * parentTansform * node.BeforeTransform.Value;
+                    animation = animation * parentTansform * node.BeforeTransform.Value;
+                    changed = true;
                 }
-                if (node.ChildIndex != -1 && !node.AnimIgnoreChild)
+                if (!childrenFirst && node.ChildIndex != -1 && !node.AnimIgnoreChild)
                 {
-                    AnimateNodes2(node.ChildIndex, useNodeTransform, parentTansform, scale, info);
+                    AnimateNodes(node.ChildIndex, useNodeTransform, in parentTansform, in plain, in scale, group, map, frame, childrenFirst);
                 }
-                node.Animation *= parentTansform;
+                if (played < 0 && !useNodeTransform && !changed)
+                {
+                    animation = plain;
+                }
+                else
+                {
+                    Matrix4.Mult(in animation, in parentTansform, out animation);
+                }
                 i = node.NextIndex;
             }
         }
 
-        private Matrix4 AnimateNode(NodeAnimationGroup group, NodeAnimation animation, Vector3 modelScale, int currentFrame)
+        private static void AnimateNode(NodeAnimationGroup group, in NodeAnimation animation, in Vector3 modelScale, int currentFrame,
+            out Matrix4 result)
         {
-            float scaleX = InterpolateAnimation(group.Scales, animation.ScaleLutIndexX, currentFrame,
-                animation.ScaleBlendX, animation.ScaleLutLengthX, group.FrameCount);
-            float scaleY = InterpolateAnimation(group.Scales, animation.ScaleLutIndexY, currentFrame,
-                animation.ScaleBlendY, animation.ScaleLutLengthY, group.FrameCount);
-            float scaleZ = InterpolateAnimation(group.Scales, animation.ScaleLutIndexZ, currentFrame,
-                animation.ScaleBlendZ, animation.ScaleLutLengthZ, group.FrameCount);
-            float rotateX = InterpolateAnimation(group.Rotations, animation.RotateLutIndexX, currentFrame,
-                animation.RotateBlendX, animation.RotateLutLengthX, group.FrameCount, isRotation: true);
-            float rotateY = InterpolateAnimation(group.Rotations, animation.RotateLutIndexY, currentFrame,
-                animation.RotateBlendY, animation.RotateLutLengthY, group.FrameCount, isRotation: true);
-            float rotateZ = InterpolateAnimation(group.Rotations, animation.RotateLutIndexZ, currentFrame,
-                animation.RotateBlendZ, animation.RotateLutLengthZ, group.FrameCount, isRotation: true);
-            float translateX = InterpolateAnimation(group.Translations, animation.TranslateLutIndexX, currentFrame,
-                animation.TranslateBlendX, animation.TranslateLutLengthX, group.FrameCount);
-            float translateY = InterpolateAnimation(group.Translations, animation.TranslateLutIndexY, currentFrame,
-                animation.TranslateBlendY, animation.TranslateLutLengthY, group.FrameCount);
-            float translateZ = InterpolateAnimation(group.Translations, animation.TranslateLutIndexZ, currentFrame,
-                animation.TranslateBlendZ, animation.TranslateLutLengthZ, group.FrameCount);
-            var nodeMatrix = Matrix4.CreateTranslation(translateX / modelScale.X, translateY / modelScale.Y, translateZ / modelScale.Z);
-            nodeMatrix = DetMatrix.CreateRotationX(rotateX) * DetMatrix.CreateRotationY(rotateY) * DetMatrix.CreateRotationZ(rotateZ) * nodeMatrix;
-            nodeMatrix = Matrix4.CreateScale(scaleX, scaleY, scaleZ) * nodeMatrix;
-            return nodeMatrix;
+            float[] scales = group.Scales;
+            float[] rotations = group.Rotations;
+            float[] translations = group.Translations;
+            int frameCount = group.FrameCount;
+            float scaleX = Interpolate(scales, animation.ScaleLutIndexX, currentFrame,
+                animation.ScaleBlendX, animation.ScaleLutLengthX, frameCount);
+            float scaleY = Interpolate(scales, animation.ScaleLutIndexY, currentFrame,
+                animation.ScaleBlendY, animation.ScaleLutLengthY, frameCount);
+            float scaleZ = Interpolate(scales, animation.ScaleLutIndexZ, currentFrame,
+                animation.ScaleBlendZ, animation.ScaleLutLengthZ, frameCount);
+            float rotateX = Interpolate(rotations, animation.RotateLutIndexX, currentFrame,
+                animation.RotateBlendX, animation.RotateLutLengthX, frameCount, isRotation: true);
+            float rotateY = Interpolate(rotations, animation.RotateLutIndexY, currentFrame,
+                animation.RotateBlendY, animation.RotateLutLengthY, frameCount, isRotation: true);
+            float rotateZ = Interpolate(rotations, animation.RotateLutIndexZ, currentFrame,
+                animation.RotateBlendZ, animation.RotateLutLengthZ, frameCount, isRotation: true);
+            float moveX = Interpolate(translations, animation.TranslateLutIndexX, currentFrame,
+                animation.TranslateBlendX, animation.TranslateLutLengthX, frameCount) / modelScale.X;
+            float moveY = Interpolate(translations, animation.TranslateLutIndexY, currentFrame,
+                animation.TranslateBlendY, animation.TranslateLutLengthY, frameCount) / modelScale.Y;
+            float moveZ = Interpolate(translations, animation.TranslateLutIndexZ, currentFrame,
+                animation.TranslateBlendZ, animation.TranslateLutLengthZ, frameCount) / modelScale.Z;
+            if (!(scaleX > 0 && scaleY > 0 && scaleZ > 0
+                && Single.IsFinite(scaleX + scaleY + scaleZ + rotateX + rotateY + rotateZ + moveX + moveY + moveZ)))
+            {
+                var nodeMatrix = Matrix4.CreateTranslation(moveX, moveY, moveZ);
+                nodeMatrix = DetMatrix.CreateRotationX(rotateX) * DetMatrix.CreateRotationY(rotateY) * DetMatrix.CreateRotationZ(rotateZ) * nodeMatrix;
+                result = Matrix4.CreateScale(scaleX, scaleY, scaleZ) * nodeMatrix;
+                return;
+            }
+            // recomp: scale x rotation X x Y x Z x translation written out, without the products by 0 and 1 (four whole
+            // matrix products a node otherwise). The same floats to the last bit: the terms left out only ever add a zero,
+            // and the + 0f turns a -0 into the +0 those sums end in
+            MathF.SinAndCos(rotateX, out float sinX, out float cosX);
+            MathF.SinAndCos(rotateY, out float sinY, out float cosY);
+            MathF.SinAndCos(rotateZ, out float sinZ, out float cosZ);
+            float sinXsinY = sinX * sinY, cosXsinY = cosX * sinY;
+            result.Row0.X = scaleX * (cosY * cosZ) + 0f;
+            result.Row0.Y = scaleX * (cosY * sinZ) + 0f;
+            result.Row0.Z = scaleX * -sinY + 0f;
+            result.Row0.W = 0;
+            result.Row1.X = scaleY * (sinXsinY * cosZ + cosX * -sinZ) + 0f;
+            result.Row1.Y = scaleY * (sinXsinY * sinZ + cosX * cosZ) + 0f;
+            result.Row1.Z = scaleY * (sinX * cosY) + 0f;
+            result.Row1.W = 0;
+            result.Row2.X = scaleZ * (cosXsinY * cosZ + -sinX * -sinZ) + 0f;
+            result.Row2.Y = scaleZ * (cosXsinY * sinZ + -sinX * cosZ) + 0f;
+            result.Row2.Z = scaleZ * (cosX * cosY) + 0f;
+            result.Row2.W = 0;
+            result.Row3.X = moveX + 0f;
+            result.Row3.Y = moveY + 0f;
+            result.Row3.Z = moveZ + 0f;
+            result.Row3.W = 1;
         }
 
         public void AnimateMaterials(AnimationInfo info)
@@ -800,7 +898,13 @@ namespace MphRead
             }
         }
 
-        public float InterpolateAnimation(IReadOnlyList<float> values, int start, int frame, int blend, int lutLength, int frameCount,
+        public float InterpolateAnimation(float[] values, int start, int frame, int blend, int lutLength, int frameCount,
+            bool isRotation = false)
+        {
+            return Interpolate(values, start, frame, blend, lutLength, frameCount, isRotation);
+        }
+
+        private static float Interpolate(float[] values, int start, int frame, int blend, int lutLength, int frameCount,
             bool isRotation = false)
         {
             if (lutLength == 1)
@@ -842,34 +946,22 @@ namespace MphRead
         {
             for (int i = 0; i < NodeMatrixIds.Count; i++)
             {
-                Node node = Nodes[NodeMatrixIds[i]];
-                Matrix4 transform = node.Animation;
+                Node node = _nodes[NodeMatrixIds[i]];
                 if (node.BillboardMode == BillboardMode.Sphere || node.BillboardMode == BillboardMode.Cylinder)
                 {
-                    transform = transform.ClearRotation();
+                    SetMatrixStackValues(i, node.Animation.ClearRotation());
                 }
-                SetMatrixStackValues(i, transform);
+                else
+                {
+                    SetMatrixStackValues(i, in node.AnimationRef);
+                }
             }
         }
 
-        private void SetMatrixStackValues(int index, Matrix4 matrix)
+        private void SetMatrixStackValues(int index, in Matrix4 matrix)
         {
-            _matrixStackValues[16 * index] = matrix.M11;
-            _matrixStackValues[16 * index + 1] = matrix.M12;
-            _matrixStackValues[16 * index + 2] = matrix.M13;
-            _matrixStackValues[16 * index + 3] = matrix.M14;
-            _matrixStackValues[16 * index + 4] = matrix.M21;
-            _matrixStackValues[16 * index + 5] = matrix.M22;
-            _matrixStackValues[16 * index + 6] = matrix.M23;
-            _matrixStackValues[16 * index + 7] = matrix.M24;
-            _matrixStackValues[16 * index + 8] = matrix.M31;
-            _matrixStackValues[16 * index + 9] = matrix.M32;
-            _matrixStackValues[16 * index + 10] = matrix.M33;
-            _matrixStackValues[16 * index + 11] = matrix.M34;
-            _matrixStackValues[16 * index + 12] = matrix.M41;
-            _matrixStackValues[16 * index + 13] = matrix.M42;
-            _matrixStackValues[16 * index + 14] = matrix.M43;
-            _matrixStackValues[16 * index + 15] = matrix.M44;
+            // (a Matrix4 is its 16 floats in this order)
+            System.Runtime.InteropServices.MemoryMarshal.Cast<float, Matrix4>(_matrixStackValues.AsSpan())[index] = matrix;
         }
 
         public bool NodeParentsEnabled(Node node)
@@ -933,32 +1025,53 @@ namespace MphRead
             {
                 throw new ArgumentException(nameof(textureId));
             }
-            var pixels = new List<ColorRgba>();
-            TextureFormat textureFormat = recolor.Textures[textureId].Format;
-            if (textureFormat == TextureFormat.DirectRgb)
+            return DecodePixels(recolor, textureId, paletteId);
+        }
+
+        // recomp: a texture's pixels in an array of the known size, its lists read once (not per pixel)
+        internal static ColorRgba[] DecodePixels(Recolor recolor, int textureId, int paletteId)
+        {
+            ReadOnlySpan<TextureData> data = SpanOf(recolor.TextureData[textureId]);
+            var pixels = new ColorRgba[data.Length];
+            if (recolor.Textures[textureId].Format == TextureFormat.DirectRgb)
             {
-                for (int i = 0; i < recolor.TextureData[textureId].Count; i++)
+                for (int i = 0; i < pixels.Length; i++)
                 {
-                    uint color = recolor.TextureData[textureId][i].Data;
-                    byte alpha = recolor.TextureData[textureId][i].Alpha;
-                    pixels.Add(new ColorRgba(color, alpha));
+                    pixels[i] = new ColorRgba(data[i].Data, data[i].Alpha);
                 }
+                return pixels;
             }
-            else
+            if (paletteId < 0 || paletteId >= recolor.PaletteData.Count)
             {
-                if (paletteId < 0 || paletteId >= recolor.PaletteData.Count)
+                throw new ArgumentException(nameof(paletteId));
+            }
+            ReadOnlySpan<PaletteData> palette = SpanOf(recolor.PaletteData[paletteId]);
+            Span<ColorRgba> colors = stackalloc ColorRgba[256];
+            int known = Math.Min(palette.Length, colors.Length);
+            for (int i = 0; i < known; i++)
+            {
+                colors[i] = new ColorRgba(palette[i].Data);
+            }
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                uint index = data[i].Data;
+                if (index >= (uint)known)
                 {
-                    throw new ArgumentException(nameof(paletteId));
+                    throw new ArgumentOutOfRangeException(nameof(textureId)); // (as reading the palette past its end)
                 }
-                for (int i = 0; i < recolor.TextureData[textureId].Count; i++)
-                {
-                    int index = (int)recolor.TextureData[textureId][i].Data;
-                    ushort color = recolor.PaletteData[paletteId][index].Data;
-                    byte alpha = recolor.TextureData[textureId][i].Alpha;
-                    pixels.Add(new ColorRgba(color, alpha));
-                }
+                pixels[i] = colors[(int)index].WithAlpha(data[i].Alpha);
             }
             return pixels;
+        }
+
+        private static ReadOnlySpan<T> SpanOf<T>(IReadOnlyList<T> list)
+        {
+            return list switch
+            {
+                List<T> l => CollectionsMarshal.AsSpan(l),
+                T[] a => a,
+                _ => list.ToArray()
+            };
         }
     }
 
@@ -989,32 +1102,7 @@ namespace MphRead
             {
                 throw new ArgumentException(nameof(textureId));
             }
-            var pixels = new List<ColorRgba>();
-            TextureFormat textureFormat = Textures[textureId].Format;
-            if (textureFormat == TextureFormat.DirectRgb)
-            {
-                for (int i = 0; i < TextureData[textureId].Count; i++)
-                {
-                    uint color = TextureData[textureId][i].Data;
-                    byte alpha = TextureData[textureId][i].Alpha;
-                    pixels.Add(ColorFromShort(color, alpha));
-                }
-            }
-            else
-            {
-                if (palettteId < 0 || palettteId >= PaletteData.Count)
-                {
-                    throw new ArgumentException(nameof(palettteId));
-                }
-                for (int i = 0; i < TextureData[textureId].Count; i++)
-                {
-                    int index = (int)TextureData[textureId][i].Data;
-                    ushort color = PaletteData[palettteId][index].Data;
-                    byte alpha = TextureData[textureId][i].Alpha;
-                    pixels.Add(ColorFromShort(color, alpha));
-                }
-            }
-            return pixels;
+            return Model.DecodePixels(this, textureId, palettteId);
         }
 
         public IReadOnlyList<ColorRgba> GetPalettePixels(int palettteId)
@@ -1044,7 +1132,8 @@ namespace MphRead
         {
             foreach (Texture texture in textures)
             {
-                if (!Enum.IsDefined(typeof(TextureFormat), texture.Format))
+                if (texture.Format is not (TextureFormat.Palette2Bit or TextureFormat.Palette4Bit or TextureFormat.Palette8Bit
+                    or TextureFormat.PaletteA5I3 or TextureFormat.DirectRgb or TextureFormat.PaletteA3I5))
                 {
                     throw new ProgramException($"Invalid texture format {texture.Format}.");
                 }

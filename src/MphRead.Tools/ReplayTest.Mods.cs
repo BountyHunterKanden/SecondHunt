@@ -79,8 +79,32 @@ end)
                 LiveMods.Detach();
                 check($"mod replay: plays back exact with the mod ({play.Verdict()})", play.Exact);
 
+                // the REPLAYS list, where no mods are attached (12-26: every modded replay was greyed there)
+                file.Build = MphRecomp.Update.UpdateHost.AppVersion;
+                string listed = ReplayLibrary.Save(data, file, new DateTime(2026, 12, 26, 12, 0, 0));
+                ReplayInfo Listed() => ReplayLibrary.List(data).Single(i => i.Path == listed);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                ReplayInfo here = Listed();
+                double first = sw.Elapsed.TotalMilliseconds;
+                sw.Restart();
+                Listed();
+                check($"mod replay: the list offers it with the mod installed and not attached ({here.Refused ?? "plays"}; "
+                    + FormattableString.Invariant($"{first:0.0} ms, again {sw.Elapsed.TotalMilliseconds:0.0} ms)"), here.PlaysHere && !here.Pending);
+                check("mod replay: a headless check still refuses it (it runs no mods)", ReplayPlayer.CheckBeforeStart(file) != null);
+                bool wasPublic = MphRecomp.Config.RecompSettings.PublicBuild;
+                MphRecomp.Config.RecompSettings.PublicBuild = true;
+                check("mod replay: a public build's list is as it was", Listed().Refused == "missing mod double 1.0.0");
+                MphRecomp.Config.RecompSettings.PublicBuild = wasPublic;
+                Directory.Move(modDir, modDir + "-away");
+                Directory.Move(Path.Combine(data, "mods"), Path.Combine(data, "mods-away"));
+                check("mod replay: the list greys it without the mod", Listed().Refused?.Contains("double") == true);
+                Directory.Move(Path.Combine(data, "mods-away"), Path.Combine(data, "mods"));
+                Directory.Move(modDir + "-away", modDir);
+                check("mod replay: and offers it when the mod is back", Listed().PlaysHere);
+
                 // the mod changed after the match: refused
                 File.AppendAllText(Path.Combine(modDir, "main.lua"), "\n-- changed\n");
+                check($"mod replay: the list greys it when the mod changed ({Listed().Refused})", Listed().Refused?.Contains("changed") == true);
                 LiveMods.Attach(data, "replay");
                 Run changed = Replay(file, View.NoDraw, false, null);
                 LiveMods.Detach();

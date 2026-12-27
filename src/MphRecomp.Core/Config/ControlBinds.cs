@@ -20,9 +20,9 @@ using System.Linq;
 // on a PC the movement keys). The Trooper deploys and recalls the drone with the hunter's MORPH (2026-10-19: no deploy
 // function of its own, it clashed with morph), so MORPH is read with the drone's too and can't share a button with them; an
 // old "dronedeploy" entry in the saved lists is dropped by Tidy like any id no longer listed.
-// Fixed, never offered: the sticks, Start (pause), the menus' and dialogs' own buttons; on a PC Esc (pause), M (map), the arrow keys (the controller's D-pad) and F1-F12. (R3 = push to
+// Fixed, never offered: the sticks, Start (pause), the menus' and dialogs' own buttons; on a PC Esc (pause), the arrow keys (the controller's D-pad) and F1-F12. (R3 = push to
 // talk and Select = the map and the live scoreboard are functions since owner 2026-10-11; Tab is a PC's scoreboard, owner
-// 2026-10-11, no longer its pause. L3 since 2026-10-24, thread D: no function by default; while it has none it keeps its
+// 2026-10-11, no longer its pause, and M its map, a function too since 2026-12-24. L3 since 2026-10-24, thread D: no function by default; while it has none it keeps its
 // own, the dev status text and, with R3, the gun-adjust pause, so L3 + R3 as a combo isn't offered.)
 // Weapons (owner 2026-10-15: "bindable keys to each weapon"): on a PC's keyboard a function per weapon, pressed = pick it
 // (as the PC's 1-9 keys always did, now their defaults), the WEAPON KEYS section. A controller's (owner 2026-12-03, triage
@@ -72,6 +72,7 @@ namespace MphRecomp.Config
             new(Jump, "jump", "jumps. in the morph ball, boosts.", new[] { "A", "L1" }),
             new(Morph, "morph", "enters and exits alt form.", new[] { "X" }),
             new(WeaponMenu, "weapon\nmenu", "hold for the weapon ring, point the right stick at a weapon, let go to equip it.", new[] { "L2" }),
+            new(ScanVisor, "scan\nvisor", "turn the scan visor on or off in campaign.", new[] { "DpadUp" }),
             // (owner 2026-10-17, C10: scan and zoom their own rows; L2 is the weapon menu, scan and zoom at once, sorted by
             // what's going on: CampaignRenderer.BuildInput)
             new(Scan, "scan", "with the scan visor on hold to scan.", new[] { "Y", "L2" }),
@@ -87,7 +88,6 @@ namespace MphRecomp.Config
                 + "sight, but only when you press it while the reticle is lit.", new[] { "DpadUp" }, ZoomStep),
             new(ZoomOut, "zoom\nout", "with zoom step on, this button will step down from second and first zoom level back to "
                 + "regular aiming.", new[] { "DpadDown" }, ZoomStep),
-            new(ScanVisor, "scan\nvisor", "turn the scan visor on or off in campaign.", new[] { "DpadUp" }),
             new(Missiles, "missiles", "switches to missiles.", new[] { "DpadDown" }),
             new(PrevWeapon, "previous\nweapon", "the previous weapon you have with ammo.", new[] { "DpadLeft" }),
             new(NextWeapon, "next\nweapon", "the next weapon you have with ammo.", new[] { "DpadRight" }),
@@ -160,14 +160,21 @@ namespace MphRecomp.Config
             new(OmegaCannon, "omega\ncannon", "picks the omega cannon, when you have it.", new[] { "D9" }),
             new(PirateBlaster, "pirate\nblaster", "picks the pirate blaster, when you have it.", new[] { "D0" }),
             new(Talk, "push to\ntalk", "online voice chat: hold to talk.", new[] { "V" }, Common),
-            // (owner 2026-10-11: Tab, the usual PC scoreboard key; Esc pauses, M is the map)
+            // (Discord, Albino 2026-12-21, owner "good call ill include this": M was fixed and had no row; the host asks
+            // KeyboardMouseInput.MapPress)
+            new(Map, "map", "in the campaign, opens and closes the map.", new[] { "M" }, Common),
+            // (owner 2026-10-11: Tab, the usual PC scoreboard key; Esc pauses)
             new(Scoreboard, "scoreboard", "in a match, hold for the live scoreboard.", new[] { "Tab" }, Common),
             new(DroneFire, "drone\nblasters", "hold to unfold the drone's blasters and fire.", new[] { "Mouse.Left" }, Drone),
             new(DroneLaser, "cutting\nlaser", "fire the drone's sweeping laser.", new[] { "Mouse.Right" }, Drone),
             new(DroneRise, "rise", "hold to fly the drone up, let go to sink.", new[] { "Space" }, Drone),
         };
 
-        public static Function[] Functions(bool keys) => keys ? KeyFunctions : PadFunctions;
+        public static Function[] Functions(bool keys)
+        {
+            return keys ? KeyFunctions : PadFunctions;
+        }
+
 
         private static Dictionary<string, string[]> BindsOf(RecompSettings s, bool keys) => keys ? s.KeyBinds : s.PadBinds;
 
@@ -355,13 +362,14 @@ namespace MphRecomp.Config
         private static readonly string[] PadOrder =
         {
             "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "ThumbL", "ThumbR", "DpadUp", "DpadDown", "DpadLeft", "DpadRight", "Select",
+            "M1", "M2", // (a handheld's rear buttons, owner 2026-12-24 "add m1 and m2 as their own buttons"; no function by default)
         };
 
         private static readonly HashSet<string> PadNames = new(PadOrder, StringComparer.Ordinal);
 
         private static readonly HashSet<string> ReservedKeys = new(StringComparer.Ordinal)
         {
-            "Unknown", "Escape", "M", "Up", "Down", "Left", "Right", // (1-9: the weapons' defaults since 2026-10-15, free to move)
+            "Unknown", "Escape", "Up", "Down", "Left", "Right", // (1-9: the weapons' defaults since 2026-10-15, free to move)
         };
 
         // can a player give this button (or combo: two or three different allowed buttons, no mouse wheel) to a function

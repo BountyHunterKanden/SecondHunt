@@ -11,6 +11,10 @@ namespace MphRecomp.PrimeMusic
     public static class MusicLibrary
     {
         public const string Shuffle = "shuffle";
+        // the picker's ALL tab's shuffle (owner 2026-12-10: "shuffle under all should shuffle all"): every imported song,
+        // ticked or not. (An older build reads it as an unknown song: the game's own music.)
+        public const string ShuffleAll = "shuffle-all";
+        public static bool IsShuffle(string? choice) => choice == Shuffle || choice == ShuffleAll;
 
         // the game names the lists show
         public static string GameName(string game) => game switch
@@ -29,18 +33,53 @@ namespace MphRecomp.PrimeMusic
         // every song the lists know: MPH's own (HuntersMusic), then the Prime recipes (TrackCatalog.All stays the recipes
         // alone: the import pages list it)
         static readonly Lazy<IReadOnlyList<Track>> s_all = new(() => HuntersMusic.All.Concat(TrackCatalog.All).ToList());
-        public static IReadOnlyList<Track> All => s_all.Value;
+        public static IReadOnlyList<Track> All
+        {
+            get
+            {
+                return s_all.Value;
+            }
+        }
 
         // every imported song, in the menus' order (game, area, MusicCatalog's list)
-        public static List<Track> Imported(string? importRoot) =>
-            importRoot == null || !On ? new List<Track>() : MusicCatalog.Sorted(All.Where(t => TrackCatalog.Usable(importRoot, t)));
+        public static List<Track> Imported(string? importRoot)
+        {
+            return importRoot == null || !On ? new List<Track>() : MusicCatalog.Sorted(All.Where(t => TrackCatalog.Usable(importRoot, t)));
+        }
 
         // the imported songs the player keeps in the lists and shuffles
         public static List<Track> Shown(string? importRoot, ICollection<string>? hidden) =>
-            Imported(importRoot).Where(t => hidden == null || !hidden.Contains(t.Id)).ToList();
+            Imported(importRoot).Where(t => !Off(hidden, t.Id)).ToList();
+
+        // is a song unticked in one of SONG LIST's two lists (RecompSettings.HiddenSongs / MenuHiddenSongs)
+        public static bool Off(ICollection<string>? hidden, string id)
+        {
+            return hidden != null && hidden.Contains(id);
+        }
+
+        // a song unticked or ticked in one of them. Never a repeat in it: a group switch used to add a song already hidden
+        // again, and one Remove then left it hidden (owner 2026-10-29, "toggling the all ... breaks the rest of the
+        // checkmarks"); a repeat saved by that build is cleared by the RemoveAll
+        public static void SetOff(List<string> hidden, string id, bool off)
+        {
+            hidden.RemoveAll(x => x == id);
+            if (off) hidden.Add(id);
+        }
+
+        // MATCH MUSIC / MENU MUSIC's picker tabs (RecompMenus.AllTab; owner 2026-12-10: "tabs you could switch between when
+        // you clicked that row ... the all tab shows all songs for you to pick from, regardless of your playlist"):
+        // false = PLAYLIST, true = ALL; PLAYLIST each time the picker opens. The rows, shuffle and SONG LIST don't change.
+        public static bool MatchAll { get; set; }
+        public static bool MenuAll { get; set; }
+
+        // the songs the picker lists: the playlist's, or on ALL every imported one
+        public static List<Track> Selectable(string? importRoot, ICollection<string>? hidden, bool all) =>
+            all ? Imported(importRoot) : Shown(importRoot, hidden);
 
         // a song's name in the menus, in their lower case (their small capitals): "chozo ruins theme", "thardus fight"
-        public static string ShortTitle(Track t) => MusicCatalog.Of(t).Label;
+        // (a song made from another disc's own mix says so: "bryyo (europe mix)", TrackCatalog.Label)
+        public static string ShortTitle(Track t) =>
+            TrackCatalog.Label(MatchMusic.ImportRoot, t) is string mix ? $"{MusicCatalog.Of(t).Label} ({mix.ToLowerInvariant()})" : MusicCatalog.Of(t).Label;
 
         // a lettered or numbered song's last letter ("chozo ruins, outside b" -> "b", "chykka fight 2" -> "2"), else ""
         public static string Letter(Track t)
@@ -61,9 +100,9 @@ namespace MphRecomp.PrimeMusic
         public static Track? Resolve(string? choice, string? importRoot, ICollection<string>? hidden, string? last, Random rng)
         {
             if (String.IsNullOrEmpty(choice) || importRoot == null || !On) return null;
-            if (choice == Shuffle)
+            if (IsShuffle(choice))
             {
-                List<Track> shown = Shown(importRoot, hidden);
+                List<Track> shown = choice == ShuffleAll ? Imported(importRoot) : Shown(importRoot, hidden);
                 if (shown.Count > 1) shown.RemoveAll(t => t.Id == last);
                 return shown.Count == 0 ? null : shown[rng.Next(shown.Count)];
             }
@@ -85,6 +124,35 @@ namespace MphRecomp.PrimeMusic
 
         static readonly Random s_rng = new();
         static string? s_last;   // the last shuffled song, so the next match plays another
+
+        // The next match's song picked and its files read (up to ~10 MB) on the worker that builds the match during START's
+        // lead-in, not on the match's first frame. The app hands it over with Choice; the match's first room music takes
+        // it if it was picked from the same choice, playlist and last song, else the song is picked there as before.
+        public sealed record Opened(string Choice, string? Root, string[] Hidden, string? Last, Track Song, IMusicStream? Stream)
+        {
+            internal bool Fits(string choice, string? root, ICollection<string>? hidden) =>
+                choice == Choice && root == Root && Last == s_last && Hidden.SequenceEqual(hidden ?? Array.Empty<string>());
+        }
+        public static Opened? Ahead { get; set; }
+
+        public static Opened? OpenAhead(string choice, ICollection<string>? hidden, string? root)
+        {
+            string? last = s_last;
+            if (MusicLibrary.Resolve(choice, root, hidden, last, s_rng) is not Track song) return null;
+            IMusicStream? stream = null;
+            if (!song.Hunters)
+            {
+                try
+                {
+                    stream = TrackCatalog.Open(root!, song);
+                }
+                catch (Exception)
+                {
+                    // (Play opens it again and says why it won't)
+                }
+            }
+            return new Opened(choice, root, (hidden ?? Array.Empty<string>()).ToArray(), last, song, stream);
+        }
 
         readonly IMusicOutput _out;
         readonly MphRead.Music.IRoomMusicHost? _inner;
@@ -111,17 +179,21 @@ namespace MphRecomp.PrimeMusic
             {
                 // the mode's music changes (Capture, Defender: tracks 1 and 2) keep the song playing
                 if (roomId == _room && _playing != null) return true;
-                Track? song = MusicLibrary.Resolve(Choice, ImportRoot, Hidden, s_last, s_rng) ?? RoomSong(roomId);
-                if (song != null && Play(song))
+                (Opened? ahead, Ahead) = (Ahead, null);
+                if (ahead != null && !ahead.Fits(Choice, ImportRoot, Hidden)) ahead = null;
+                Track? song = ahead?.Song ?? MusicLibrary.Resolve(Choice, ImportRoot, Hidden, s_last, s_rng)
+                    ?? RoomSong(roomId);
+                if (song != null && Play(song, ahead: ahead?.Stream))
                 {
                     _room = roomId;
-                    if (Choice == MusicLibrary.Shuffle) s_last = song.Id;
+                    if (MusicLibrary.IsShuffle(Choice)) s_last = song.Id;
                     return true;
                 }
             }
             if (_playing != null) Stop(0);
             return _inner?.PlayRoom(roomId, track) == true;
         }
+
 
         // with the arena's own music chosen: a room that brings its own song (EchoesArena.Def.Music, the Main Quarry's
         // Mines track) plays it when it's imported, else the room's host as before
@@ -133,7 +205,7 @@ namespace MphRecomp.PrimeMusic
             return t != null && TrackCatalog.Usable(ImportRoot, t) ? t : null;
         }
 
-        bool Play(Track song)
+        bool Play(Track song, float fade = 0, IMusicStream? ahead = null)
         {
             try
             {
@@ -146,8 +218,8 @@ namespace MphRecomp.PrimeMusic
                     _log?.Invoke($"match music: {song.Title} (HUNTERS, {song.Id})");
                     return true;
                 }
-                IMusicStream stream = TrackCatalog.Open(ImportRoot!, song);
-                _out.Start(stream, song.Gain, fadeIn: 0.01f, delay: 0, oldFadeOut: 0, repeat: true);
+                IMusicStream stream = ahead ?? TrackCatalog.Open(ImportRoot!, song);
+                _out.Start(stream, song.Gain, fadeIn: 0.01f, delay: 0, oldFadeOut: fade, repeat: true);
                 _playing = song;
                 _log?.Invoke($"match music: {song.Title} ({MusicLibrary.GameName(song.Game)}, {song.Id})");
                 return true;

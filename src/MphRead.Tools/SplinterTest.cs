@@ -23,6 +23,8 @@ namespace MphRead
     //   -splintertest spawn [out=] [ROOM]: the imported Splinter in a campaign room (UNIT1_RM1): its numbers from enemy.cfg,
     //                                 its state machine from the player seeing it to the pounce and back, a hit, death
     //   -splintertest grenchler [out=] [ROOM]: the imported Grenchler (import name=MP2Grenchler first), SplinterTest.Grenchler.cs
+    //   -splintertest modelfx [out=] [fx=<folder of .part>]: every effect's CollectModels under every rule set (the imported
+    //                                 Grenchler's by default; its 543f0fa7 overflowed the stack until 2026-12-26)
     internal static partial class SplinterTest
     {
         static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
@@ -70,7 +72,8 @@ namespace MphRead
             if (mode == "grenchler") { Grenchler(args); return; }
             if (mode == "fxbench") { FxBench(args); return; }
             if (mode == "hitch") { Hitch(args); return; }
-            Console.WriteLine("usage: -splintertest survey|events|import|parts|spawn|render|grenchler|fxbench [disc=] [out=] [png=] [ROOM]");
+            if (mode == "modelfx") { ModelFx(args); return; }
+            Console.WriteLine("usage: -splintertest survey|events|import|parts|spawn|render|grenchler|fxbench|modelfx [disc=] [out=] [png=] [ROOM]");
         }
 
         // the effects' CPU cost and a hash of everything they draw (fx=<folder of .part> [echoes=1] [p1=1] [mp3=1 retro=1]
@@ -189,6 +192,53 @@ namespace MphRead
             if (Arg(args, "kinds") == "1") Console.WriteLine("  boards by effect: " + string.Join(", ", perId.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key:x8} {kv.Value}")));
             double one(long t) => t * 1e6 / System.Diagnostics.Stopwatch.Frequency;
             Console.WriteLine($"  per run: step {us(stepTicks):0} us, collect {us(collectTicks):0} us (mean of {reps}); fastest after the first: step {one(stepMin):0}, collect {one(collectMin):0}");
+        }
+
+        // every effect of an Echoes folder, sprites and models, through each rule set RetroParticles has (the other games' must
+        // leave an Echoes effect at the plain output): a crash ends the process, so reaching the end is the check; 543f0fa7
+        // (its ADV5-7 read themselves) must draw its debris too
+        static void ModelFx(string[] args)
+        {
+            const uint debris = 0x543f0fa7;
+            string dir = Arg(args, "fx") ?? Path.Combine(Out(args), "MP2Grenchler", "body", "fx");
+            if (!Directory.Exists(dir)) { Console.WriteLine($"FAIL no effects at {dir}: run -splintertest import name=MP2Grenchler first"); return; }
+            var rules = new (string Name, Action<RetroParticles> Set)[]
+            {
+                ("plain", _ => { }), ("EchoesFull", l => l.EchoesFull = true), ("RetroRules", l => l.RetroRules = true),
+                ("CorruptionFull", l => l.RetroRules = l.CorruptionFull = true), ("Prime1Rules", l => l.Prime1Rules = true),
+                ("Prime1Full", l => l.Prime1Rules = l.Prime1Pulls = l.Prime1Full = true),
+            };
+            foreach ((string name, Action<RetroParticles> set) in rules)
+            {
+                RetroParticles lib = RetroParticles.Load(dir, echoes: true);
+                set(lib);
+                int effects = 0, models = 0, own = 0, bad = 0;
+                var boards = new List<RetroBillboard>();
+                var into = new List<RetroModelParticle>();
+                foreach (string f in Directory.GetFiles(dir, "*.part"))
+                {
+                    uint id = Convert.ToUInt32(Path.GetFileNameWithoutExtension(f), 16);
+                    effects++;
+                    for (int follow = 0; follow < 2; follow++)
+                    {
+                        var sys = new RetroParticleSystem(lib, id, Matrix4.Identity, follow: follow == 1, seed: 1234);
+                        for (int frame = 0; frame < 300; frame++)
+                        {
+                            sys.Step();
+                            boards.Clear();
+                            into.Clear();
+                            sys.Collect(boards);
+                            sys.CollectModels(into);
+                            models += into.Count;
+                            if (id == debris) own += into.Count;
+                            foreach (RetroModelParticle m in into) if (!float.IsFinite(m.Transform.M11 + m.Transform.M22 + m.Transform.M33 + m.Transform.M41 + m.Transform.M42 + m.Transform.M43)) bad++;
+                        }
+                    }
+                }
+                Check(bad == 0 && effects > 0, $"{name}: {effects} effects x 2, {models} models collected, {bad} not finite");
+                if (lib.Get(debris) != null) Check(own > 0, $"{name}: {debris:x8} drew {own} models");
+            }
+            Console.WriteLine(_fails == 0 ? "== ALL OK" : $"== {_fails} FAILED");
         }
 
         // List.Sort with DrawDroneFx's old comparison vs its index sort on precomputed keys (CampaignRenderer.SortFxBoards)

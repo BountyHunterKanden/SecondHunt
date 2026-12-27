@@ -23,6 +23,15 @@ namespace MphRecomp.Import
             img.SaveAsPng(f, Encoder);
         }
 
+        // the same, not to a file
+        public static byte[] Bytes(byte[] rgba, int width, int height)
+        {
+            using Image<Rgba32> img = Image.LoadPixelData<Rgba32>(rgba, width, height);
+            using var m = new MemoryStream();
+            img.SaveAsPng(m, Encoder);
+            return m.ToArray();
+        }
+
         // a PNG back to RGBA8 (for checks)
         public static byte[] Read(string path, out int width, out int height)
         {

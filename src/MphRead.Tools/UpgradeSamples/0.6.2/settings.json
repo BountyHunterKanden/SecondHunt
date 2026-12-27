@@ -1,0 +1,538 @@
+{
+  "FrameRate": 61,
+  "FpsLimit": 2,
+  "SmoothFrames": false,
+  "AimView": "instant",
+  "StickCurve": "modern",
+  "MouseRoll": true,
+  "SlowMovePercent": 43,
+  "LeftStickDeadZone": 16,
+  "RightStickDeadZone": 17,
+  "AimCurve": "linear",
+  "ScoreboardToggle": true,
+  "SpiderToggle": true,
+  "MissileToggleLastBeam": true,
+  "RingPowerCentre": true,
+  "SlowMoveToggle": true,
+  "RenderScale": 103,
+  "SmoothTextures": true,
+  "Music": "original",
+  "MenuLayout": "combined",
+  "FirstHuntMenuLayout": "combined",
+  "FhShMenuMusic": true,
+  "FhShTrainingMusic": true,
+  "FhShMatchMusic": true,
+  "FhShObjects": true,
+  "SmoothMenus": true,
+  "MenuArtHd": false,
+  "MenuArtSuit": "x6",
+  "WideTouchBar": false,
+  "RedrawArt": false,
+  "DeveloperMode": true,
+  "StatusText": true,
+  "SamusSuit": "MP1PowerSuit",
+  "TrooperSkin": "MP1PowerTrooper",
+  "SyluxSkin": "original",
+  "ThirdPerson": true,
+  "ThirdPersonLeft": true,
+  "MatchThirdPerson": true,
+  "MapDetailed": true,
+  "MapPrime": false,
+  "LogbookAllScans": true,
+  "CampaignAltHop": false,
+  "GuardianWeaponSkins": true,
+  "PrimeHud": false,
+  "CampaignRadar": false,
+  "RadarPickups": false,
+  "HudSway": false,
+  "ScreenShake": false,
+  "ShotIndicator": "true",
+  "HelmetOpacity": 102,
+  "VisorOpacity": 103,
+  "ReadoutOpacity": 101,
+  "ReadoutOpacityLocked": true,
+  "HorizontalFov": 112,
+  "Gyro": "off",
+  "GyroSensitivity": 153,
+  "GyroAxis": "yaw",
+  "GyroButton": "always",
+  "PadGyroAxis": "player",
+  "GyroPitchSensitivity": 1,
+  "GyroInvertPitch": true,
+  "GyroInvertYaw": true,
+  "GyroDeadband": 2.25,
+  "GyroSmoothing": 22,
+  "GyroAccel": 3,
+  "GyroZoomPaired": false,
+  "GyroZoomSensitivity": 151,
+  "PadLayout": "auto",
+  "PadInBackground": true,
+  "TouchControls": "auto",
+  "TouchAim": "stick",
+  "TouchSens": 0.25,
+  "TouchZoomPaired": false,
+  "TouchZoomSens": 2.25,
+  "TouchPitchPercent": 2,
+  "TouchFireAim": false,
+  "TouchLayouts": {
+    "Samus": {
+      "Samus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x17",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      },
+      "Noxus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x18",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      }
+    },
+    "Noxus": {
+      "Samus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x19",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      },
+      "Noxus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x20",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      }
+    }
+  },
+  "TouchOpacity": 101,
+  "TouchPictures": true,
+  "HudLayouts": {
+    "Samus": {
+      "Samus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x22",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      },
+      "Noxus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x23",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      }
+    },
+    "Noxus": {
+      "Samus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x24",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      },
+      "Noxus": {
+        "X": 0.25,
+        "Y": 0.25,
+        "Anchor": "x25",
+        "Scale": 1.25,
+        "Opacity": 1.25,
+        "Hidden": true,
+        "Shown": true
+      }
+    }
+  },
+  "HudReticles": {
+    "Samus": {
+      "Layers": [
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x26"
+        },
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x27"
+        }
+      ]
+    },
+    "Noxus": {
+      "Layers": [
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x28"
+        },
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x29"
+        }
+      ]
+    }
+  },
+  "HudSniperReticles": {
+    "Samus": {
+      "Layers": [
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x30"
+        },
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x31"
+        }
+      ]
+    },
+    "Noxus": {
+      "Layers": [
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x32"
+        },
+        {
+          "Kind": "dot",
+          "Color": "FFFFFF",
+          "Size": 1.25,
+          "Thickness": 1.25,
+          "Gap": 2.25,
+          "Opacity": 1.25,
+          "Outline": true,
+          "EnemyColor": "x33"
+        }
+      ]
+    }
+  },
+  "HudStyles": {
+    "Samus": {
+      "Samus": "x34",
+      "Noxus": "x35"
+    },
+    "Noxus": {
+      "Samus": "x36",
+      "Noxus": "x37"
+    }
+  },
+  "HudPerHunter": true,
+  "HudSharedParts": [
+    "x38",
+    "x39"
+  ],
+  "GameControlType": 2,
+  "GameSensitivity": 11,
+  "GameLookInvert": true,
+  "GameLookInvertX": true,
+  "MouseInvertY": true,
+  "MouseInvertX": true,
+  "TouchInvertY": true,
+  "TouchInvertX": true,
+  "AimPitchPercent": 101,
+  "MousePitchPercent": 102,
+  "MouseSens": 2.75,
+  "ZoomSensPaired": false,
+  "ZoomSensitivity": 11,
+  "ZoomMouseSens": 2.75,
+  "ZoomStep": true,
+  "ZoomReadyIcon": false,
+  "DroneDialsSwapped": true,
+  "TryActiveBots": true,
+  "PadBinds": {
+    "fire": [
+      "A",
+      "L1"
+    ],
+    "jump": [
+      "X"
+    ],
+    "morph": [
+      "L2"
+    ],
+    "weaponmenu": [
+      "Y",
+      "L2"
+    ],
+    "scan": [
+      "L2"
+    ],
+    "zoom": [
+      "L2"
+    ],
+    "spider": [
+      "L1"
+    ],
+    "althop": [
+      "DpadUp"
+    ],
+    "zoomin": [
+      "DpadDown"
+    ],
+    "zoomout": [
+      "DpadUp"
+    ],
+    "scanvisor": [
+      "DpadDown"
+    ],
+    "missiles": [
+      "DpadLeft"
+    ],
+    "prevweapon": [
+      "DpadRight"
+    ],
+    "nextweapon": [
+      "R1"
+    ],
+    "missiletoggle": [],
+    "powerbeam": [],
+    "voltdriver": [],
+    "battlehammer": [],
+    "imperialist": [],
+    "judicator": [],
+    "magmaul": [],
+    "shockcoil": [],
+    "omegacannon": [],
+    "pirateblaster": [],
+    "chat": [
+      "ThumbR"
+    ],
+    "talk": [
+      "Select"
+    ],
+    "map": [
+      "Select"
+    ],
+    "scoreboard": [],
+    "gyro": [
+      "R2",
+      "B"
+    ],
+    "dronefire": [
+      "L2"
+    ],
+    "dronelaser": [
+      "A",
+      "L1"
+    ],
+    "dronerise": [
+      "R2",
+      "B"
+    ]
+  },
+  "KeyBinds": {
+    "forward": [
+      "S"
+    ],
+    "back": [
+      "A"
+    ],
+    "left": [
+      "D"
+    ],
+    "right": [
+      "LeftShift"
+    ],
+    "slowmove": [
+      "Mouse.Left"
+    ],
+    "fire": [
+      "Mouse.Right"
+    ],
+    "zoom": [
+      "Mouse.Right"
+    ],
+    "spider": [
+      "X"
+    ],
+    "althop": [
+      "Mouse.Right",
+      "Q"
+    ],
+    "scan": [
+      "R"
+    ],
+    "zoomin": [
+      "F"
+    ],
+    "zoomout": [
+      "Space"
+    ],
+    "jump": [
+      "C"
+    ],
+    "morph": [
+      "Q"
+    ],
+    "bombs": [
+      "E"
+    ],
+    "scanvisor": [
+      "Mouse.Middle"
+    ],
+    "weaponmenu": [
+      "Wheel.Down"
+    ],
+    "nextweapon": [
+      "Wheel.Up"
+    ],
+    "prevweapon": [
+      "D1"
+    ],
+    "powerbeam": [
+      "D2"
+    ],
+    "missiles": [
+      "D3"
+    ],
+    "voltdriver": [
+      "D4"
+    ],
+    "battlehammer": [
+      "D5"
+    ],
+    "imperialist": [
+      "D6"
+    ],
+    "judicator": [
+      "D7"
+    ],
+    "magmaul": [
+      "D8"
+    ],
+    "shockcoil": [
+      "D9"
+    ],
+    "omegacannon": [
+      "D0"
+    ],
+    "pirateblaster": [
+      "V"
+    ],
+    "talk": [
+      "Tab"
+    ],
+    "scoreboard": [
+      "Mouse.Left"
+    ],
+    "dronefire": [
+      "Mouse.Right"
+    ],
+    "dronelaser": [
+      "Space"
+    ],
+    "dronerise": [
+      "W"
+    ]
+  },
+  "BindsVersion": 2,
+  "ChatToggle": true,
+  "Rumble": true,
+  "ClassicControlsPage": true,
+  "SfxVolume": 10,
+  "MusicVolume": 11,
+  "Speakers": "stereo",
+  "MatchMusic": "x56",
+  "MenuMusic": "x57",
+  "MusicPicker": true,
+  "HiddenSongs": [
+    "x58",
+    "x59"
+  ],
+  "HiddenMenuSongs": [
+    "x60",
+    "x61"
+  ],
+  "ShowAddress": false,
+  "ShowName": false,
+  "ShowFriendCode": false,
+  "RecordReplays": false,
+  "PrepareReplays": "after",
+  "UnlockEverything": true,
+  "CheckUpdatesAtLaunch": false,
+  "CloudSave": true,
+  "SkipBootLogos": true,
+  "SecondHuntLogo": true,
+  "MenuArenaBackdrop": true,
+  "HolidayMode": "off",
+  "HolidayDefault": 4,
+  "DeathAnimation": "vanilla",
+  "DeathVanillaOrbs": true,
+  "HunterIce": "vanilla",
+  "SkipIntro": true,
+  "ImportSavesOnNewFile": true,
+  "SpeedrunTimer": "off",
+  "SpeedrunSplits": false,
+  "DisabledMods": [
+    "x63",
+    "x64"
+  ],
+  "ModOrder": [
+    "x65",
+    "x66"
+  ],
+  "ModSettings": {
+    "Samus": {
+      "Samus": "x67",
+      "Noxus": "x68"
+    },
+    "Noxus": {
+      "Samus": "x69",
+      "Noxus": "x70"
+    }
+  }
+}

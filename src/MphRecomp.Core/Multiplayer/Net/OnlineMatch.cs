@@ -281,8 +281,8 @@ namespace MphRecomp.Multiplayer.Net
         // are checked against) plus PlayVersionAhead. Raise PlayVersionAhead when a release changes how matches play but
         // keeps the replay version, so older apps must update to play online and old replays still play (0.6.0-beta: 23 =
         // sim 22 + 1, the capped ceiling push and the force-field push-out; owner 2026-12-07 "must be on same version to
-        // play online"). It only ever goes up: a sim bump raises it too
-        public const int PlayVersionAhead = 1;
+        // play online"; 0.7.0-beta: 24, the Hyper Beam and Ball, the click buffer and Capture's team colours). It only ever goes up: a sim bump raises it too
+        public const int PlayVersionAhead = 2;
         public const int PlayVersion = ReplayFile.CurrentSimVersion + PlayVersionAhead;
 
         // open a game on the server and host its match (template seat 0 = this device, then bots); who sees it: PUBLIC and
@@ -382,6 +382,19 @@ namespace MphRecomp.Multiplayer.Net
             CardRules(info, template);
             GameMsg reply = await Client.RequestAsync<GameMsg>(new UpdateGameReq { Info = info });
             Game.Info = reply.Game.Info;
+        }
+
+        // the server's card shows this lobby's mode, arena and rules (2026-12-10, live RVNZ56: the lobby played Incubation Vault
+        // while the card kept AD2 ALINOS PERCH, so a player without Echoes couldn't join: OnlineMenus.KeepCardInStep). The hub
+        // cuts its texts to 32 characters (HubGames.MaxText), so a long arena name is compared as the card keeps it
+        public bool CardSays(MatchSettings lobby)
+        {
+            var want = new GameInfo();
+            CardRules(want, lobby);
+            GameInfo card = Game.Info;
+            string arena = want.Arena.Length > 32 ? want.Arena[..32] : want.Arena; // (HubGames.Cut)
+            return card.Mode == want.Mode && card.Arena == arena && card.Rules == want.Rules
+                && card.ExtraPickups == want.ExtraPickups && card.ExtraCharacters == want.ExtraCharacters;
         }
 
         // join a game by id, or QUICK MATCH's pick from the open games list: this version's, a friend's or rival's first, then

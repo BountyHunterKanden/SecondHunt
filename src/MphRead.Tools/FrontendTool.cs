@@ -141,6 +141,8 @@ namespace MphRead
             }
         }
 
+        private static float s_menuEdge;
+
         // -fecanvas <page> [frames]: the page through the full FrontendSession (layout, backgrounds, tint) on canvases of
         // several aspect ratios -> extract_out/frontend/canvas_<page>.png (16:9, 20:9, 16:10, 4:3, 21:9)
         // FE_ROOT=<game files>: another ROM's tree (e.g. USA rev 1) -> canvas_<page>_<tree folder name>.png
@@ -151,6 +153,8 @@ namespace MphRead
             int page = pause ? -1 : Int32.Parse(args[1]);
             int frames = args.Length >= 3 ? Int32.Parse(args[2]) : 120;
             string? root = Environment.GetEnvironmentVariable("FE_ROOT");
+            // MENU_EDGE=<px at 1080 high>: that strip along both sides kept for the phone (MenuLayout.EdgeMargin)
+            if (Single.TryParse(Environment.GetEnvironmentVariable("MENU_EDGE"), out float menuEdge)) s_menuEdge = menuEdge;
             if (root != null)
             {
                 // the widgets' models load through MphRead's own paths: point its rev 1 key at the tree (this run only;
@@ -176,7 +180,7 @@ namespace MphRead
                 // FE_WRAP=<px>: also the line count at that wrap width (230 = the rows' description band)
                 int wrap = Int32.TryParse(Environment.GetEnvironmentVariable("FE_WRAP"), out int w) ? w : 30;
                 foreach (string s in measure.Split('|'))
-                    Console.WriteLine($"measure \"{s}\" = {session.Menu.Font.Measure(s)}px, {session.Menu.Font.Lines(s, wrap).Count} line(s) at wrap {wrap} (30 = SENSITIVITY value width)");
+                    Console.WriteLine($"measure \"{s}\" = {session.Menu.Font.Measure(s)}px, {session.Menu.Font.Lines(s, wrap).Count} line(s) at wrap {wrap} (30 = SENSITIVITY value width): {string.Join(" / ", session.Menu.Font.Lines(s, wrap))}");
             }
             // FE_PRESS=r/l/a/b/start: one button press a few frames in (e.g. r to page a rows page over) before the shot;
             // a comma list (also up/down/left/right) presses each 20 frames apart, e.g. "down,a" = pause -> recomp settings
@@ -206,7 +210,7 @@ namespace MphRead
                     {
                         session.Press(key switch
                         {
-                            "r" => MenuKeys.R, "l" => MenuKeys.L, "a" => MenuKeys.A, "b" => MenuKeys.B, "x" => MenuKeys.X, "start" => MenuKeys.Start,
+                            "r" => MenuKeys.R, "l" => MenuKeys.L, "a" => MenuKeys.A, "b" => MenuKeys.B, "x" => MenuKeys.X, "y" => MenuKeys.Y, "start" => MenuKeys.Start,
                             _ => MenuKeys.None
                         });
                     }
@@ -272,7 +276,7 @@ namespace MphRead
             int x = 0;
             foreach ((int w, int h) in sizes)
             {
-                session.Build(w, h);
+                MenuLayout.EdgeMargin = s_menuEdge * h / 1080; session.Build(w, h);
                 using Image<Rgba32> img = RasterCanvas(session.DrawList, w, h);
                 sheet.Mutate(c => c.DrawImage(img, new SixLabors.ImageSharp.Point(x, 0), 1f));
                 x += w + 10;
@@ -282,6 +286,18 @@ namespace MphRead
             sheet.SaveAsPng(path);
             Console.WriteLine($"page {page} (now {session.Menu.Page?.Index}) -> {path}");
             foreach (string line in log) Console.WriteLine("  " + line);
+        }
+
+        // a PC window that only remembers what SCREEN MODE and WINDOW SIZE ask of it (FE_WINDOWED=1: starts as a window)
+        internal static void StandInWindow()
+        {
+            string[] sizes = { "1280 X 720", "1600 X 900", "MAXIMIZED" };
+            bool full = Environment.GetEnvironmentVariable("FE_WINDOWED") != "1";
+            int size = 0;
+            MphRecomp.Frontend.RecompMenus.ScreenFull = () => full;
+            MphRecomp.Frontend.RecompMenus.ScreenSetFull = on => full = on;
+            MphRecomp.Frontend.RecompMenus.WindowSizeName = () => sizes[size];
+            MphRecomp.Frontend.RecompMenus.WindowSizeStep = s => size = (size + s + sizes.Length) % sizes.Length;
         }
 
         // -feflow [script]: the whole front end from boot (page 0) at 16:9 through FrontendSession, driven by a script
@@ -309,7 +325,11 @@ namespace MphRead
             // FE_PAD=1: as with a controller connected (the settings tabs' L1 / R1)
             if (Environment.GetEnvironmentVariable("FE_PAD") == "1") MphRecomp.Frontend.RecompMenus.PadConnected = () => true;
             // FE_DESKTOP=1: as the Windows build (its PC-only rows, as -fecanvas)
-            if (Environment.GetEnvironmentVariable("FE_DESKTOP") == "1") MphRecomp.Config.RecompSettings.DesktopHost = true;
+            if (Environment.GetEnvironmentVariable("FE_DESKTOP") == "1")
+            {
+                MphRecomp.Config.RecompSettings.DesktopHost = true;
+                StandInWindow();
+            }
             // FE_SETTINGS=<file>: a settings file (its folder also takes IMPORT GAMES' outputs: hd/, guns/, import/)
             FrontendSession session = FrontendSession.Load(root ?? Paths.FileSystem, settingsPath: Environment.GetEnvironmentVariable("FE_SETTINGS"),
                 modsDir: Environment.GetEnvironmentVariable("FE_MODS"), savesDir: Environment.GetEnvironmentVariable("FE_SAVES"));

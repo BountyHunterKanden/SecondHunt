@@ -10,7 +10,7 @@ namespace MphRecomp.Frontend
     // just be the bare beam icon thats used in the hunter hub for the beam"). Throws when the ROM's HUD can't be read.
     public static class WeaponIconArt
     {
-        // beam: the BeamType's index (Power Beam 0 .. Omega Cannon 8); blaster: the Pirate Blaster's own icon instead;
+        // beam: the BeamType's index (Power Beam 0 .. Omega Cannon 8, or the Hyper Beam's 12: its own visor); blaster: the Pirate Blaster's own icon instead;
         // file: a hunter's hud_weaponicon, for the Power Beam's colour (the HUD's weapon COMPACT, owner 2026-11-29 "can the
         // compact power beam icon get the recolor it normally would per hunter?"), null = Sylux's (the Hunter Hub's).
         // The shape is always Sylux's: only Sylux's and Trace's files hold the bare symbols; the other hunters' frames are
@@ -18,18 +18,36 @@ namespace MphRecomp.Frontend
         // Beam's colours at palette 2-4 (the bare symbol is drawn in 3) and the other beams' at the same shared indices, so
         // the hunter's palette on Sylux's frame is that hunter's Power Beam (owner 2026-11-29: "i want every hunter to get
         // it like trace has but with their pallet for the power beam")
+        // the ROM files read once (recomp: each Build read and parsed them again, ~1 MB of garbage an icon,
+        // part of the first spawn's 36 ms HUD frame with COMPACT parts, Odin 2026-12-20)
+        static readonly Dictionary<string, MphRead.Hud.HudObject> s_objects = new();
+
+        static MphRead.Hud.HudObject Obj(string file)
+        {
+            string key = MphRead.Paths.FileSystem + "|" + file;
+            lock (s_objects)
+            {
+                if (!s_objects.TryGetValue(key, out MphRead.Hud.HudObject? obj))
+                {
+                    s_objects[key] = obj = MphRead.Hud.HudInfo.GetHudObject(file);
+                }
+                return obj;
+            }
+        }
+
         public static (int W, int H, byte[] Px) Build(int beam, bool blaster, string? file = null)
         {
-            MphRead.Hud.HudObject obj = MphRead.Hud.HudInfo.GetHudObject("_archives/localSylux/hud_weaponicon.bin");
+            MphRead.Hud.HudObject obj = Obj("_archives/localSylux/hud_weaponicon.bin");
             int w = obj.Width, h = obj.Height;
             IReadOnlyList<byte> tiled;
             IReadOnlyList<MphRead.ColorRgba> palette = obj.PaletteData;
             if (file != null && beam == 0 && !blaster)
             {
-                IReadOnlyList<MphRead.ColorRgba> own = MphRead.Hud.HudInfo.GetHudObject(file).PaletteData;
+                IReadOnlyList<MphRead.ColorRgba> own = Obj(file).PaletteData;
                 if (own.Count > 4) palette = own;
             }
             if (blaster) (tiled, palette) = MphRead.Entities.PlayerEntity.PirateBlasterWeaponIcon(obj);
+            else if (beam == (int)MphRead.BeamType.HyperBeam) (tiled, palette) = MphRead.Entities.PlayerEntity.HyperBeamWeaponIcon(obj);
             else
             {
                 int image = beam < obj.AnimParams.Count ? obj.AnimParams[beam].ImageIndex : 0;

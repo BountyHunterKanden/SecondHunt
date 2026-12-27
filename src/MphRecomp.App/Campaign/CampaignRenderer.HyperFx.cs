@@ -14,8 +14,10 @@ using OpenTK.Mathematics;
 namespace MphRecomp.App;
 
 // Dark Samus's Hyper Ball in Corruption's own look and sound (owner 2026-10-12: "let's get the real beams and ball
-// effect"; docs/DARK_SAMUS_HYPER.md H4): her body's hyper/ folder (Core Import/Effects/HyperFx.cs, from the player's own
-// Corruption disc, Trilogy or standalone) gives PhazonBallSpikes (the blue lightning: arcs from the ball out to the
+// effect"; docs/DARK_SAMUS_HYPER.md H4), on every imported Dark Samus: Corruption's, Echoes' and the overcharged one (owner
+// 2026-12-23: "echoes and overcharged Dark Samus should both have the actual imported corruption Hyperball"); the low poly
+// one keeps MphRead's stand-in. The hyper/ folder of Corruption's body (Core Import/Effects/HyperFx.cs, from the player's
+// own Corruption disc, Trilogy or standalone; HyperBeamFxBody, as the Hyper Beam's) gives PhazonBallSpikes (the blue lightning: arcs from the ball out to the
 // floor and walls around it, as many as there is surface near it; owner 10-12: "all of the arcs hit the ground and just
 // occasional larger ones reach further"), SpikesAI (the red lightning to each target in reach as it is hurt; owner
 // 10-12: "The red version is what actually arcs out and locks on to an enemy in the area of effect"; an import from
@@ -39,6 +41,7 @@ internal sealed partial class CampaignRenderer
         public Elsc? Spikes, Bolts;
         public float[]? Odds;                  // PhazonBallParams: the blue arcs' odds by distance
         public HyperFx.Config Cfg = null!;
+        public float Scale = 1;                // Corruption's units -> the world's: its own body's scale, whoever wears the look
         public readonly Dictionary<string, List<(short[] Pcm, int Rate, float Volume, int LoopStart)>> Sounds = new(StringComparer.Ordinal);
     }
 
@@ -53,23 +56,33 @@ internal sealed partial class CampaignRenderer
         public readonly SoundSource Sound = new();
     }
 
-    readonly Dictionary<CampaignRetroBody, HyperLib?> _hyperLibs = new();
+    HyperLib? _hyperLib;
+    bool _hyperLibRead;
     readonly Dictionary<PlayerEntity, HyperSeat> _hyperSeats = new();
     readonly List<RetroElectric.Line> _hyperLines = new();
     readonly List<RetroBillboard> _hyperBoards = new();
     readonly Random _hyperRand = new(7);
     readonly HashSet<(MphCollisionInfo, int)> _hyperSeenTris = new();
 
-    HyperLib? HyperOf(CampaignRetroBody body)
+    // bodies/MP3DarkSamus/hyper, once a match; null = no Corruption import (or one from before the effects)
+    HyperLib? HyperBallLib()
     {
-        if (_hyperLibs.TryGetValue(body, out HyperLib? lib)) return lib;
-        lib = null;
+        if (_hyperLibRead) return _hyperLib;
+        if (BodiesRoot is not string root) return null;
+        _hyperLibRead = true;
+        if (!CampaignRetroBody.Imported(root, HyperBeamFxBody))
+        {
+            Log.Info("MPHCampaign", $"Hyper Ball: no {HyperBeamFxBody} import, MPH's stand-in drawn");
+            return null;
+        }
+        string body = CampaignRetroBody.DirOf(root, HyperBeamFxBody);
+        HyperLib? lib = null;
         try
         {
-            if (HyperFx.Config.Load(body.Body.Dir) is HyperFx.Config cfg)
+            if (HyperFx.Config.Load(body) is HyperFx.Config cfg)
             {
-                string dir = Path.Combine(body.Body.Dir, HyperFx.Folder);
-                lib = new HyperLib { Cfg = cfg, Parts = RetroParticles.Load(dir, mp3: true) };
+                string dir = Path.Combine(body, HyperFx.Folder);
+                lib = new HyperLib { Cfg = cfg, Parts = RetroParticles.Load(dir, mp3: true), Scale = HyperBallScale(body) };
                 if (cfg.Roles.TryGetValue("ballspikes", out var sp) && File.Exists(Path.Combine(dir, $"{sp.Id:x8}.elsc")))
                 {
                     lib.Spikes = Elsc.Load(File.ReadAllBytes(Path.Combine(dir, $"{sp.Id:x8}.elsc")), mp3: true);
@@ -95,16 +108,27 @@ internal sealed partial class CampaignRenderer
                 {
                     if (UInt32.TryParse(Path.GetFileNameWithoutExtension(png), System.Globalization.NumberStyles.HexNumber, null, out uint t)) _fxTexFile.TryAdd(t, png);
                 }
-                Log.Info("MPHCampaign", $"body {body.Id}: Corruption Hyper effects: {lib.Parts.Count} particle systems, spikes {(lib.Spikes != null ? "yes" : "no")}, lock-on {(lib.Bolts != null ? "yes" : "no")}, arc odds {(lib.Odds != null ? "yes" : "no")}, {lib.Sounds.Count} sounds");
+                Log.Info("MPHCampaign", $"Hyper Ball: Corruption's from {HyperBeamFxBody}, scale {lib.Scale:0.000}: {lib.Parts.Count} particle systems, spikes {(lib.Spikes != null ? "yes" : "no")}, lock-on {(lib.Bolts != null ? "yes" : "no")}, arc odds {(lib.Odds != null ? "yes" : "no")}, {lib.Sounds.Count} sounds");
             }
         }
         catch (Exception ex)
         {
-            Log.Warn("MPHCampaign", $"body {body.Id}: its Hyper effects failed to load, MPH's stand-in drawn: {ex.Message}");
+            Log.Warn("MPHCampaign", $"Hyper Ball: Corruption's effects failed to load, MPH's stand-in drawn: {ex.Message}");
             lib = null;
         }
-        _hyperLibs[body] = lib;
-        return lib;
+        return _hyperLib = lib;
+    }
+
+    // that body's scale, without loading it (its body.cfg's height, as NativeBody.Load reads it). An Echoes body's own is
+    // 1.67x this one (Echoes stores her smaller): the effects drawn by the wearer's would be that much too big
+    static float HyperBallScale(string body)
+    {
+        foreach (string line in File.ReadLines(Path.Combine(body, "body.cfg")))
+        {
+            string[] t = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (t.Length >= 2 && t[0] == "height") return NativeBody.PlayerHeight / float.Parse(t[1], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        throw new InvalidDataException($"{body}: body.cfg has no height");
     }
 
     // TickSkins (MatchSkins.cs), after each sim step
@@ -113,7 +137,8 @@ internal sealed partial class CampaignRenderer
         foreach (PlayerEntity p in PlayerEntity.Players)
         {
             if (p == null || !p.HostHyperBall) continue;
-            HyperLib? lib = BodyOf(p) is CampaignRetroBody body ? HyperOf(body) : null;
+            // (no imported body = the low poly Dark Samus: MphRead's stand-in)
+            HyperLib? lib = BodyOf(p) != null ? HyperBallLib() : null;
             p.HostOwnHyperBallLook = lib?.Spikes != null;
             p.HostOwnHyperBallSfx = lib != null && _sfx != null && lib.Sounds.ContainsKey("ballloop");
             if (lib == null)
@@ -124,7 +149,7 @@ internal sealed partial class CampaignRenderer
             if (!_hyperSeats.TryGetValue(p, out HyperSeat? seat)) _hyperSeats[p] = seat = new HyperSeat();
             bool active = p.IsAltForm && p.HyperBallActive;
             Vector3 center = p.Volume.SpherePosition;
-            Matrix4 t = PrimeToModel * Matrix4.CreateScale(NativeBodyScale(p)) * Matrix4.CreateTranslation(center);
+            Matrix4 t = PrimeToModel * Matrix4.CreateScale(lib.Scale) * Matrix4.CreateTranslation(center);
             seat.Sound.Update(center, HyperSfxRange);
             // the arcs' own emitters stay off: the game's code adds every arc (below)
             if (lib.Spikes != null) seat.Arcs ??= new RetroElectric(lib.Spikes, p.SlotIndex * 7919 + 1) { Emitting = false };
@@ -160,7 +185,8 @@ internal sealed partial class CampaignRenderer
                 {
                     // the simulation ran Corruption's rules here (PlayerHyperBall.cs): its arcs and its zap, as they are
                     if (seat.Arcs != null) SimArcs(seat, p, t);
-                    if (p.HyperBallZapped is PlayerEntity zapped && seat.Reds != null) RedArc(seat, center, zapped, t);
+                    if (p.HyperBallZapped is PlayerEntity zapped && seat.Reds != null) RedArc(seat, center, () => zapped.Volume.SpherePosition, t);
+                    if (p.HyperBallZappedEnemy is EnemyInstanceEntity enemy && seat.Reds != null) RedArc(seat, center, () => enemy.HurtVolume.GetCenter(), t); // (the campaign's)
                 }
                 else
                 {
@@ -176,7 +202,7 @@ internal sealed partial class CampaignRenderer
                         ref float wait = ref seat.RedWait[target.SlotIndex % seat.RedWait.Length];
                         if (wait <= 0 && seat.Reds != null)
                         {
-                            RedArc(seat, center, target, t);
+                            RedArc(seat, center, () => target.Volume.SpherePosition, t);
                             wait = HyperRedCooldown;
                             break;
                         }
@@ -202,12 +228,12 @@ internal sealed partial class CampaignRenderer
         List<PlayerEntity>? gone = null;
         foreach (PlayerEntity p in _hyperSeats.Keys)
         {
-            if (!System.Linq.Enumerable.Contains(PlayerEntity.Players, p) || !p.HostHyperBall) (gone ??= new()).Add(p);
+            bool here = false; // (a loop: Linq's Contains boxed the seats every step)
+            foreach (PlayerEntity q in PlayerEntity.Players) here |= q == p;
+            if (!here || !p.HostHyperBall) (gone ??= new()).Add(p);
         }
         if (gone != null) foreach (PlayerEntity p in gone) EndHyper(p);
     }
-
-    float NativeBodyScale(PlayerEntity p) => BodyOf(p)?.Body.Scale ?? 1;
 
     // Corruption's rule for the blue arcs (its player code, read from the game; docs/MP3_HYPER_EFFECTS_FORMATS.md
     // section 3): every surface triangle touching a box 2 units around the ball adds its area to a running sum; each
@@ -306,15 +332,15 @@ internal sealed partial class CampaignRenderer
     // a red arc as Corruption adds one (MP3 main.dol 0x80101e6c): from the ball's shell to the centre of the target's
     // bounds, held on it as it moves, its end velocity FEMT's cone about ball -> target (so it runs past the target and
     // curls back in); no glow where it lands (the red system has no ContactPoints)
-    void RedArc(HyperSeat seat, Vector3 center, PlayerEntity target, Matrix4 t)
+    void RedArc(HyperSeat seat, Vector3 center, Func<Vector3> target, Matrix4 t)
     {
         RetroElectric reds = seat.Reds!;
-        Vector3 toward = target.Volume.SpherePosition - center;
+        Vector3 toward = target() - center;
         Vector3 hitDir = toward.LengthSquared > 1e-8f ? toward.Normalized() : Vector3.UnitY;
         (Vector3 p0, Vector3 v0) = reds.Start();
         Vector3 on = Vector3.TransformVector(hitDir, t.Inverted());
         Vector3 v1 = FromUp(reds.End().Vel, on.LengthSquared > 1e-12f ? on.Normalized() : Vector3.UnitZ);
-        reds.Spawn(p0, v0, () => target.Volume.SpherePosition, v1);
+        reds.Spawn(p0, v0, target, v1);
     }
 
     // a vector given about +Z turned to sit the same way about a normal (effect space)
@@ -342,7 +368,8 @@ internal sealed partial class CampaignRenderer
     {
         foreach (HyperSeat seat in _hyperSeats.Values) StopHyper(seat);
         _hyperSeats.Clear();
-        _hyperLibs.Clear();
+        _hyperLib = null;
+        _hyperLibRead = false;
     }
 
     // DrawSkins (MatchSkins.cs), additive pass: the lightning's lines, the glow's particles

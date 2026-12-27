@@ -30,6 +30,9 @@ namespace MphRecomp.Multiplayer
         static readonly object _lock = new();
         static bool _installed;
 
+        // Capture's octolith and its base (owner 2026-12-23): a blue and a pink set after MPH's own (OctolithFlagEntity)
+        static readonly string[] CaptureModels = { "octolith_ctf", "flagbase_ctf" };
+
         static HunterColours()
         {
             foreach (var kv in Metadata.HunterModels)
@@ -72,6 +75,7 @@ namespace MphRecomp.Multiplayer
             LookAlikes.InstallHook();
             foreach (string m in ModelHunter.Keys) Read.RemoveModel(m);
             Read.RemoveModel(TrailModel);
+            foreach (string m in CaptureModels) Read.RemoveModel(m);
         }
 
         // the recolor index of the nth new colour (0-3 = the 5th-8th) on a hunter's model (or arcWelder1, the Lockjaw
@@ -124,6 +128,11 @@ namespace MphRecomp.Multiplayer
         {
             var list = new List<Recolor>();
             if (recolors.Count == 0) return list;
+            if (Array.IndexOf(CaptureModels, name) >= 0)
+            {
+                for (int t = 0; t < TeamSets; t++) list.Add(Whole(recolors[0], 0, TeamHues[t], 0, TeamHues[t], $"hc_team{t}"));
+                return list;
+            }
             if (name == TrailModel)
             {
                 // the Lockjaw trail (arcWelder1: MPH's pal_02-04 + teams as recolors 0-4): MPH's white one (pal_04's)
@@ -358,7 +367,7 @@ namespace MphRecomp.Multiplayer
         }
 
         // a white glow coloured: its brightness in the colour, the hottest part staying white
-        static Recolor Colourize(Recolor src, (float R, float G, float B) col, string name) => Map(src, c =>
+        internal static Recolor Colourize(Recolor src, (float R, float G, float B) col, string name) => Map(src, c =>
         {
             float r = (c & 0x1F) / 31f, g = ((c >> 5) & 0x1F) / 31f, b = ((c >> 10) & 0x1F) / 31f;
             float v = MathF.Max(r, MathF.Max(g, b));

@@ -66,6 +66,7 @@ namespace MphRecomp.Multiplayer.Net
             public Vector3 Position, Speed, Facing, Up;
             public float Yaw, Pitch;
             public byte Epoch, Flags;
+            public bool Jump; // (the host's Jump button in this tick's step)
             public bool Alive; // (spawned on the host with health)
         }
 
@@ -127,6 +128,7 @@ namespace MphRecomp.Multiplayer.Net
                 {
                     Tick = snap.Tick, Position = s.Position, Speed = s.Speed, Facing = s.Facing, Up = s.Up,
                     Yaw = s.Yaw, Pitch = s.Pitch, Epoch = s.AimEpoch, Flags = s.Flags,
+                    Jump = (s.Controls & NetControls.Jump) != 0,
                     Alive = s.Health > 0 && (s.Flags & PlayerNetState.Spawned) != 0
                 };
             }
@@ -265,6 +267,35 @@ namespace MphRecomp.Multiplayer.Net
                 p.NetSetPose(Steady(i, p, Vector3.Lerp(a.Position, b.Position, t), false), Vector3.Lerp(a.Speed, b.Speed, t),
                     facing.LengthSquared > 1e-6f ? facing.Normalized() : b.Facing, up.LengthSquared > 1e-6f ? up.Normalized() : b.Up,
                     yaw, a.Pitch + (b.Pitch - a.Pitch) * t);
+            }
+        }
+
+        // 12-25 (phone recording, the owner's "jumps around in the air"): before the step, each other seat's Jump as the host had it
+        // in the frame this step shows. ApplySnapshot gives a seat its newest buttons, 2-3 frames ahead of the place it is drawn
+        // at, so its own step jumped off the floor early, the next step's pose put it back down, and then it jumped for real: every
+        // jump drawn twice (20 of 25 on the Odin, 17 of 24 on the Samsung). A press in a frame the read point passed over counts
+        public static bool JumpWhenShown { get; set; } = Environment.GetEnvironmentVariable("MPH_PUPPET_OLD") != "1"; // (dev: 1 = as before)
+        private readonly long[] _jumpTick = new long[16];
+
+        public void ApplyJumps(int local)
+        {
+            if (!JumpWhenShown || double.IsNaN(_lastRenderExact)) return;
+            long shown = (long)Math.Floor(_lastRenderExact) + 1;
+            for (int i = 0; i < 16 && i < PlayerEntity.MaxPlayers; i++)
+            {
+                if (i == local || _count[i] == 0 || !PlayerEntity.Players[i].HostRemote) continue;
+                bool any = false, down = false;
+                for (int k = _count[i] - 1; k >= 0; k--)
+                {
+                    ref Pose p = ref _poses[i, (_head[i] + k) % Ring];
+                    if (p.Tick > shown) continue;
+                    // (the shown frame itself, and any between it and the last one shown)
+                    if (any && p.Tick <= _jumpTick[i]) break;
+                    any = true;
+                    down |= p.Jump;
+                }
+                _jumpTick[i] = Math.Max(_jumpTick[i], shown);
+                PlayerEntity.Players[i].Controls.Jump.HostDown = down;
             }
         }
 

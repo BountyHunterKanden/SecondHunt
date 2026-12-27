@@ -22,6 +22,7 @@ namespace MphRecomp.Import.Retro3
         public uint Flags;
         public bool Loops => (Flags & 1) != 0;
         public readonly List<(ulong Csmp, float Volume, int Pitch, int Spread)> Entries = new();
+        public readonly List<int> FadeOuts = new(); // each entry's fade-out, ms
 
         public static Caud3 Load(byte[] b)
         {
@@ -47,6 +48,7 @@ namespace MphRecomp.Import.Retro3
                 int e = o + 4;
                 if (size < 32 || e + size > b.Length) throw new InvalidDataException($"CAUD {c.Name}: entry {i} runs past the file");
                 c.Entries.Add((Part.U64(b, e), Be.F32(b, e + 28), size >= 44 ? (int)Be.U32(b, e + 36) : 0, size >= 44 ? (int)Be.U32(b, e + 40) : 0));
+                c.FadeOuts.Add(size >= 36 ? (int)Be.U32(b, e + 32) : 0);
                 o = e + size;
             }
             return c;

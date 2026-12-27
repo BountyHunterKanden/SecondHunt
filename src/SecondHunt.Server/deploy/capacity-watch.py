@@ -13,7 +13,7 @@
 #   python3 capacity-watch.py [--dry-run] [--days 7] [--min-days 3] [--min-count 10] [--swap-mb 600] [--input <log file>]
 # --dry-run prints the report and never sends. --input reads journal lines (short-iso) from a file instead (tests).
 # The ntfy topic is REPORT_ALERT_URL from /etc/secondhunt/turn.env (the report alerts' topic, HubAlerts.cs).
-import argparse, collections, datetime, json, os, re, subprocess, sys, urllib.request
+import argparse, collections, datetime, json, os, re, socket, subprocess, sys, urllib.request
 
 ENV = "/etc/secondhunt/turn.env"
 STATE = "/var/lib/secondhunt-capacity/last_sent.json"
@@ -40,6 +40,24 @@ def meminfo():
             k, v = l.split(":", 1)
             m[k] = int(v.split()[0]) // 1024
     return m
+
+def post(req):
+    # IPv4 first: ntfy.sh counts its daily message limit per address, and on 2026-12-15 this box's IPv6 range was at the
+    # limit (HTTP 429 with nothing sent from here that day) while its IPv4 address had all 250 left. Then any address.
+    # Raises the last error when both fail, so the run is marked failed in systemd and the push is tried again next run.
+    real = socket.getaddrinfo
+    err = None
+    for v4 in (True, False):
+        socket.getaddrinfo = (lambda *x, **k: [i for i in real(*x, **k) if i[0] == socket.AF_INET]) if v4 else real
+        try:
+            urllib.request.urlopen(req, timeout=20).read()
+            return
+        except OSError as ex:  # URLError and HTTPError are OSErrors
+            err = ex
+        finally:
+            socket.getaddrinfo = real
+    raise err
+
 
 def main():
     a = argparse.ArgumentParser()
@@ -149,7 +167,7 @@ def main():
         return 1
     req = urllib.request.Request(url, data=msg.encode("utf-8"), method="POST",
                                  headers={"Title": "Second Hunt: server upgrade recommended", "Tags": "chart_with_upwards_trend"})
-    urllib.request.urlopen(req, timeout=20).read()
+    post(req)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w") as f:
         json.dump({"key": key, "at": datetime.datetime.now().timestamp()}, f)

@@ -2,7 +2,7 @@
   "Room": "MP8 FIRE CONTROL",
   "RoomId": 101,
   "Arena": "Weapons Complex",
-  "Saved": "2026-10-11 10:37:29",
+  "Saved": "2026-12-27 01:54:51",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -21,9 +21,21 @@
         -26.137
       ],
       "RespawnSeconds": 10
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        -0.178,
+        4.016,
+        19.858
+      ],
+      "RespawnSeconds": 5
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

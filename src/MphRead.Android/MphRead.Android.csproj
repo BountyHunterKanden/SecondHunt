@@ -37,7 +37,36 @@
          nursery GC ran ~2x a second, and each one made the GC bridge run an explicit Java GC on the GL thread (~9 ms).
          Keeps the SDK's default concurrent major collector (major=marksweep-conc). -->
     <AndroidEnvironment Include="gc_environment.txt" />
+    <!-- 12-23: the size by device (Java/GcSettings.java): 256 MB for the game itself where there's the memory -->
+    <AndroidJavaSource Update="Java/GcSettings.java" Bind="false" /> <!-- (Update: the SDK includes every .java itself) -->
   </ItemGroup>
+
+  <!-- The runtime sets every variable built into it over what is already there, and the SDK builds in a MONO_GC_PARAMS even
+       with none asked for, so GcSettings.java's would be lost. The built-in one is renamed in the generated source; if the
+       SDK's file ever changes shape, the name stays and the app has gc_environment.txt's 64 MB as before (a warning says so). -->
+  <Target Name="MphGcParamsFromJava" AfterTargets="_GeneratePackageManagerJava" BeforeTargets="_CompileNativeAssemblySources">
+    <ItemGroup>
+      <_MphEnvironmentSource Include="$(IntermediateOutputPath)**/environment.*.ll" />
+    </ItemGroup>
+    <MphRenameGcParams Files="@(_MphEnvironmentSource)" />
+  </Target>
+  <UsingTask TaskName="MphRenameGcParams" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        foreach (var f in Files)
+        {
+            string path = f.GetMetadata("FullPath"), text = File.ReadAllText(path);
+            string built = "c\"MONO_GC_PARAMS\\00\"", renamed = "c\"MPH_GC_DEFAULT\\00\""; // (the same length)
+            if (text.Contains(built)) File.WriteAllText(path, text.Replace(built, renamed));
+            else if (!text.Contains(renamed)) Log.LogWarning("GC settings: no built-in MONO_GC_PARAMS found in " + path + "; the nursery stays 64 MB");
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
 
   <!-- Allocation profiling on the device (2026-11-01, Mining Plaza GC dips): opt in with -p:MphProfile=true. Adds the
        runtime's diagnostics component and turns on Mono's EventPipe allocation events; the app connects to a

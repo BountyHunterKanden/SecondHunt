@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using MphRecomp.Online;
 using MphRecomp.Profile;
 
 // SECOND HUNT SETTINGS > APP > FILES: EXPORT PROFILE / IMPORT PROFILE (docs/PROFILE_SYNC.md Phase 1, owner 2026-11-16).
@@ -20,6 +21,14 @@ namespace MphRecomp.Frontend
         public Action<string>? ExportFile { get; set; }
         // after an import: the multiplayer menu re-reads what it shows from the license
         public Action? ProfileImported { get; set; }
+
+        // the small files a pack brought (ProfileExtras) are read again, so nothing here saves an old copy over them
+        private void ReloadProfileExtras()
+        {
+            _onlineSettings = null;
+            MultiplayerMenu.ReloadExtraRules();
+            MphRecomp.Online.PlayerMutes.Current.Reload();
+        }
 
         private readonly ConcurrentQueue<Action> _profilePosted = new();
         private bool _profileBusy;
@@ -43,6 +52,75 @@ namespace MphRecomp.Frontend
             Action = true,
             Disabled = () => _inPause || _profileBusy
         };
+
+        // the way back from a sync or an import that took the wrong file: the newest replaced (or deleted) copy of each
+        // save, offered one by one. The one in its place now is kept the same way, so a yes here can be undone here.
+        private RowModel ReplacedFilesRow() => new()
+        {
+            Label = "replaced\nfiles",
+            Description = "bring back a campaign file that was deleted, or that cloud save or import profile replaced, on this device. the file it replaces is kept too.",
+            Value = () => "OPEN",
+            Step = _ => ReplacedFiles(),
+            Action = true,
+            Disabled = () => _inPause || _profileBusy || _cloudBusy
+        };
+
+        private void ReplacedFiles()
+        {
+            MenuPopup? popup = Import.Popup;
+            if (popup == null) return;
+            if (SavesDir == null)
+            {
+                popup.Inform(FrontendSession.WorkInProgressText);
+                return;
+            }
+            Queue<ReplacedSave> list;
+            try
+            {
+                list = new(ProfilePack.Replaced(SavesDir));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                popup.Inform($"the replaced files couldn't be read: {ex.Message.ToLowerInvariant()}");
+                return;
+            }
+            if (list.Count == 0)
+            {
+                popup.Inform("no replaced files on this device.");
+                return;
+            }
+            int total = list.Count, at = 0;
+            Next();
+
+            // one box per kept copy, the one kept last first: which file, when it was kept (not when it was last saved),
+            // what is in it, and what is in its place now
+            void Next()
+            {
+                if (list.Count == 0) return;
+                ReplacedSave r = list.Dequeue();
+                at++;
+                string name = r.Slot > 0 ? $"campaign file {r.Slot}" : "the first hunt records";
+                string now = File.Exists(Path.Combine(SavesDir, r.File)) ? "the one there now is kept, and comes up here next time"
+                    : r.Slot > 0 ? "that file is empty now" : "there are none now";
+                popup.Ask($"{name}, kept {r.ReplacedUtc.ToLocalTime():yyyy-MM-dd HH:mm} ({at} of {total}):\n{r.What}\nbring it back? ({now})", yes =>
+                {
+                    if (yes)
+                    {
+                        try
+                        {
+                            ProfileLog(ProfilePack.BringBack(SavesDir, r));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            ProfileLog($"profile: {r.File} not brought back ({ex.Message})");
+                            popup.Inform($"it couldn't be brought back: {ex.Message.ToLowerInvariant()}");
+                            return;
+                        }
+                    }
+                    Next();
+                });
+            }
+        }
 
         private void TickProfile()
         {
@@ -71,6 +149,8 @@ namespace MphRecomp.Frontend
                 license.Save(ProfileDir); // (its ProfileDevice id, made on the first export)
                 ProfileLog($"profile: exported {Path.GetFileName(path)} (rank {m.RankLevel}, {m.Slots.Count} campaign files{(m.FirstHunt ? ", first hunt" : "")})");
                 ExportFile(path);
+                // (said in the menu too: the platform's own word is a toast on Android and an Explorer window on a PC)
+                Import.Popup.Inform($"profile saved to this device's downloads:\n{Path.GetFileName(path).ToLowerInvariant()}\n\nopen it with import profile on your other device.");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -117,7 +197,13 @@ namespace MphRecomp.Frontend
         private void AskProfile(MenuPopup popup, ProfileImport p)
         {
             ProfileManifest m = p.Manifest;
-            List<string> parts = new() { $"license: {m.Name.ToLowerInvariant()}, rank {m.RankLevel} (merged with yours)" };
+            // (a license only merges into its own hunter's: ProfilePack.Apply)
+            bool mine = ProfilePack.SameHunter(p, OnlineIdentity.Load(ProfileDir)?.FriendCode);
+            List<string> parts = new()
+            {
+                mine ? $"license: {m.Name.ToLowerInvariant()}, rank {m.RankLevel} (merged with yours)"
+                    : "license: not brought over. it belongs to another hunter.\nto bring it, restore that hunter's backup code here first (online play, settings).",
+            };
             if (p.SettingsJson != null) parts.Add("settings: controls, looks, sound");
             if (p.Slots.Count > 0) parts.Add($"saves: {p.Slots.Count} file{(p.Slots.Count == 1 ? "" : "s")}");
             string when = m.CreatedUtc == default ? "" : $" from {m.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
@@ -136,7 +222,7 @@ namespace MphRecomp.Frontend
                     }
                     SlotPlan c = conflicts.Dequeue();
                     string name = c.Slot > 0 ? $"campaign file {c.Slot}" : "the first hunt records";
-                    popup.Ask($"{name} changed on both devices.\nhere: {c.Here}\nfile: {c.There}\ntake the file's? (no keeps this one. the one replaced is kept in before_sync)",
+                    popup.Ask($"{name} is different on this device and in the file.\nthis device: {c.Here}\nthe file: {c.There}\nuse the file's? yes = the file, no = this device.\nthe other one is kept: app, files, replaced files.",
                         take =>
                         {
                             c.UseIncoming = take;
@@ -152,7 +238,8 @@ namespace MphRecomp.Frontend
             List<string> log;
             try
             {
-                log = ProfilePack.Apply(p, license, _settings, SavesDir!, ProfileDir!);
+                log = ProfilePack.Apply(p, license, _settings, SavesDir!, ProfileDir!, OnlineIdentity.Load(ProfileDir)?.FriendCode);
+                log.AddRange(ProfileExtras.Apply(p.SettingsJson, p.SettingsJson, ProfileDir));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
             {
@@ -163,11 +250,14 @@ namespace MphRecomp.Frontend
             license?.Save(ProfileDir);
             SaveSettings();
             foreach (string line in log) ProfileLog(line);
+            ReloadProfileExtras();
             ProfileImported?.Invoke();
             ShowControlValues();
             int taken = p.Slots.Count(s => s.UseIncoming && s.Action is SlotAction.Take or SlotAction.Conflict);
             popup.Inform("profile imported." + (taken > 0 ? $" {taken} save file{(taken == 1 ? "" : "s")} taken from it." : "")
-                + "\nfriends and your online card come with your backup code (online play).");
+                // (said only for another hunter's file: this hunter's own device has its friends and card already. Owner 2026-12-15)
+                + (ProfilePack.SameHunter(p, OnlineIdentity.Load(ProfileDir)?.FriendCode) ? ""
+                    : "\nfriends and your online card come with your backup code (online play)."));
         }
     }
 }

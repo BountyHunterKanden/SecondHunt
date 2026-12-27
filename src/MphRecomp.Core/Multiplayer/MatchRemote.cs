@@ -189,6 +189,7 @@ namespace MphRecomp.Campaign
             c.ShockCoil.HostDown = select == BeamType.ShockCoil;
             c.OmegaCannon.HostDown = select == BeamType.OmegaCannon;
             c.PirateBlaster.HostDown = select == BeamType.PirateBlaster; // (a guest's blaster pick: PlayerEntity.HostPirateBlasterKey)
+            c.HyperBeam.HostDown = select == BeamType.HyperBeam; // (PlayerEntity.HostHyperBeamPool)
         }
     }
 }

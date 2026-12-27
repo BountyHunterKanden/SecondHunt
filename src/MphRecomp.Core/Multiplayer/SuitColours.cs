@@ -92,6 +92,16 @@ namespace MphRecomp.Multiplayer
             skin.Equals("MP1FusionSuit", StringComparison.OrdinalIgnoreCase) && v >= LookAlikes.Variant.Second && v <= LookAlikes.Variant.Fourth
                 ? FusionPalettes[(int)v - 1] : skin;
 
+        // a campaign file's suit and colour (0-7, the file's HUNTER COLOUR) as the suit and colour they are drawn in. The
+        // campaign's SAMUS SUIT row lists the Fusion Suit's disc palettes as suits of their own, and they had no colours: all
+        // eight looked the same (owner 2026-12-26). One of them is the Fusion Suit with its own colour and the default swapped,
+        // so the pick itself stays the default and the eight colours are eight looks
+        public static (string Suit, int Colour) FileLook(string suit, int colour)
+        {
+            int own = Array.FindIndex(FusionPalettes, p => p.Equals(suit, StringComparison.OrdinalIgnoreCase)) + 1;
+            return own == 0 ? (suit, colour) : ("MP1FusionSuit", colour == 0 ? own : colour == own ? 0 : colour);
+        }
+
         // the skin a palette is a colour of (its morph ball is the base suit's)
         // the suits that share a default colour (owner 2026-10-24: the three Varia Suits are one look, so two of them in a
         // match take different colours); others are their own
@@ -106,6 +116,11 @@ namespace MphRecomp.Multiplayer
             skin.Equals("MP1GravitySuit", StringComparison.OrdinalIgnoreCase) ? "variasuit" : LookOf(skin);
 
         public static string BaseOf(string skin) => IsPalette(skin) ? "MP1FusionSuit" : skin;
+
+        // the suit whose arm cannon a suit holds: the Fusion Suit's palettes its own, and the beta Phazon Suit the final Phazon
+        // Suit's (owner 2026-12-26: it "should get the Prime 1 ARM cannon"). It is an unused body on the disc with no first-person
+        // arm of its own; the cannon is the same model in every Prime 1 suit, only the left arm is the suit's
+        public static string GunOf(string skin) => skin.Equals("MP1BetaPhazonSuit", StringComparison.OrdinalIgnoreCase) ? "Phazonsuit" : BaseOf(skin);
 
         // the skin is one of Samus's suits (a seat wearing it gets these tints)
         public static bool IsSuit(string? skin) => skin != null && Characters.Samus.Known.Contains(skin, StringComparer.OrdinalIgnoreCase);

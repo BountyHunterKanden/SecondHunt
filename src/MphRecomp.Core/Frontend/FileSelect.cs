@@ -581,6 +581,33 @@ namespace MphRecomp.Frontend
             while (_posted.TryDequeue(out Action? run)) run();
         }
 
+        // CLOUD SAVE merged another device's copy (or IMPORT PROFILE ran) while this page may be showing: the files are
+        // read only on entering the page and after its own COPY / DELETE, so a file another device made or deleted showed
+        // only after backing out and in. The page is redrawn from the saves once no box or dialog is over it.
+        private bool _savesChanged;
+        public void SavesChanged() => _savesChanged = true;
+
+        // the menu thread's turn (FrontendSession.Tick), after Tick
+        public void TickSaves(MenuEngine menu, MenuStrings strings)
+        {
+            if (!_savesChanged || !Bound) return;
+            if (menu.Page?.Index != Page)
+            {
+                _savesChanged = false; // (OnEnter reads them)
+                return;
+            }
+            if (DialogOpen(menu) || Popup is { IsOpen: true }) return;
+            _savesChanged = false;
+            Summarize();
+            for (int s = 0; s < 3; s++)
+            {
+                ApplySlot(menu, strings, s);
+            }
+            if (FocusedSlot >= 0) TopBand(menu, strings, FocusedSlot);
+            RefreshButtons(menu);
+            Log?.Invoke("file select: files shown again (they changed under the page)");
+        }
+
         private void PickDsSave(MenuEngine menu, MenuStrings strings, int slot)
         {
             if (ImportHost.Pick == null)
@@ -717,9 +744,12 @@ namespace MphRecomp.Frontend
         {
             var picks = CampaignHunters.Select(h => new CampaignPick(h, null, null, h.ToString().ToUpperInvariant())).ToList();
             string? hd = MultiplayerMenu.CharacterHdRoot ?? HdRoot;
-            if (hd == null) return picks;
-            if (Characters.Skins(Characters.Trooper, hd).FirstOrDefault() is string skin)
+            if (hd != null && Characters.Skins(Characters.Trooper, hd).FirstOrDefault() is string skin)
                 picks.Add(new CampaignPick(Characters.Trooper.Base, Characters.Trooper.Id, skin, Characters.Trooper.Name));
+            // then Dark Samus (owner 2026-12-27 "Add her first"), always, as in a match: in Limoki's stand-in with none imported.
+            // Which look is SECOND HUNT SETTINGS' CAMPAIGN DARK SAMUS TYPE, as the Trooper's
+            picks.Add(new CampaignPick(Characters.DarkSamus.Base, Characters.DarkSamus.Id, Characters.CampaignDarkSamusSkin(null, hd),
+                Characters.DarkSamus.Name));
             return picks;
         }
         internal const int HunterBoxWidth = 96, HunterBoxHeight = 59;
@@ -777,6 +807,7 @@ namespace MphRecomp.Frontend
             // (ours: a fresh file playing as another hunter says which: NEW GAME - KANDEN)
             string? freshName = !fresh ? null
                 : string.Equals(sum!.Character, Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase) ? Characters.Trooper.Name
+                : string.Equals(sum.Character, Characters.DarkSamus.Id, StringComparison.OrdinalIgnoreCase) ? Characters.DarkSamus.Name
                 : sum.Hunter != Hunter.Samus ? sum.Hunter.ToString().ToUpperInvariant() : null;
             string freshText = freshName != null ? $"{_newGameDefault} - {freshName}" : _newGameDefault;
             if (fresh || damaged) strings.Fill(_newGameString, damaged ? "FILE DAMAGED" : freshText); // (a fading-out band keeps its text)

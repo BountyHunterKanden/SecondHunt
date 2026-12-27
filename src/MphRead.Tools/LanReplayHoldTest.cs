@@ -109,6 +109,10 @@ namespace MphRead
         {
             LanSession host = LanSession.Host(template, Paths.MphKey, "PC host", 2, port: 0);
             LanSession guest = LanSession.Browse(Paths.MphKey);
+            // (two devices in one process: each its own hunter, or the host refuses the "same hunter twice")
+            MphRecomp.Online.OnlineIdentity hostId = MphRecomp.Online.OnlineIdentity.Create(), guestId = MphRecomp.Online.OnlineIdentity.Create();
+            host.Hunter = () => hostId;
+            guest.Hunter = () => guestId;
             if (!guest.Join(new IPEndPoint(IPAddress.Loopback, host.Port), Hunter.Noxus, "Samsung", timeoutMs: 3000))
             {
                 Console.WriteLine("join failed: " + guest.Status);

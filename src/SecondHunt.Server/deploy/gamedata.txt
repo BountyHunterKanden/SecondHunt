@@ -311,6 +311,7 @@ effects/sprEffectiveMortar_PS.bin
 effects/sprEffectiveMsl_PS.bin
 effects/sprEffectivePB_PS.bin
 effects/sprEffectiveSniper_PS.bin
+effects/syluxMissileCol_PS.bin
 effects/ultimateCol_PS.bin
 effects/ultimateProjectile_PS.bin
 hud/damage_Model.bin
@@ -664,6 +665,7 @@ stringTables/ScanLog.bin
 stringTables/WeaponNames.bin
 # 2026-10-21 (0.3.7-beta hotfix): + Stasis Bunker (room 119, E3 FIRST HUNT), now a normal arena, from a traced
 # -matchsweep arena="E3 FIRST HUNT" mode=all.
+# 2026-12-25: + the Hyper Beam orb's hit effect (SceneSetup loads it when Hyper Beam is on; without it every served match crashes)
 _archives/e3Level/e3Level_Anim.bin
 _archives/e3Level/e3Level_Collision.bin
 _archives/e3Level/e3Level_Model.bin

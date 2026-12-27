@@ -14,9 +14,46 @@ public static class SoundLog
     static Dictionary<int, string[]>? _table; // sfx id -> its weapon/hunter/enemy tags
     static readonly Dictionary<int, string[]> _tags = new(); // full sfx id -> the line's tags
 
+    // the tag and text a sound's line has, made once per sound and kind (0 plain, 1 yours, 2 menu, 3 menu and yours): a
+    // fight starts dozens of sounds a second
+    static readonly Dictionary<(int, int), (string Tag, string Text)> _lines = new();
+
+    // the tag table and the sound names (Enum's own table, built on its first use) made ahead, on a worker: the first sound
+    // of a run made them inside the game's step (Odin 2026-12-23: 12 ms between its decode and its line). Only once the
+    // game's sound tables are in (Extract.LoadRuntimeData): built before that, it would keep none of the weapon and
+    // enemy tags
+    public static void WarmUp()
+    {
+        if (System.Threading.Volatile.Read(ref _table) != null || Metadata.HunterSfx == null || Metadata.BeamSfx == null
+            || Metadata.EnemyDamageSfx == null || Metadata.EnemyDeathSfx == null)
+        {
+            return;
+        }
+        System.Threading.Tasks.Task.Run(static () =>
+        {
+            lock (_tags)
+            {
+                _ = Table();
+                _ = Name(0);
+            }
+        });
+    }
+
     public static void Started(int id, SoundSource? source, bool ui)
     {
         if (!ui && PlayLog.Muted?.Invoke() == true) return;
+        bool self = source?.Self == true;
+        int kind = (ui ? 2 : 0) + (self ? 1 : 0);
+        (string Tag, string Text) line;
+        lock (_lines)
+        {
+            if (!_lines.TryGetValue((id, kind), out line)) _lines[(id, kind)] = line = Line(id, self, ui);
+        }
+        Log.Debug(line.Tag, line.Text);
+    }
+
+    static (string Tag, string Text) Line(int id, bool self, bool ui)
+    {
         string[] tags;
         lock (_tags)
         {
@@ -26,8 +63,8 @@ public static class SoundLog
                 _tags[id] = tags;
             }
         }
-        string[] lineTags = ui ? [.. tags, "menu"] : source?.Self == true ? [.. tags, "self"] : tags;
-        Log.Debug("MPHAudio", lineTags, $"started {Name(id)} ({Kind(id)} {id & 0x3FFF}){(source?.Self == true ? ", yours" : "")}");
+        string[] lineTags = ui ? [.. tags, "menu"] : self ? [.. tags, "self"] : tags;
+        return (LogFormat.Tagged("MPHAudio", lineTags), $"started {Name(id)} ({Kind(id)} {id & 0x3FFF}){(self ? ", yours" : "")}");
     }
 
     static string Kind(int id) => (id & 0x8000) != 0 ? "dgn" : (id & 0x4000) != 0 ? "script" : "sample";

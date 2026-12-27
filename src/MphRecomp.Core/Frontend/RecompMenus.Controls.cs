@@ -590,18 +590,10 @@ namespace MphRecomp.Frontend
                     Binds(all.Where(f => Listed(keys, f.Id)));
                     Header("SCOUT DRONE");
                     Binds(all.Where(f => f.Group == ControlBinds.Drone));
-                    // (2026-10-19: the laser and burst waits' dials trade sides on screen, the buttons stay put)
-                    Setting(new RowModel
-                    {
-                        Label = "swap\ndrone dials",
-                        Describe = () => ControlHints.For(_settings.DroneDialsSwapped ? "dronedials.on" : "dronedials.off"),
-                        Value = () => _settings.DroneDialsSwapped ? "ON" : "OFF",
-                        Step = _ => _settings.DroneDialsSwapped = !_settings.DroneDialsSwapped
-                    });
                     Practice();
                     ResetAll("reset\nbuttons", "resetbuttons",
                     (keys ? "reset every key and mouse button to default?" : "reset every button to default?")
-                    + "\n\nchat mode, the other button modes and the drone dials go back too.", () => ResetButtons(keys), () => ButtonsAtDefault(keys));
+                    + "\n\nchat mode and the other button modes go back too.", () => ResetButtons(keys), () => ButtonsAtDefault(keys));
                 }
                 break;
             }
@@ -624,7 +616,6 @@ namespace MphRecomp.Frontend
             RecompSettings d = DefaultSettings;
             ControlBinds.Reset(_settings, keys, ControlBinds.Gyro); // (the GYRO button is GYRO's)
             _settings.ChatToggle = d.ChatToggle;
-            _settings.DroneDialsSwapped = d.DroneDialsSwapped;
             _settings.ScoreboardToggle = d.ScoreboardToggle;
             if (!keys) (_settings.MissileToggleLastBeam, _settings.RingPowerCentre) = (d.MissileToggleLastBeam, d.RingPowerCentre);
             if (keys) _settings.SlowMoveToggle = d.SlowMoveToggle;
@@ -634,7 +625,7 @@ namespace MphRecomp.Frontend
         private bool ButtonsAtDefault(bool keys)
         {
             RecompSettings d = DefaultSettings;
-            return ControlBinds.IsDefault(_settings, keys, ControlBinds.Gyro) && _settings.ChatToggle == d.ChatToggle && _settings.DroneDialsSwapped == d.DroneDialsSwapped
+            return ControlBinds.IsDefault(_settings, keys, ControlBinds.Gyro) && _settings.ChatToggle == d.ChatToggle
                 && _settings.ScoreboardToggle == d.ScoreboardToggle && (!keys || _settings.SlowMoveToggle == d.SlowMoveToggle)
                 && (keys || _settings.MissileToggleLastBeam == d.MissileToggleLastBeam && _settings.RingPowerCentre == d.RingPowerCentre)
                 && (RecompSettings.PublicBuild || _settings.SpiderToggle == d.SpiderToggle)
@@ -1593,28 +1584,39 @@ namespace MphRecomp.Frontend
             }
         }
 
-        // a description in up to three lines under the rows (the panel's foot)
+        // a description in up to three lines under the rows (the panel's foot); a "\n" starts a new line (CLOUD SAVE's
+        // status over its hint), unless that would need more than three lines: then it wraps as one paragraph
         private void DescriptionLines(string text, int tag)
         {
             if (text.Length == 0) return;
             const float size = 0.66f, pitch = 6.6f;
-            var lines = new List<string>();
-            string line = "";
-            foreach (string word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            {
-                string next = line.Length == 0 ? word : line + " " + word;
-                if (line.Length > 0 && _drawMenu!.Font.Measure(next) * size > SecDescW)
-                {
-                    lines.Add(line);
-                    line = word;
-                }
-                else line = next;
-            }
-            if (line.Length > 0) lines.Add(line);
+            List<string> lines = WrapDescription(text.Split('\n'), size);
+            if (lines.Count > 3 && text.Contains('\n')) lines = WrapDescription([text.Replace('\n', ' ')], size);
             for (int i = 0; i < lines.Count && i < 3; i++)
             {
                 TextS(lines[i], 128, SecDescTop - pitch * i, 2, Pale, tag, size);
             }
+        }
+
+        private List<string> WrapDescription(string[] paragraphs, float size)
+        {
+            var lines = new List<string>();
+            foreach (string paragraph in paragraphs)
+            {
+                string line = "";
+                foreach (string word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string next = line.Length == 0 ? word : line + " " + word;
+                    if (line.Length > 0 && _drawMenu!.Font.Measure(next) * size > SecDescW)
+                    {
+                        lines.Add(line);
+                        line = word;
+                    }
+                    else line = next;
+                }
+                if (line.Length > 0) lines.Add(line);
+            }
+            return lines;
         }
     }
 }

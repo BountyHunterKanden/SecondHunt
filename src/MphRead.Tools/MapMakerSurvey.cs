@@ -383,7 +383,7 @@ namespace MphRead
                 for (int g = 0; g < model.AnimationGroups.Texcoord.Count; g++)
                 {
                     TexcoordAnimationGroup grp = model.AnimationGroups.Texcoord[g];
-                    Console.WriteLine($" group {g}: frames {grp.FrameCount} anims {grp.Count} scales {grp.Scales.Count} rots {grp.Rotations.Count} trans {grp.Translations.Count}");
+                    Console.WriteLine($" group {g}: frames {grp.FrameCount} anims {grp.Count} scales {grp.Scales.Length} rots {grp.Rotations.Length} trans {grp.Translations.Length}");
                     foreach ((string name, TexcoordAnimation a) in grp.Animations)
                     {
                         Console.WriteLine($"  {name}: scaleBlend {a.ScaleBlendS},{a.ScaleBlendT} len {a.ScaleLutLengthS},{a.ScaleLutLengthT} idx {a.ScaleLutIndexS},{a.ScaleLutIndexT}" +

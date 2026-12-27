@@ -41,8 +41,9 @@ internal sealed partial class CampaignRenderer
             sylux.Players.Add(new MatchPlayer { Hunter = _hunter, Skin = CampaignSyluxSkin, ColourPick = _colour });
             return sylux;
         }
-        if (_character == null || _hunter != Characters.Trooper.Base
-            || !string.Equals(_character, Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase))
+        // (the Trooper on Weavel, Dark Samus on Samus: PirateBlaster off below, so neither has their match weapon here)
+        if (!CampaignDarkSamus && (_character == null || _hunter != Characters.Trooper.Base
+            || !string.Equals(_character, Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase)))
         {
             // a file in another colour (the file select's colour box, 12-03): the hunter's own seat, so the 5th-8th's sets
             // go on MPH's model (HunterColours) and the seat's variant is known (Samus's suit: DrawSuit). Her skin stays
@@ -89,7 +90,7 @@ internal sealed partial class CampaignRenderer
         {
             foreach (string part in dev.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
-                string[] f = part.Split(':');
+                string[] f = part.Split(':', 2); // (a mod's id has a colon of its own)
                 if (f.Length != 2 || !int.TryParse(f[0], out int seat) || seat < 0 || seat >= settings.Players.Count) continue;
                 MatchPlayer p = settings.Players[seat];
                 if (Characters.IsOriginal(f[1]))
@@ -140,7 +141,7 @@ internal sealed partial class CampaignRenderer
         string? devVariant = MphRecomp.Config.RecompSettings.PublicBuild ? null : args.Get("lookvariant");
         foreach (string part in (devVariant ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
         {
-            string[] f = part.Split(':');
+            string[] f = part.Split(':', 2); // (a mod's id has a colon of its own)
             if (f.Length == 2 && int.TryParse(f[0], out int seat) && int.TryParse(f[1], out int v) && seat >= 0 && seat < _seatVariant.Length)
             {
                 _seatVariant[seat] = LookAlikes.VariantOf(v);
@@ -200,15 +201,24 @@ internal sealed partial class CampaignRenderer
     {
         int i = p.SlotIndex;
         if (i < 0 || i >= _seatKind.Length) return Vector4.Zero;
+        if (_seatKind[i] == LookAlikes.Look.None && BrawlHunterColours.Is(_seatSkin[i])) return BrawlTint(_seatSkin[i]!, _seatVariant[i]).Main;
         if (_seatKind[i] == LookAlikes.Look.None) // (Prime 4 Sylux's real body: her own copy colours, BeyondSyluxColours)
             return BeyondSyluxColours.Is(_seatSkin[i]) && BeyondSyluxColours.Tint(_seatVariant[i]) is { } st ? new Vector4(st.R, st.G, st.B, st.W) : Vector4.Zero;
         return LookAlikes.BodyTint(_seatKind[i] == LookAlikes.Look.DarkSamus, _seatVariant[i]) is { } t ? new Vector4(t.R, t.G, t.B, t.W) : Vector4.Zero;
+    }
+    // an HD hunter from Brawl (his body, alt form, turret and bomb, and his pictures) in a team or copy colour
+    internal static (Vector4 Main, Vector4 Lights) BrawlTint(string skin, LookAlikes.Variant v)
+    {
+        if (BrawlHunterColours.Tint(skin, v) is not { } t) return (Vector4.Zero, Vector4.Zero);
+        var l = BrawlHunterColours.Lights(skin, v);
+        return (new Vector4(t.R, t.G, t.B, t.W), new Vector4(l.R, l.G, l.B, l.W));
     }
     // ... and a same-look copy's lights colour (the two-tone copies 2-8, GxShader uTint2)
     Vector4 SeatTint2(PlayerEntity p)
     {
         int i = p.SlotIndex;
         if (i < 0 || i >= _seatKind.Length) return Vector4.Zero;
+        if (_seatKind[i] == LookAlikes.Look.None && BrawlHunterColours.Is(_seatSkin[i])) return BrawlTint(_seatSkin[i]!, _seatVariant[i]).Lights;
         if (_seatKind[i] == LookAlikes.Look.None)
         {
             var sl = BeyondSyluxColours.Is(_seatSkin[i]) ? BeyondSyluxColours.Light(_seatVariant[i]) : (0f, 0f, 0f);
@@ -254,10 +264,23 @@ internal sealed partial class CampaignRenderer
         Log.Info("MPHCampaign", $"file colour: now colour {c + 1}"); // (written to the file on resume: SaveColour)
     }
 
+    // the model the campaign's suit is drawn with in the file's colour: the Fusion Suit's 2nd-4th colours are the disc's Varia /
+    // Gravity / Phazon palettes where imported, as in a match (ConfigureSkins) and in the colour box's pictures; one of
+    // those picked as the suit itself is a colour of the Fusion Suit (SuitColours.FileLook)
+    string? WornSuit(string? suit)
+    {
+        if (suit == null || HdRoot is not string hd || FileColour() == null) return suit;
+        if (SuitColours.IsPalette(suit) && !Characters.Imported(hd, SuitColours.BaseOf(suit))) return suit;
+        var (id, colour) = SuitColours.FileLook(suit, _colour);
+        string palette = SuitColours.Palette(id, ColourVariant(colour));
+        return palette != id && Characters.Imported(hd, palette) ? palette : id;
+    }
+
     void TintCampaignSuit(CampaignSuit suit)
     {
-        LookAlikes.Variant v = ColourVariant(_colour);
-        if (_colour > 0 && SuitColours.IsSuit(suit.Id) && SuitColours.For(suit.Id, v) is { } c)
+        int colour = SuitColours.FileLook(_suitId ?? suit.Id, _colour).Colour;
+        // (a disc palette, on or on its way in, keeps its own colours: WornSuit)
+        if (colour > 0 && !SuitColours.IsPalette(_wornSuit) && SuitColours.IsSuit(suit.Id) && SuitColours.For(suit.Id, ColourVariant(colour)) is { } c)
         {
             suit.SeatTint = new Vector4(c.Tint.R, c.Tint.G, c.Tint.B, c.Tint.W);
             suit.SeatTint2 = new Vector4(c.Second.R, c.Second.G, c.Second.B, 0);
@@ -306,6 +329,20 @@ internal sealed partial class CampaignRenderer
         else Log.Error("MPHCampaign", $"skins: Dark Samus stand-in didn't build, seats wear the recolour: {DarkSamusStandin.LastMessage ?? "no reason recorded"}");
     }
 
+    // with the match's scene just built, on the thread that built it: her stand-in body and ball go into the scene now, as
+    // SceneSetup does for the hunters' own models. Left to the first step that draws them (Scene.UpdateMaterials), her own
+    // player's first morph held the match 99 ms for the body and 59 ms for the ball (Odin, 2026-12-23)
+    Scene? _standinScene; // the scene that has them (a match built ahead gets them on its worker, any other in FinishSkinLoads)
+
+    void SetUpStandins()
+    {
+        if (_host == null || _standinScene == _host.Scene) return;
+        _standinScene = _host.Scene;
+        Scene.HostLateModel ??= (name, ms) => Log.Info("MPHPerf", $"model {name} set up in play: {ms:0.0} ms");
+        if (_standin != null) _host.Scene.LoadModel(_standin.Model);
+        if (_standinAlt != null) _host.Scene.LoadModel(_standinAlt.Model);
+    }
+
     // GL thread, with the room load (OnSurfaceChanged): each distinct skin on a worker (its hunter's model looked up here)
     void StartSkinLoads()
     {
@@ -319,11 +356,14 @@ internal sealed partial class CampaignRenderer
             SuitIce.Reference("Nox_lod0");
         }
         StartRetroEnemyLoads(); // imported Retro enemies Hard Mode can place (MatchRetroEnemies.cs)
+        StartHdBombLoads(HdRoot != null ? BodiesRoot : null); // the HD trophy Kanden's tail bomb (MatchHdBomb.cs; first: it also clears an earlier match's)
+        StartHdTurretLoads(HdRoot != null ? BodiesRoot : null); // the HD trophy Weavel's Halfturret turret (MatchHdTurret.cs; the same)
         string? hdRoot = HdRoot;
         if (hdRoot == null) return;
         string? bodiesRoot = BodiesRoot;
         StartDroneLoads(bodiesRoot);
         StartLockjawLoads(bodiesRoot); // Beyond Sylux's Prime 4 Lockjaw (MatchLockjaw.cs)
+        StartHdAltLoads(bodiesRoot); // the HD trophy Kanden's Stinglarva (MatchHdAlt.cs)
         foreach (string? id in _seatSkin)
         {
             if (id != null && bodiesRoot != null && !_bodyLoads.ContainsKey(id) && !_bodies.ContainsKey(id) && CampaignRetroBody.Imported(bodiesRoot, id))
@@ -349,6 +389,7 @@ internal sealed partial class CampaignRenderer
     // load past 5 s goes in during play (UpdateSkins)
     void FinishSkinLoads()
     {
+        SetUpStandins();
         if (_skinLoads.Count == 0 && _bodyLoads.Count == 0) return;
         long t0 = Stopwatch.GetTimestamp();
         foreach (var (id, task) in _bodyLoads)
@@ -516,7 +557,7 @@ internal sealed partial class CampaignRenderer
                 ? new Vector3(sc.R, sc.G, sc.B) : null;
             p.HostCharacterName = p.SlotIndex >= 0 && p.SlotIndex < _seatName.Length ? _seatName[p.SlotIndex] : null;
             p.HostPortrait = SeatPortrait(p);
-            p.HostOwnAlt = s?.HasBall == true || on && (DroneOf(p) != null || LockjawOf(p) != null || CrawlOf(p) != null);
+            p.HostOwnAlt = s?.HasBall == true || on && (DroneOf(p) != null || LockjawOf(p) != null || CrawlOf(p) != null || HdAltOf(p) != null);
             // a native body's own morph ball trail colour; the Dark Samus look-alike / stand-in takes her ball's blue too
             // (trail, morph sphere, boost glow: owner 10-27, it had gone back to MPH's yellow)
             p.HostTrailColor = on ? BodyOf(p)?.Clips.Trail
@@ -543,6 +584,7 @@ internal sealed partial class CampaignRenderer
         }
         TickRetroEnemies(); // imported Retro enemies Hard Mode placed (MatchRetroEnemies.cs)
         TickBlasterFx(); // the Pirate Blaster's shots in Prime 1's look (CampaignRenderer.BlasterFx.cs; its systems step in TickDroneFx)
+        TickPrimeShots(); // a Prime 2 / 3 cannon's Power Beam in its own game's look (CampaignRenderer.PrimeShotFx.cs)
         TickHyperBeamFx(); // the Hyper Beam's shots in Corruption's look (CampaignRenderer.HyperBeamFx.cs; its systems step in TickDroneFx)
         TickTurretFx(); // Shooting Gallery turret's Echoes effects (CampaignRenderer.TurretFx.cs; its systems step in TickDroneFx)
         TickGrappleFx(); // the grapple beam in Echoes' look and sound (CampaignRenderer.GrappleFx.cs; its systems step in TickDroneFx)
@@ -553,6 +595,7 @@ internal sealed partial class CampaignRenderer
         TickQuarryFx(); // Main Quarry's crane and wall sounds, dust and pieces (CampaignRenderer.QuarryFx.cs)
         TickDroneFx(); // the Scout Drone's Prime 1 effects (CampaignRenderer.DroneFx.cs)
         TickDroneFallback(); // ... or MPH's own where the import has none (CampaignRenderer.DroneFallback.cs)
+        ChainPrimeShotImpact(); // the Prime 2 / 3 cannons' hits (as the next)
         ChainHyperBeamImpact(); // the Hyper Beam's hits (after the two above set HostImpact, before the Paralyzer chains in)
         TickParalyzerFx(); // the Paralyzer in Brawl's look (CampaignRenderer.ParalyzerFx.cs; after the two above: HostImpact)
         TickHyperFx(); // Dark Samus's Hyper Ball in Corruption's look and sound (CampaignRenderer.HyperFx.cs)
@@ -584,12 +627,17 @@ internal sealed partial class CampaignRenderer
 
     void DrawSkins(Scene scene, SuitPass pass)
     {
+        CpuSub("before skins");
         DrawArmCannon(scene, pass); // the main player's first-person arm cannon (MatchArmCannon.cs)
+        CpuSub("arm cannon");
         PlaceBlasterFx(scene, pass); // the Pirate Blaster bolts' halos placed with their trails (CampaignRenderer.BlasterFx.cs)
+        PlaceHyperLines(scene, pass); // the player's own Hyper Beam shots straight from the muzzle (CampaignRenderer.HyperLine.cs)
         DrawPrime1Fx(scene, pass); // Prime 1 rooms' snow (CampaignRenderer.Prime1Fx.cs)
         DrawHolidaySnow(scene, pass); // HOLIDAY MODE's falling snow (CampaignRenderer.HolidaySnow.cs)
+        DrawMaxHeight(scene, pass); // the placer's "Max height" grid (PickupPlacer.cs)
         DrawBotPaths(scene, pass); // the placer's Bot paths view, dev builds (PickupPlacer.BotPaths.cs)
         DrawDroneFx(scene, pass); // the Scout Drone's Prime 1 effects (CampaignRenderer.DroneFx.cs)
+        DrawPrimeShots(scene, pass); // the Prime 2 / 3 cannons' Power Beam (CampaignRenderer.PrimeShotFx.cs)
         DrawBlasterFx(scene, pass); // the Pirate Blaster shots' swooshes (CampaignRenderer.BlasterFx.cs)
         DrawTurretFx(scene, pass); // the turret slot's Echoes arcs (CampaignRenderer.TurretFx.cs)
         DrawParalyzerFx(scene, pass); // the Paralyzer in Brawl's look (CampaignRenderer.ParalyzerFx.cs)
@@ -603,6 +651,7 @@ internal sealed partial class CampaignRenderer
         DrawSpiderFx(scene, pass); // the spider ball's bolt to the track (CampaignRenderer.SpiderFx.cs)
         DrawDroneFallback(scene, pass); // ... or the fallbacks without the import (CampaignRenderer.DroneFallback.cs)
         DrawLookAlikeFx(scene, pass); // Dark Samus look-alike's phazon glow (CampaignRenderer.LookAlikeFx.cs)
+        CpuSub("effects");
         bool enemies = DrawRetroEnemies(scene, pass); // imported Retro enemies Hard Mode placed (MatchRetroEnemies.cs)
         DrawLockjawFx(scene, pass); // Beyond Sylux's Lockjaw orb (CampaignRenderer.LockjawFx.cs)
         if (_skins.Count == 0 && _bodies.Count == 0 || _host == null || scene != _host.Scene)
@@ -610,10 +659,22 @@ internal sealed partial class CampaignRenderer
             if (enemies) RestoreMphGl();
             return;
         }
-        bool drew = enemies; // (an enemy's body needs MphRead's state back too)
+        bool drew = DrawSkinSeats(scene, pass, across: false) || enemies; // (an enemy's body needs MphRead's state back too)
+        if (DrawHdBombs(scene, pass)) drew = true; // the HD trophy Kanden's tail bombs (MatchHdBomb.cs)
+        if (DrawHdTurrets(scene, pass)) drew = true; // the HD trophy Weavel's Halfturret turrets (MatchHdTurret.cs)
+        CpuSub("seats");
+        if (drew) RestoreMphGl();
+    }
+
+    // DrawSkins' seats. across: only the see-through and glowing parts of the seats across the water's surface from the
+    // camera, drawn before that surface (DrawSeatsAcrossWater, CampaignArena.cs); false: every other seat, and all solid parts
+    bool DrawSkinSeats(Scene scene, SuitPass pass, bool across)
+    {
+        bool drew = false;
+        bool seeThrough = pass is SuitPass.Translucent or SuitPass.Additive;
         foreach (PlayerEntity p in PlayerEntity.Players)
         {
-            if (p == null) continue;
+            if (p == null || seeThrough && AcrossWater(scene, p) != across) continue;
             CampaignSuit? s = SkinOf(p);
             CampaignRetroBody? nb = BodyOf(p), drone = DroneOf(p);
             // the seat's team / duplicate tint on its real looks while they draw it (shared by every seat wearing them)
@@ -628,6 +689,7 @@ internal sealed partial class CampaignRenderer
             if (s != null) { s.DdTex = dd; Array.Copy(_ddMtx, s.DdMtx, 9); }
             if (nb != null) { nb.DdTex = dd; Array.Copy(_ddMtx, nb.DdMtx, 9); }
             if (drone != null) { drone.DdTex = dd; Array.Copy(_ddMtx, drone.DdMtx, 9); }
+            BodyRoomLight.Set(scene, p.HostLights); // the room's light and fog, as MphRead lights this player
             // its ice is drawn here on a body drawn here (an ice probe's odd seat keeps vanilla's shell, side by side)
             // (the campaign suit's wearer: DrawSuit's)
             if (!(p.IsMainPlayer && SuitShown)) p.HostOwnIce = (nb != null || s != null && s.HasBody) && !(PlayerEntity.HostIceProbe == 2 && (p.SlotIndex & 1) == 1);
@@ -635,10 +697,18 @@ internal sealed partial class CampaignRenderer
             {
                 if (s == null && nb == null)
                 {
-                    if (p.IsAltForm && DrawDrone(p, scene, pass)) drew = true; // a skinless Trooper's drone
+                    if (p.IsAltForm && (DrawDrone(p, scene, pass) || DrawHdAlt(p, scene, pass))) drew = true; // a skinless Trooper's drone; the HD Stinglarva without its body
                     continue;
                 }
                 bool hasBody = nb != null || s!.HasBody;
+                if (p.HostOwnIce && !p.HostIced && p.HostBipedModel1?.Model is { } biped)
+                {
+                    // (the body's shell fitted ahead of its first freeze, from the match's first frames: waiting until the body
+                    // was first seen put your own body's fit, 4.6 MB of garbage, at your first death. 12-23)
+                    FittedIce.IceReference? iceRef = SuitIce.Reference(biped.Name);
+                    nb?.WarmIce(iceRef);
+                    s?.WarmIce(iceRef);
+                }
                 if (p.HostScoutDrone && hasBody && p.Flags2.TestFlag(PlayerFlags2.Halfturret) && p.Halfturret is HalfturretEntity t
                     && t.Health > 0 && t.HostBodyModel is ModelInstance body)
                 {
@@ -647,7 +717,7 @@ internal sealed partial class CampaignRenderer
                         t.HostDamageFlash, t.Owner.CurAlpha); // cloaks with its owner
                     drew = true;
                 }
-                if (p.IsAltForm && (DrawDrone(p, scene, pass) || DrawLockjaw(p, scene, pass) || DrawCrawl(p, scene, pass)))
+                if (p.IsAltForm && (DrawDrone(p, scene, pass) || DrawLockjaw(p, scene, pass) || DrawCrawl(p, scene, pass) || DrawHdAlt(p, scene, pass)))
                 {
                     drew = true;
                     continue;
@@ -662,13 +732,6 @@ internal sealed partial class CampaignRenderer
                 else if (hasBody && p.HostBipedAlpha > 0
                     && !((p.IsMainPlayer || p.SlotIndex == PlayerEntity.HostFirstPersonSeat) && CameraInBody(scene, p)))
                 {
-                    if (p.HostOwnIce && !p.HostIced)
-                    {
-                        // (the body's shell fitted ahead of its first freeze)
-                        FittedIce.IceReference? iceRef = SuitIce.Reference(p.HostBipedModel1.Model.Name);
-                        nb?.WarmIce(iceRef);
-                        s?.WarmIce(iceRef);
-                    }
                     IceLook? ice = p.HostOwnIce && p.HostIced ? IceOf(p, scene) : null;
                     if (s != null) s.Ice = ice;
                     if (nb != null) nb.Ice = ice;
@@ -688,9 +751,10 @@ internal sealed partial class CampaignRenderer
                 if (s != null) (s.DdTex, s.Ice) = (0, null);
                 if (nb != null) (nb.DdTex, nb.Ice) = (0, null);
                 if (drone != null) drone.DdTex = 0;
+                BodyRoomLight.Clear();
             }
         }
-        if (drew) RestoreMphGl();
+        return drew;
     }
 
     // MphRead's own drawing state back, as DrawSuit leaves it

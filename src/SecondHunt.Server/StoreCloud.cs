@@ -39,15 +39,28 @@ namespace SecondHunt.Server
                 long now = Now, day = now / 86400;
                 CloudRow? row = Cloud(code);
                 rev = row?.Rev ?? 0;
-                if (row != null && now - row.LastPut < CloudSaveRules.PutGapSeconds) return CloudPut.TooSoon;
+                // (0.13.3: last_put is the limit's mark, CloudSaveRules.PutAllowed: a short burst, then one per gap)
+                if (row != null && !CloudSaveRules.PutAllowed(row.LastPut, now)) return CloudPut.TooSoon;
+                long mark = row != null ? CloudSaveRules.PutMark(row.LastPut, now) : now;
                 int today = row != null && row.PutDay == day ? row.PutsToday : 0;
                 if (today >= CloudSaveRules.PutsPerDay) return CloudPut.TooMany;
                 if (baseRev != rev) return CloudPut.Conflict;
                 rev++;
-                Exec(@"INSERT INTO profiles(code, rev, blob, at, last_put, put_day, puts_today) VALUES($c, $r, $b, $n, $n, $d, $t)
-                       ON CONFLICT(code) DO UPDATE SET rev = $r, blob = $b, at = $n, last_put = $n, put_day = $d, puts_today = $t",
-                    ("$c", code), ("$r", rev), ("$b", blob), ("$n", now), ("$d", day), ("$t", today + 1));
+                Exec(@"INSERT INTO profiles(code, rev, blob, at, last_put, put_day, puts_today) VALUES($c, $r, $b, $n, $m, $d, $t)
+                       ON CONFLICT(code) DO UPDATE SET rev = $r, blob = $b, at = $n, last_put = $m, put_day = $d, puts_today = $t",
+                    ("$c", code), ("$r", rev), ("$b", blob), ("$n", now), ("$m", mark), ("$d", day), ("$t", today + 1));
                 return CloudPut.Stored;
+            }
+        }
+
+        // copies held for players with no started match (0.13.4: the cap behind HubCloud.CloudPut)
+        public int MatchlessCloudCopies()
+        {
+            lock (_lock)
+            {
+                using var cmd = Command(@"SELECT COUNT(*) FROM profiles WHERE blob IS NOT NULL
+                                            AND code NOT IN (SELECT code FROM safety WHERE matches >= 1)", Array.Empty<(string, object?)>());
+                return Convert.ToInt32(cmd.ExecuteScalar());
             }
         }
 
@@ -55,7 +68,8 @@ namespace SecondHunt.Server
         {
             lock (_lock)
             {
-                using var cmd = Command("UPDATE profiles SET blob = NULL WHERE code = $c AND blob IS NOT NULL",
+                // (0.13.5: the rev goes up, so another device sees a delete as a change and not as "never there")
+                using var cmd = Command("UPDATE profiles SET blob = NULL, rev = rev + 1 WHERE code = $c AND blob IS NOT NULL",
                     new (string, object?)[] { ("$c", code) });
                 return cmd.ExecuteNonQuery() > 0;
             }

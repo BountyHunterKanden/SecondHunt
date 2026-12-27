@@ -22,7 +22,7 @@ namespace MphRead
     // from her front-left, then the middle from her left side level / aimed up / aimed down.
     internal static class DarkSamusTest
     {
-        static readonly string[] Names = { "MP2DarkSamus", "MP3DarkSamus" };
+        static readonly string[] Names = { "MP2DarkSamus", "MP2DarkSamusFinal", "MP3DarkSamus" };
 
         public static void Run(string[] args)
         {

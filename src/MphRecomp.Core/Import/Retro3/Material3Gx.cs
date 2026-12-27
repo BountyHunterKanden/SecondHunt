@@ -11,6 +11,9 @@ namespace MphRecomp.Import.Retro3
     //   RFLV + RFLD       stage: reflectivity -> C2; stage: + C2 x reflection map (camera-space normals)
     //   TRAN / OPAC       see-through: alpha from the TRAN texture, or the OPAC value
     // XRAY, bloom (BLO*) and the other passes are ignored.
+    // look (the first-person gun's, Gun3Recipe.Look): the passes' own UV animations whole as well: the light strips (modes
+    // 4 and 5) step through their pictures, and the reflection map is read as Prime's world reflection (mode 6), no longer
+    // carried along by the first scrolling texture
     public sealed class GxMaterial3
     {
         public uint Flags;
@@ -44,7 +47,7 @@ namespace MphRecomp.Import.Retro3
             return s;
         }
 
-        public static GxMaterial3 ToGx(Cmdl3.Material mm)
+        public static GxMaterial3 ToGx(Cmdl3.Material mm, bool look = false)
         {
             // the passes by type (a repeated type: the last one counts, like the reference's dict)
             var P = new Dictionary<string, Cmdl3.Pass>(StringComparer.Ordinal);
@@ -58,9 +61,15 @@ namespace MphRecomp.Import.Retro3
                 tex.Add(p.Tex);
                 int ti = tex.Count - 1;
                 Cmdl.UvAnim? a = p.Anims.Count > 0 ? p.Anims[0] : null;
-                if (env || (a != null && a.Mode is 0 or 1))
+                if (look && a != null && a.Mode is 4 or 5 or 6)
                 {
-                    gens.Add(new Cmdl.TexGen { Type = 0, Src = 1, Mtx = 0, Normalize = true, Post = 0 });
+                    bool world = a.Mode == 6;
+                    gens.Add(new Cmdl.TexGen { Type = 0, Src = world ? 1 : 4, Mtx = 3 * anims.Count, Normalize = world, Post = world ? 0 : 61 });
+                    anims.Add(new Cmdl.UvAnim { Mode = a.Mode, Params = (double[])a.Params.Clone() });
+                }
+                else if (env || (a != null && a.Mode is 0 or 1))
+                {
+                    gens.Add(new Cmdl.TexGen { Type = 0, Src = 1, Mtx = look ? 3 * anims.Count : 0, Normalize = true, Post = 0 });
                     anims.Add(new Cmdl.UvAnim { Mode = 0, Params = Array.Empty<double>() });
                 }
                 else if (a != null && a.Mode == 2)

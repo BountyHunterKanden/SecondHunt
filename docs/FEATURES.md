@@ -2,7 +2,7 @@
 <p><a href="#features"><img src="images/hy-h2-features.webp" width="100%" alt="Features"></a></p>
 
 Everything Second Hunt adds to _Metroid Prime Hunters_. The short version is on the [front page](../README.md).
-Anything from the Prime games needs your own disc, imported from OPTIONS > SECOND HUNT SETTINGS > IMPORT GAMES.
+Anything from the Prime games or _Brawl_ needs your own disc, imported from OPTIONS > SECOND HUNT SETTINGS > IMPORT GAMES.
 Nothing from any game ships with Second Hunt.
 
 - [Arenas](#arenas)
@@ -19,7 +19,7 @@ Nothing from any game ships with Second Hunt.
 ## Arenas
 
 - _Echoes_ arenas from your own _Metroid Prime 2: Echoes_ disc: Sidehopper Station, Spires, Crossfire Chaos, Pipeline,
-  Spider Complex and Shooting Gallery, in every mode
+  Spider Complex and Shooting Gallery, in every mode (Shooting Gallery has no Bounty or Capture)
 - Drawn like _Echoes_, in HD, with its real lighting, materials, effects, glass, water and skies
 - Played like _Echoes_, with double jump, Gravity Boost in Pipeline's water, jump pads that replace morph ball
   cannons, and _Echoes_' multiplayer music
@@ -27,6 +27,8 @@ Nothing from any game ships with Second Hunt.
   behind it in any alt form and bomb it.
 - Mining Plaza, a brand new arena made from the Mining Plaza room in _Echoes_' campaign, with its doors sealed, new
   pickups and a chain of three jump pads, in every mode
+- Main Gyro Chamber from _Echoes_, and Main Quarry, Monitor Station and Phendrana Shorelines from _Metroid Prime_, made
+  into arenas and drawn the way their own games draw them
 - An EXTRA ARENAS playlist in FIND GAME for the _Echoes_ arenas
 
 ## Hunters and skins
@@ -37,12 +39,21 @@ Nothing from any game ships with Second Hunt.
 - Dark Samus from _Echoes_ or _Corruption_, and Overcharged Dark Samus (her final form from _Echoes_) as a skin with its
   own morph ball. No Dark Samus imported? Pick Limoki's low-poly Dark Samus.
 - HD Samus suits from the _Metroid Prime Trilogy_ games you import, the beta Phazon Suit included, in your pick of colors
+- Samus's arm cannon to match her _Prime_, _Echoes_ or _Corruption_ suit in first person, with that game's Power Beam
+  shots and sounds
 - Sylux in his _Metroid Prime 4: Beyond_ suit, with his own arm cannon
+- HD Kanden, Noxus, Trace, Weavel, Spire and Sylux, alt forms included, built from their trophies on your own
+  _Super Smash Bros. Brawl_ disc, on Lemurfot's rigs, in every seat and team color
 - Flourishes when hunters stand still. Sylux has two.
 - Stand-ins for players who haven't imported a hunter. They still see the Pirate Trooper in his skin's colors, Dark Samus as
-  Limoki's low-poly Dark Samus, and HD Samus or _Beyond_ Sylux as the original MPH Samus or Sylux.
+  Limoki's low-poly Dark Samus, HD Samus or _Beyond_ Sylux as the original MPH Samus or Sylux, and the HD hunters from _Brawl_ as the original hunters.
 - HUD portraits for the Pirate Trooper and Dark Samus in the hit box and on the scoreboard
 - Ice shaped to each new hunter's body when the Judicator freezes them
+- The Hyper Beam, Dark Samus's own weapon and an extra pickup for everyone. She charges it into a stream of shots, the
+  others into one big blast.
+- The Hyper Ball: phazon arcs from Dark Samus's morph ball hit enemies near her while her ammo lasts, in place
+  of bombs
+- Suits and skins take the light of the room they're in and cast their own shadow
 - The Pirate Blaster, the Pirate Trooper's weapon and an extra pickup for everyone
 - Team and same-hunter colors for the new hunters, like the original's
 - A color picker that shows your hunter in each color
@@ -50,10 +61,15 @@ Nothing from any game ships with Second Hunt.
 ## Online and multiplayer
 
 - 8 players in every mode, any mix of people and bots. Matches of 4 or fewer play exactly like the original.
-- Crossplay between Android and Windows on Second Hunt's own servers
+- Uneven teams (1 vs 3, 1 vs 7, 2 vs 5) and, in Battle, Survival, Bounty, Nodes and Defender, four teams of two. Capture
+  can use any two team colors.
+- Crossplay between Android, Windows and Linux on Second Hunt's own servers
 - FIND GAME groups you with other players and everyone votes on the arena. You can also browse open games, or host
   your own with your rules and bots.
-- Friends, rivals and parties like the original's, with head to head records
+- Friends and parties, with head to head records, and ADD FRIEND on RESULTS after an online match
+- Cloud save syncs your license, settings and campaign files between devices, and EXPORT PROFILE puts them in one file.
+  How to: [Sync or move your saves and profile](INSTALLING.md#sync-or-move-your-saves)
+- Online rank worked out by the server from signed match results
 - Voice chat (push to talk or always on) and text chat
 - A live scoreboard. Hold Select in a match to see everyone's score and ping.
 - Automatic rejoin if your connection drops
@@ -73,7 +89,7 @@ Nothing from any game ships with Second Hunt.
 ## Campaign
 
 - The whole campaign, from the opening to Gorea, with the game's own menus, gunship, cutscenes, scans and both endings
-- Play it as any hunter after your first clear, the Pirate Trooper included, and play a Sylux file as the original Sylux or
+- Play it as any hunter after your first clear, the Pirate Trooper and Dark Samus included, and play a Sylux file as the original Sylux or
   _Beyond_ Sylux (GAME > CAMPAIGN > SYLUX)
 - PLANET SELECT on the gunship with the hunters panel like the DS, and a logbook with each category's color, sorted
   like the original
@@ -87,12 +103,14 @@ Nothing from any game ships with Second Hunt.
 ## Replays
 
 - Your last ten matches are kept, online ones included
-- Instant seeking, any player's view and a free camera
+- Instant seeking, any player's view and a free camera, with keyboard and mouse on PC too
+- Replays from older versions play once the game has checked that they play back exactly
 - Send them to friends or save them as files
 
 ## Music and sound
 
-- Music from every Prime game you import, picked song by song for matches, menus and the lobby
+- Music from every Prime game you import, picked song by song for matches, menus and the lobby, in one SONG LIST with
+  SHUFFLE ALL
 - HQ music that takes out the DS's clicks and clipping
 - Each _Echoes_ arena's own music
 
@@ -109,8 +127,9 @@ The full button lists are on the [Controls](CONTROLS.md) page.
 - Gyro aim on phones, handhelds and controllers with a gyro, on top of the stick. Pick yaw or roll, or YAW+ROLL for
   full turning at any aim height, filter the noise, and set a GYRO BUTTON to hold, pause or toggle it.
 - A touch overlay with the DS's own touch moves (double tap to jump, drag to roll and flick to boost in morph ball), and
-  stylus aim like the DS
-- Keyboard and mouse on Windows, with MOUSE ROLL for the morph ball, SLOW MOVE and a MODERN or CLASSIC STICK CURVE,
+  stylus aim like the DS. EDIT TOUCH LAYOUT moves, resizes, fades or hides any button.
+- A button or combo for each weapon, and the AYN Odin's M1 and M2 rear buttons
+- Keyboard and mouse on Windows and Linux, with MOUSE ROLL for the morph ball, SLOW MOVE and a MODERN or CLASSIC STICK CURVE,
   and SDL3 controllers there too (Switch Pro included)
 - A Nintendo button layout for controllers with A on the right
 - Imperialist zoom with its own sensitivity, and a smooth zoom
@@ -122,12 +141,18 @@ The full button lists are on the [Controls](CONTROLS.md) page.
 - AIM VIEW, so the view follows your aim instantly, or trails it like the DS
 - HUD sway on or off, and visor, helmet and HUD opacity, with readouts that can lock to the visor
 - A hit direction indicator
-- Ragdoll deaths (LOOK > HUNTERS > DEATH): hunters fall limp, thrown by the killing shot, and your camera follows your
+- A HUD editor (VISUALS > HUD > CUSTOMIZE HUD): move, size and restyle every part, per hunter or for all, on foot and in
+  alt form, and draw your own reticle
+- Holiday mode (GAME > EXTRAS > HOLIDAY MODE): snow, presents, breath and sleigh bells, from December 1 to January 6 on AUTO
+- VISUALS > GRAPHICS: a TEXTURE FILTER, an FPS COUNTER, SUIT BEAM VISUALS for imported arm cannons, and on PC SCREEN MODE
+  and WINDOW SIZE
+- A live arena behind the menus (VISUALS > MENUS > ARENA BACKGROUND)
+- Ragdoll deaths (GAME > EXTRAS > DEATH): hunters fall limp, thrown by the killing shot, and your camera follows your
   own body. VANILLA ORBS adds the game's blue death orbs.
 - The campaign radar from the DS touch screen, on your HUD
 - Third person in the campaign and in bot and LAN matches
 - The two DS screens merged into one, with clean redrawn HUD lines
-- Art of your hunters behind the settings menus, and a SECOND HUNT logo on the main menu (LOOK > MENUS turns it off)
+- Art of your hunters behind the settings menus, and a SECOND HUNT logo on the main menu (VISUALS > MENUS turns it off)
 - An option to skip the boot logos and go straight to the menu
 - On Windows, keep your files in APPDATA or in a PORTABLE folder next to the game (APP > FILES > DATA FOLDER)
 
@@ -143,7 +168,6 @@ These aren't in public builds yet.
 - _First Hunt_, the demo that came with the DS, as its own mode from your own cart, with its menus, the Regulator and
   Morph Ball rooms, Survivor and its multiplayer arenas
 - Zero Suit Samus, with her own Paralyzer beam that stuns, and an army crawl for her alt form
-- Dark Samus's Hyper Mode, with the Hyper Ball and Hyper Beam
 - The Spider Ball for every hunter on _Echoes_' spider tracks, and the Grapple Beam
 - High frame rates, 120 fps and up, with smooth frames on any screen
 - _First Hunt_'s death collapse as a death animation

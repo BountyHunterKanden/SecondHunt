@@ -1,0 +1,10 @@
+{
+  "game": "ssbb",
+  "discId": "RSBE01",
+  "trophy": "toy/fig/Weavel.brres",
+  "sha1": "deb7f7a2a07474b9f26f64cfcd6938b281dcf3e2",
+  "recipe": "SSBBWeavelAlt.trophy",
+  "recipeSha1": "96df0c9f48d84c57ffceda3fec2fd6ddfbad2558",
+  "ds": "WeavelAlt_lod0",
+  "form": "Weavel"
+}

@@ -33,7 +33,7 @@ internal sealed unsafe class GlWindow : IDisposable
     // the process on Linux (Windows unwinds it). A failed call still returns its failure (a null window, ...)
     static readonly GLFWCallbacks.ErrorCallback OnError = (code, description) => Log.Warn("MPHGl", $"GLFW {code}: {description}");
 
-    public GlWindow(string title, WindowIcon? icon)
+    public GlWindow(string title, WindowIcon? icon, bool background = false)
     {
         GLFWProvider.SetErrorCallback(OnError);
         GLFWProvider.EnsureInitialized();
@@ -57,6 +57,9 @@ internal sealed unsafe class GlWindow : IDisposable
                 DepthBits = 24,
                 StencilBits = 8,
                 StartVisible = false,
+                // OpenTK's default (true) calls Focus() while the window is made, which takes the foreground even hidden: a
+                // test run's ShowBehind came too late (owner 2026-12-26). A normal start takes focus in DesktopApp.Run
+                StartFocused = !background,
                 Vsync = VSyncMode.Off,
                 Icon = icon,
                 AutoLoadBindings = false,
@@ -146,6 +149,31 @@ internal sealed unsafe class GlWindow : IDisposable
         _current = context;
         GLES30.UseContext(context); // each screen's context keeps its own tracked GL state (GLES30 TRACKED STATE)
         if (context != _bootContext && _applied.TryGetValue(context, out int had) && had != _interval) ApplyInterval();
+    }
+
+    // the refresh of the monitor the window's middle is on (the primary one if none), 0 if unknown: the game's paced clock
+    // (App FramePacing.cs, issue 13; the same as the Windows GlWindow's)
+    public int MonitorHz()
+    {
+        try
+        {
+            GLFW.GetWindowPos(Window.WindowPtr, out int wx, out int wy);
+            GLFW.GetWindowSize(Window.WindowPtr, out int ww, out int wh);
+            int cx = wx + ww / 2, cy = wy + wh / 2;
+            int hz = 0;
+            foreach (MonitorInfo m in Monitors.GetMonitors())
+            {
+                VideoMode mode = m.CurrentVideoMode;
+                if (hz == 0) hz = mode.RefreshRate; // (the first: the primary)
+                if (cx >= m.ClientArea.Min.X && cy >= m.ClientArea.Min.Y && cx < m.ClientArea.Min.X + mode.Width && cy < m.ClientArea.Min.Y + mode.Height)
+                    return mode.RefreshRate;
+            }
+            return hz;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
     }
 
     // vsync on or off for every screen's context (each gets it as it's next made current)

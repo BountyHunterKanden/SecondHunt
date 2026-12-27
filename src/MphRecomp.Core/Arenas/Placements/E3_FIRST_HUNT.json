@@ -1,0 +1,32 @@
+{
+  "Room": "E3 FIRST HUNT",
+  "RoomId": 119,
+  "Arena": "Stasis Bunker",
+  "Saved": "2026-12-27 01:35:41",
+  "Pickups": [
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        9.809,
+        8.128,
+        6.089
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        11.605,
+        8.128,
+        6.144
+      ],
+      "RespawnSeconds": 10
+    }
+  ],
+  "Crates": [],
+  "RemovedItems": [],
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
+}

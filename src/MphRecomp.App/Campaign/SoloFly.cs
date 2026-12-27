@@ -23,10 +23,12 @@ internal sealed partial class CampaignRenderer
     {
         if (!_solo) { _soloFly = false; return; }
         bool jump = (input.Buttons & CampaignButtons.Jump) != 0;
-        if (pad[PadButton.ThumbL] && jump && !_soloFlyJumpWas)
+        bool f3 = StatusKeyHeld; // a PC's F3 held, as L3 (CampaignRenderer.PcKeys.cs)
+        if ((pad[PadButton.ThumbL] || f3) && jump && !_soloFlyJumpWas)
         {
             _soloFly = !_soloFly;
             _gunComboUsed = true; // (L3 let go doesn't also cycle the status text)
+            if (f3) StatusKeyUsed(); // (nor F3's)
             _flyPos = p.Position;
             _statusCountdown = 0;
             Log.Info("MPHMatch", $"solo fly: {(_soloFly ? "on" : "off")} at {p.Position.X:0.00} {p.Position.Y:0.00} {p.Position.Z:0.00}");

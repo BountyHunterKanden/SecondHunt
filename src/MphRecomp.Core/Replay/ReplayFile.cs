@@ -147,8 +147,8 @@ namespace MphRecomp.Replay
     //   LookAlikes.SameLookKey); older files read it as off (per look / hunter), so they play exactly.
     //   Format 44: the same layout; Dark Samus's morph ball no longer hops on the jump button (Settings.NoBallJump); older
     //   files read it as off, so their hops play exactly.
-    //   Format 45 adds Settings.HyperBall after PirateBlaster, as the match played it: a public build has no Hyper Ball
-    //   (owner 2026-10-18), so null no longer says on; formats 32-44 read it as on (every build had it), so they play exactly.
+    //   Format 45 adds Settings.HyperBall after PirateBlaster, as the match played it: public builds before 0.7.0 have no
+    //   Hyper Ball, so null no longer says on; formats 32-44 read it as on (every build had it), so they play exactly.
     //   Format 47 also: the Trooper's drone laser pushes nothing (Settings.DroneLaserNoPush); older files read it as off, so
     //   their laser hits play exactly.
     //   Format 47 adds ShotChecks after the Steps (a host's shot check of each shot and claimed hit its guests reported,
@@ -315,6 +315,30 @@ namespace MphRecomp.Replay
     //   off; 119 / 120 = the move play on, the goal reach off; 121 / 122 = both on (113-116 now mean this rule off). Before
     //   117 a match with the move play off (MatchStart's default since 12-04) could only be stamped 105/106, which read the
     //   tall crates' blast and the quarry magnet as off though the match played them on.
+    //   Formats 123 to 128, 153 to 512 and 537 to 896 belong to rules this version doesn't have: such a file is refused.
+    //   Formats 129 to 134: the same layout as 122; a human's click inside the last 9 frames of a press-only weapon's
+    //   cooldown (Volt Driver, Missile, Judicator, Magmaul) fires the frame the cooldown ends (Settings.ClickBuffer,
+    //   PlayerEntity.HostClickBuffer, owner 2026-12-20); older files read it as off (the cart's rule: the click is dropped).
+    //   Each is 117-122's match with this rule on: 129 / 130 = the move play and the goal reach off, crates' on / off;
+    //   131 / 132 = the move play on, the goal reach off; 133 / 134 = both on (117-122 now mean this rule off).
+    //   Formats 135 to 140: the same layout as 134; the Hyper Beam in the beam pool as the Pirate Blaster is (Settings
+    //   .HyperBeamPool, PlayerEntity.HostHyperBeamPool, EchoesCrates.Hyper, owner 2026-12-23). Each is 129-134's match with this
+    //   rule on, stamped only when the match has the Hyper Beam on: without it the rule changes nothing.
+    //   Formats 141 to 152: the same layout as 140; Dark Samus's missiles don't home (Settings.DarkSamusPlainMissiles, owner
+    //   2026-12-23). Each is 129-140's match with this rule on, stamped only when a Dark Samus seat has no Hyper Beam for its
+    //   affinity (else her missiles never homed and the rule changes nothing), so other matches stay 129-140.
+    //   Formats 513 to 536: the same layout as 152; the Trooper can't cling to the placer's invisible walls
+    //   (Settings.PlacedWallNoCling, PlayerEntity.HostNoClingEntity, owner 2026-12-25). Each is 129-152's match with this rule on,
+    //   stamped only for a match with a Trooper in an arena whose placements have such walls.
+    //   Formats 897 to 1664: 129-896 (less 768) played in Main Quarry with the crane's top solid (Settings.QuarryCraneTop off),
+    //   as 0.7.0's builds before format 3201 had it. This version stamps them only for such a file saved again.
+    //   Formats 1665 to 3200: the same layout as 1664; Mining Plaza's bots pass over a pickup the room has no route to until it
+    //   changes, the Deathalt behind the shut gate (Settings.BotItemShut, PlayerEntity.HostBotItemShut, owner 2026-12-26). Each is
+    //   129-1664's match with this rule on, stamped only for a match in Mining Plaza.
+    //   Formats 3201 to 6272: the same layout as 3200; Main Quarry's crane top (the cab roof, deck, mast and the boom the rope
+    //   hangs from) can't be stood on (Settings.QuarryCraneTop, MainQuarryCrane.Roof, owner 2026-12-10). Each is 129-3200's match
+    //   with this rule on, stamped only for a match in Main Quarry; every older file reads it as off. The next new rule starts
+    //   at 6273.
     //   Attachments (any format, not a format bump): files a match needs beyond the game's own (Attachments), as an
     //   optional block after the ShotChecks, written only when there are some. An older app stops reading before it, so
     //   it still opens the file (and refuses it for the missing arena, as before).
@@ -329,7 +353,7 @@ namespace MphRecomp.Replay
     //   MatchSettings.Validate refuses at the start, so it saves the file and refuses to play it, never plays it wrong.
     public sealed class ReplayFile
     {
-        public const int FormatVersion = 122;
+        public const int FormatVersion = 6272;
         // Bump when a code change alters how a match plays: an old replay then is refused instead of drifting.
         // (R2c: golden replays checked on every build say when.)
         // 2 (R1): matches play with Scene.HostDrawFreeSim (Spire's rocks placed whether or not a frame draws).
@@ -382,6 +406,8 @@ namespace MphRecomp.Replay
         // 22 (2026-11-18): a Brawl Zero Suit Samus seat's alt form is her army crawl, not the Morph Ball (MphRead
         //    PlayerCrawl.cs, Settings.ZeroSuitCrawl, Characters.CrawlFor; docs/ZERO_SUIT_SAMUS.md section 7).
         public const int CurrentSimVersion = 22;
+        // (A replay isn't refused by the version that recorded it: 12-10..12-11 a 0.5.2..0.5.x release range was, then
+        // removed by the owner's 12-11 ruling; whether one plays exactly on this build is settled by playing it, ReplayVerdict.)
         private static ReadOnlySpan<byte> Magic => "MPHRPLY\0"u8;
 
         public int SimVersion { get; set; } = CurrentSimVersion;
@@ -523,7 +549,7 @@ namespace MphRecomp.Replay
                 }
                 WriteOpt(w, Settings.Abilities);
                 WriteOpt(w, Settings.PirateBlaster); // format 23
-                w.Write(Settings.HyperBall ?? !MphRecomp.Config.RecompSettings.PublicBuild); // format 45: as MatchStart played it
+                w.Write(Characters.HyperBallOn(Settings)); // format 45: as MatchStart played it
                 w.Write(Characters.HyperBeamOn(Settings)); // format 60: as MatchStart played it
                 w.Write(Settings.BotStuckFix ?? true); // format 62: as MatchStart started it
                 w.Write(Settings.BotSwitchOrder ?? true); // format 63: as MatchStart started it
@@ -623,6 +649,10 @@ namespace MphRecomp.Replay
             {
                 throw new InvalidDataException($"replay format {format} (this build reads up to {FormatVersion})");
             }
+            if (!Known(format))
+            {
+                throw new InvalidDataException($"replay format {format} (its match had rules this build doesn't have)");
+            }
             uint crc = head.ReadUInt32();
             int length = head.ReadInt32();
             if (length < 0 || length > 256 << 20)
@@ -679,6 +709,15 @@ namespace MphRecomp.Replay
 
         private static ReplayFile ReadBody(BinaryReader r, int format, bool headerOnly, out int steps)
         {
+            bool craneTop = format >= 3201; // (3201-6272: 129-3200 with Settings.QuarryCraneTop on)
+            if (craneTop) format -= 3072;
+            bool itemShut = format >= 1665; // (1665-3200: 129-1664 with Settings.BotItemShut on)
+            if (itemShut) format -= 1536;
+            if (format > 896) format -= 768; // (897-1664: Main Quarry with its crane top solid, Settings.QuarryCraneTop off below)
+            bool noWallCling = format >= 513; // (513-536: 129-152 with Settings.PlacedWallNoCling on)
+            if (noWallCling) format -= 384;
+            bool plainMissiles = format >= 141; // (141-152: 129-140 with Settings.DarkSamusPlainMissiles on)
+            if (plainMissiles) format -= 12;
             var file = new ReplayFile
             {
                 SimVersion = r.ReadInt32(),
@@ -755,7 +794,7 @@ namespace MphRecomp.Replay
             file.Settings.PickupEquipRaise = format >= 92 ? null : false; // not written: on from format 92
             file.Settings.PickupOneTaker = format >= 94 ? null : false; // not written: on from format 94
             file.Settings.ZeroSuitCrawl = format >= 97 ? null : false; // not written: on from format 97
-            file.Settings.CrateHealthPending = format == 98 || format == 100 || format == 101 || format == 103 || format == 105 || format == 107 || format == 109 || format == 111 || format == 113 || format == 115 || format == 117 || format == 119 || format == 121; // not written: on in 98, 100, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119 and 121, off in 99, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120 and 122 (said outright: a public build plays null as off)
+            file.Settings.CrateHealthPending = format == 98 || format == 100 || format == 101 || format == 103 || format == 105 || format == 107 || format == 109 || format == 111 || format == 113 || format == 115 || format == 117 || format == 119 || format == 121 || format == 123 || format == 125 || format == 127 || format == 129 || format == 131 || format == 133 || format == 135 || format == 137 || format == 139; // not written: on in 98, 100, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119 and 121, off in 99, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120 and 122 (said outright: a public build plays null as off)
             file.Settings.EchoesTurretBots = format >= 41 ? null : false; // not written: on from format 41
             file.Settings.RecolorPerSkin = format >= 43 ? null : false; // not written: on from format 43
             file.Settings.NoBallJump = format >= 44 ? null : false; // not written: on from format 44
@@ -768,11 +807,17 @@ namespace MphRecomp.Replay
             file.Settings.CrateBlast = format >= 103 ? null : false; // not written: on from format 103 (103 and 104)
             file.Settings.SinkPlatform = format >= 103 ? null : false; // (the same formats)
             file.Settings.BotPadThrow = format >= 105 ? null : false; // not written: on from format 105 (105 and 106)
-            file.Settings.BotMovePlay = format >= 107 && format != 117 && format != 118; // not written: on from format 107 (107 and 108), written as played (off in 117 and 118)
+            file.Settings.BotMovePlay = format >= 107 && format != 117 && format != 118 && format != 123 && format != 124 && format != 129 && format != 130 && format != 135 && format != 136; // not written: on from format 107 (107 and 108), written as played (off in 117 and 118)
             file.Settings.TallCrateBlast = format >= 109 ? null : false; // not written: on from format 109 (109 and 110)
-            file.Settings.BotGoalReach = format is (>= 111 and <= 114) or 121 or 122; // not written: on in 111-114, 121 and 122, written as played (off in 115-120)
+            file.Settings.BotGoalReach = format is (>= 111 and <= 114) or 121 or 122 or 127 or 128 or 133 or 134 or 139 or 140; // not written: on in 111-114, 121 and 122, written as played (off in 115-120)
             file.Settings.QuarryMagnet = format >= 113 ? null : false; // not written: on from format 113 (113 to 122)
-            file.Settings.PlatformRise = format >= 117 ? null : false; // not written: on from format 117 (117 to 122)
+            file.Settings.QuarryCraneTop = craneTop ? null : false; // not written: on in formats 3201 to 6272
+            file.Settings.PlatformRise = format >= 117 ? null : false; // not written: on from format 117 (117 to 128)
+            file.Settings.ClickBuffer = format >= 129 ? null : false; // not written: on from format 129 (129 to 134)
+            file.Settings.BotItemShut = itemShut; // not written: on in formats 1665 to 3200 (kept as true, so a copy keeps its format)
+            file.Settings.PlacedWallNoCling = noWallCling; // not written: on in formats 513 to 536 (kept as true, so a copy keeps its format)
+            file.Settings.DarkSamusPlainMissiles = plainMissiles ? null : false; // not written: on in formats 141 to 152
+            file.Settings.HyperBeamPool = format >= 135 ? null : false; // not written: on from format 135 (135 to 140)
             file.Settings.HitClaims = format >= 50 ? null : false; // not written: on from format 50
             file.Settings.WallClingOnce = format >= 51 ? null : false; // not written: on from format 51
             file.Settings.LighterBlaster = format >= 51 ? null : false; // not written: on from format 51
@@ -968,7 +1013,10 @@ namespace MphRecomp.Replay
             // with the move play on; 121/122 = with both on. NOT representable: the goal reach on with the move play off,
             // stamped 117/118 = it off (only Tools -botprobe asks for that)
             bool play = s.BotMovePlay ?? false, reach = s.BotGoalReach ?? false;
-            int f = !play ? (crates ? 117 : 118) : !reach ? (crates ? 119 : 120) : (crates ? 121 : 122);
+            int f = !play ? (crates ? 129 : 130) : !reach ? (crates ? 131 : 132) : (crates ? 133 : 134);
+            // (117-122: the same match with the click buffer off)
+            if (s.HyperBeamPool != false && s.ClickBuffer != false && Characters.HyperBeamOn(s)) f += 6; // (135-140)
+            if (s.ClickBuffer == false) f -= 12;
             if (s.PlatformRise == false) f = !play ? (crates ? 105 : 106) : reach ? (crates ? 113 : 114) : (crates ? 115 : 116);
             if (s.QuarryMagnet == false) f = reach ? (crates ? 111 : 112) : (crates ? 109 : 110);
             if (s.TallCrateBlast == false) f = crates ? 107 : 108;
@@ -993,7 +1041,30 @@ namespace MphRecomp.Replay
             if (s.BotEdgeGuard == false || s.BotCrateNeed == false) f = Math.Min(f, 78);
             if (s.BotLedgeLand == false) f = Math.Min(f, 77);
             if (s.VanillaHoming == false) f = Math.Min(f, 75);
+            if (f >= 129 && s.DarkSamusPlainMissiles != false && s.Players.Any(p => Characters.IsDarkSamus(p)
+                && Characters.AffinityBeamFor(s, p) == null)) f += 12; // (141-152)
+            if (f >= 129 && (s.PlacedWallNoCling ?? TrooperByPlacedWalls(s))) f += 384; // (513-536)
+            if (f >= 129 && Arenas.EchoesArena.Find(s.Arena)?.Key == Arenas.MainQuarry.Key) f += s.QuarryCraneTop == false ? 768 : 3072; // (897-1664, 3201-6272)
+            if (f >= 129 && (s.BotItemShut ?? RoomOpensLater(s))) f += 1536; // (1665-3200)
             return f;
+        }
+
+        // Mining Plaza, the one arena with room states (its gate opens mid-match): null Settings.BotItemShut changes nothing in any other
+        internal static bool RoomOpensLater(MatchSettings s) => Arenas.EchoesArena.Find(s.Arena)?.Key == Arenas.MiningPlaza.Key;
+
+        // a Trooper in an arena whose placements have invisible walls (null Settings.PlacedWallNoCling: it changes nothing in any
+        // other match)
+        static bool TrooperByPlacedWalls(MatchSettings s) => s.Players.Any(Characters.HasWallCling)
+            && Metadata.GetRoomByName(s.Arena) is ({ }, int id)
+            && Arenas.PlacedPickups.Files.TryGetValue(id, out Arenas.PickupPlacement.FileData? file) && file.Walls is { Count: > 0 };
+
+        // the formats this build can play (above): the others say rules it doesn't have
+        static bool Known(int format)
+        {
+            if (format > 3200) format -= 3072;
+            if (format > 1664) format -= 1536;
+            if (format > 896) format -= 768;
+            return format is <= 122 or (>= 129 and <= 152) or (>= 513 and <= 536);
         }
 
         public void Save(string path)
@@ -1075,7 +1146,13 @@ namespace MphRecomp.Replay
             copy.TallCrateBlast = s.TallCrateBlast; // formats 109-110 (not written)
             copy.BotGoalReach = s.BotGoalReach; // formats 111-112 (not written)
             copy.QuarryMagnet = s.QuarryMagnet; // formats 113-122 (not written)
-            copy.PlatformRise = s.PlatformRise; // formats 117-122 (not written)
+            copy.QuarryCraneTop = s.QuarryCraneTop; // formats 3201-6272 (not written)
+            copy.PlatformRise = s.PlatformRise; // formats 117-128 (not written)
+            copy.HyperBeamPool = s.HyperBeamPool; // formats 135-140 (not written)
+            copy.BotItemShut = s.BotItemShut; // formats 1665-3200 (not written)
+            copy.PlacedWallNoCling = s.PlacedWallNoCling; // formats 513-536 (not written)
+            copy.DarkSamusPlainMissiles = s.DarkSamusPlainMissiles; // formats 141-152 (not written)
+            copy.ClickBuffer = s.ClickBuffer; // formats 129-134 (not written)
             copy.BotNodeOccupied = s.BotNodeOccupied; // format 85 (not written)
             copy.TurretLeaverFootprint = s.TurretLeaverFootprint; // format 86 (not written)
             copy.BlasterBuff = s.BlasterBuff; // format 87 (not written)
@@ -1162,11 +1239,13 @@ namespace MphRecomp.Replay
             WriteOpt(w, s.RadarPlayers);
             WriteOpt(w, s.AffinityWeapons);
             w.Write(s.Players.Count);
-            foreach (MatchPlayer p in s.Players)
+            (int Team, int Recolor)[] teams = s.PackTeams();
+            for (int i = 0; i < s.Players.Count; i++)
             {
+                MatchPlayer p = s.Players[i];
                 w.Write((int)p.Hunter);
-                w.Write(p.Recolor);
-                w.Write(p.Team);
+                w.Write(teams[i].Recolor);
+                w.Write(teams[i].Team);
                 w.Write(p.Bot);
                 w.Write(p.Remote);
                 w.Write(p.BotLevel);
@@ -1209,6 +1288,7 @@ namespace MphRecomp.Replay
                     Nickname = r.ReadBoolean() ? r.ReadString() : null
                 });
             }
+            s.UnpackTeams(); // (Capture's colours: no format of their own, an older file has none)
             // a served match host's (not written: a host's recording whose own seat is a remote player can only be one, since
             // MatchSettings.Validate refuses that seat otherwise; the served host keeps LocalSeat 0 = the first joiner)
             s.ServedHost = !s.IsClient && s.LocalSeat >= 0 && s.LocalSeat < s.Players.Count && s.Players[s.LocalSeat].Remote;
@@ -1219,7 +1299,8 @@ namespace MphRecomp.Replay
         private static void WriteOpt(BinaryWriter w, float? v) { w.Write(v.HasValue); if (v.HasValue) w.Write(v.Value); }
         private static void WriteOpt(BinaryWriter w, bool? v) { w.Write(v.HasValue); if (v.HasValue) w.Write(v.Value); }
 
-        private static void WriteInput(BinaryWriter w, in CampaignInput input, int format)
+        // (also the live feed's step layout, ReplayFeed.WriteStep / ReadStep, at FormatVersion)
+        internal static void WriteInput(BinaryWriter w, in CampaignInput input, int format)
         {
             w.Write(input.Move.X);
             w.Write(input.Move.Y);
@@ -1247,7 +1328,7 @@ namespace MphRecomp.Replay
             }
         }
 
-        private static CampaignInput ReadInput(BinaryReader r, int format)
+        internal static CampaignInput ReadInput(BinaryReader r, int format)
         {
             var input = new CampaignInput
             {

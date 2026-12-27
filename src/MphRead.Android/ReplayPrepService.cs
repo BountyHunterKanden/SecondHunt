@@ -17,18 +17,25 @@ public class ReplayPrepService : Service
     public static void Install(Context context)
     {
         Context app = context.ApplicationContext ?? context;
-        ReplayPrepHost.Start = (replay, sidecar) =>
+        ReplayPrepHost.Start = (replay, sidecar) => Send(app, replay, sidecar, "");
+        // the menus' check of a replay this build hasn't seen play (MphRecomp Replay/ReplayProof.cs), one at a time
+        MphRecomp.Replay.ReplayProof.Start = (replay, sidecar, mode) => Send(app, replay, sidecar, mode);
+        MphRecomp.Replay.ReplayProof.Log = line => Android.Util.Log.Info("MPHReplay", line);
+        MphRecomp.Replay.ReplayProof.Boost = on => Boost(app, on);
+    }
+
+    static void Send(Context app, string replay, string sidecar, string mode)
+    {
+        try
         {
-            try
-            {
-                var intent = new Intent(app, typeof(ReplayPrepService));
-                intent.PutExtra("replay", replay);
-                intent.PutExtra("sidecar", sidecar);
-                app.StartService(intent);
-                Keep(app);
-            }
-            catch (System.Exception ex) { Android.Util.Log.Warn("MPHReplayPrep", "can't start the prepare: " + ex.Message); }
-        };
+            var intent = new Intent(app, typeof(ReplayPrepService));
+            intent.PutExtra("replay", replay);
+            intent.PutExtra("sidecar", sidecar);
+            intent.PutExtra("mode", mode);
+            app.StartService(intent);
+            Keep(app);
+        }
+        catch (System.Exception ex) { Android.Util.Log.Warn("MPHReplayPrep", "can't start the prepare: " + ex.Message); }
     }
 
     // The app stays bound to the service while its prepares run. A started service alone sat at a cached process's
@@ -43,10 +50,18 @@ public class ReplayPrepService : Service
 
     sealed class Connection : Java.Lang.Object, IServiceConnection
     {
+        readonly bool _isBoost;
+
+        public Connection(bool boost = false) => _isBoost = boost;
+
         public void OnServiceConnected(ComponentName? name, IBinder? service) { }
 
         // the process died (killed, or crashed): its prepares are gone, so let go (the next open starts them again)
-        public void OnServiceDisconnected(ComponentName? name) => Release(Application.Context, all: true);
+        public void OnServiceDisconnected(ComponentName? name)
+        {
+            if (_isBoost) Boost(Application.Context, on: false);
+            else Release(Application.Context, all: true);
+        }
     }
 
     sealed class DoneReceiver : BroadcastReceiver
@@ -75,6 +90,28 @@ public class ReplayPrepService : Service
         }
     }
 
+    // the menus' replay check (ReplayProof.Boost): while it runs with no match on, a second binding without NotForeground
+    // lets the process use every core (the background cpuset is cores 0-2 on the Odin: ~5x slower). Dropped when a match
+    // begins or the check is done; the check's threads stay at background priority.
+    static Connection? _boost;
+
+    static void Boost(Context app, bool on)
+    {
+        lock (_keepLock)
+        {
+            if (on && _boost == null)
+            {
+                var connection = new Connection(boost: true);
+                if (app.BindService(new Intent(app, typeof(ReplayPrepService)), connection, Bind.AutoCreate)) _boost = connection;
+            }
+            else if (!on && _boost != null)
+            {
+                try { app.UnbindService(_boost); } catch (System.Exception) { }
+                _boost = null;
+            }
+        }
+    }
+
     static void Release(Context app, bool all)
     {
         lock (_keepLock)
@@ -86,7 +123,7 @@ public class ReplayPrepService : Service
         }
     }
 
-    readonly BlockingCollection<(string Replay, string Sidecar, int StartId)> _queue = new();
+    readonly BlockingCollection<(string Replay, string Sidecar, string Mode, int StartId)> _queue = new();
     Thread? _worker;
 
     public override IBinder? OnBind(Intent? intent) => new Binder(); // (the app's binding: see Keep)
@@ -100,7 +137,9 @@ public class ReplayPrepService : Service
             StopSelf(startId);
             return StartCommandResult.NotSticky;
         }
-        _queue.Add((replay, sidecar, startId));
+        string mode = intent!.GetStringExtra("mode") ?? "";
+        BlockingCollection<(string Replay, string Sidecar, string Mode, int StartId)> queue = _queue;
+        queue.Add((replay, sidecar, mode, startId));
         if (_worker == null)
         {
             // a big stack, as the GL thread a match normally runs on
@@ -118,14 +157,17 @@ public class ReplayPrepService : Service
         bool staged = false;
         while (true)
         {
-            var job = _queue.Take();
+            BlockingCollection<(string Replay, string Sidecar, string Mode, int StartId)>.TakeFromAny(new[]
+            {
+                _queue
+            }, out var job);
             if (!staged)
             {
                 MphRecomp.Arenas.EchoesArena.ImportRoot = external;
                 MphRecomp.Arenas.EchoesArena.InstallStaged(Path.Combine(external, "arenas"));
                 staged = true;
             }
-            ReplayPrepHost.Run(files, external, job.Replay, job.Sidecar);
+            ReplayPrepHost.Run(files, external, job.Replay, job.Sidecar, mode: job.Mode);
             // StopSelf(id) only stops once the newest start has been handled
             StopSelf(job.StartId);
             try { SendBroadcast(new Intent(DoneAction).SetPackage(PackageName)); } catch (System.Exception) { }

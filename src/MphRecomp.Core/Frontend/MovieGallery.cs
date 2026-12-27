@@ -66,6 +66,9 @@ namespace MphRecomp.Frontend
             }
         }
 
+        // (a profile import or a cloud sync added to the file)
+        public void Refresh() => Reload();
+
         // the file again: another session of the app (the campaign's pause menu has its own) may have added to it
         private void Reload()
         {
@@ -101,7 +104,8 @@ namespace MphRecomp.Frontend
             {
                 Directory.CreateDirectory(_dir);
                 var record = new Record { Seen = _seen.OrderBy(m => m).ToList() };
-                File.WriteAllText(Path.Combine(_dir, FileName), JsonSerializer.Serialize(record, Options));
+                lock (MphRecomp.Profile.ProfilePack.FileGate) File.WriteAllText(Path.Combine(_dir, FileName), JsonSerializer.Serialize(record, Options)); // (CLOUD SAVE's worker never reads half a file)
+                MphRecomp.Profile.CloudSync.Changed("a movie seen"); // (CLOUD SAVE: it goes up now)
             }
             catch (Exception ex)
             {

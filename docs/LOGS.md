@@ -105,4 +105,8 @@ One area only: `grep ' MPHPlay\[' log.txt`. Info and up only, without the detail
 The source of truth is `LogFormat.AreaTags` (`src/MphRecomp.App/Platform/LogFormat.cs`). In short: sound (MPHAudio,
 MPHMusic, MPHVoice, MPHMovie), input (MPHInput, MPHPad, MPHTouch, MPHRumble), net (MPHNet, MPHOnline, MPHLobby,
 MPHVoice, MPHSmooth, and the sim's network console lines), render, hud, replay, campaign, match, bot, weapon (MPHShot),
-perf, menu, app, mods, editor, capture.
+perf, menu, app, mods, editor, capture. A few more: import (MPHExtract, MPHKeptCheck, MPHMoveSolve), crash (MPHCrash,
+MPHExit: how the app's last processes ended), menu + perf (MPHMenuPace).
+
+`MphRead.Tools -logareastest` fails when the code writes an area that has no AreaTags entry (its lines would have no
+tags), so add the entry, and a word here, with any new area.

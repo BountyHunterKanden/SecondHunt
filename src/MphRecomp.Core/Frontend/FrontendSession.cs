@@ -182,22 +182,44 @@ namespace MphRecomp.Frontend
 
         // settingsPath: the recomp settings file (null = defaults, nothing saved); modsDir: where installed mods live
         // savesDir: the campaign's save folder (CampaignSaves; files A/B/C = slots 1/2/3), null = every file empty
-        // CLOUD SAVE: a campaign save is a sync point (the save's own thread takes the snapshot)
-        private static void CloudCampaignSaved(int slot) => MphRecomp.Profile.CloudSync.Current?.Push($"campaign file {slot}");
+        // CLOUD SAVE (Profile/CloudSync.cs): the platform shells say when the app leaves the screen and comes back. A
+        // change goes up when it is saved, so a pause has nothing to send as a rule: it only lets the connection go a
+        // little later. Back in front, the connection is made again and the hub says at once what another device saved.
+        public static void CloudResume() => MphRecomp.Profile.CloudSync.Current?.Foreground();
 
-        // CLOUD SAVE: the app pausing or quitting (the platform shells): a last put; wait: a quit waits on it a little
-        // (Android's pause doesn't: the process keeps running a while in the background)
+        // wait: the app is quitting (a last look at the files, a short wait for a put on its way, the connection closed)
         public static void CloudFlush(string why, bool wait = false)
         {
-            if (wait) MphRecomp.Profile.CloudSync.Current?.Flush(why);
-            else MphRecomp.Profile.CloudSync.Current?.Push(why);
+            if (wait) MphRecomp.Profile.CloudSync.Current?.Close(why);
+            else MphRecomp.Profile.CloudSync.Current?.Background(why);
         }
 
         public static FrontendSession Load(string fileSystemRoot, string lang = "en", string? settingsPath = null, string? modsDir = null,
-            string? savesDir = null)
+            string? savesDir = null, MenuHeadStart? ahead = null)
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew(); // (each part's time, one line in the log at the end)
+            double last = 0;
+            string parts = "";
+            void Part(string name)
+            {
+                double now = clock.Elapsed.TotalMilliseconds;
+                parts += FormattableString.Invariant($"{(parts.Length > 0 ? ", " : "")}{name} {now - last:0}");
+                last = now;
+            }
+            if (settingsPath != null) MphRecomp.Arenas.EchoesArena.ImportRoot ??= Path.GetDirectoryName(settingsPath); // the in-app imports' folder (IMPORT GAMES' root): imported Echoes arenas list in the multiplayer menu
+            // the imported arenas join the room table on a worker while the menus are built: the multiplayer pages need them, and
+            // waited for them (~280 ms of work on the Odin, so it starts first)
+            System.Threading.Tasks.Task.Run(static () =>
+            {
+                try { _ = MphRecomp.Multiplayer.MatchArenas.All; }
+                catch (Exception) { /* a head start only: whoever needs the list next reports any real problem */ }
+            });
+            ahead ??= MenuHeadStart.Begin(settingsPath, modsDir);
             MenuFile file = MenuFile.Load(Path.Combine(fileSystemRoot, "frontend", "metroidhunters.bin"));
             var textures = new UiTextureCache();
+            // the menus' two big pictures drawn in code (tens of ms each): SINGLE CARD PLAY's page froze for the first (Odin)
+            textures.MakeAhead(LicenseDoorPicture.Key, LicenseDoorPicture.Draw);
+            textures.MakeAhead(DiscordLogo.Key, DiscordLogo.DrawForMenus);
             MenuStrings strings = MenuStrings.Load(fileSystemRoot, lang);
             // Options' RUMBLE PAK / SHOW MY STATS values: the game writes its own ON/OFF text over these placeholders
             // (found by text -- the string ids differ between revisions)
@@ -210,24 +232,27 @@ namespace MphRecomp.Frontend
                     if (id >= 0) strings.Fill(id, strings[off]);
                 }
             }
-            var recomp = new RecompMenus(file, strings, Config.RecompSettings.Load(settingsPath), settingsPath, modsDir);
+            Part("pages and text");
+            var recomp = new RecompMenus(file, strings, Config.RecompSettings.Load(settingsPath), settingsPath, modsDir, ahead);
             recomp.SavesDir = savesDir; // (CAMPAIGN TROOPER TYPE: shown with a Trooper file)
-            if (settingsPath != null) MphRecomp.Arenas.EchoesArena.ImportRoot ??= Path.GetDirectoryName(settingsPath); // the in-app imports' folder (IMPORT GAMES' root): imported Echoes arenas list in the multiplayer menu
             try
             {
-                recomp.Install();
+                using (MphRecomp.Import.ImportedContent.OneLook()) recomp.Install();
             }
             catch (Exception ex)
             {
                 // a ROM whose menus we can't build on: the game's own menus still work, without MODS / RECOMP
                 Console.Error.WriteLine("recomp menus not installed: " + ex.Message);
             }
+            Part("our pages");
             AudioOptions? audio = AudioOptions.Install(file, strings, fileSystemRoot, recomp.Settings, recomp.SaveSettings);
             var engine = new MenuEngine(file, strings, new MenuWidgets(file, textures), new MenuFont(textures));
+            Part("font and widgets");
             engine.Sounds = MenuSounds.Load(fileSystemRoot); // the button sounds, per page and item, from this ROM
             recomp.ApplySounds(engine.Sounds); // the recomp pages' back buttons etc. sound like the ROM's
             // USA rev 1's file select list is out of step with its page: give it rev 0's sounds (owner, 2026-10-03)
             if (engine.Sounds.RealignFileSelect(file)) Console.WriteLine("menu sounds: file select list realigned (rev 1 order)");
+            Part("button sounds");
             var files = new FileSelect(savesDir);
             if (settingsPath != null) files.HdRoot = Path.Combine(Path.GetDirectoryName(settingsPath)!, "hd"); // (the Trooper on a new file)
             if (!files.Bind(file, strings)) Console.Error.WriteLine("file select: this ROM's page 24 isn't the expected layout");
@@ -238,23 +263,24 @@ namespace MphRecomp.Frontend
                 engine.Sounds.ItemLike(FileSelect.Page, files.TransferItem, FileSelect.Page, files.TransferSoundItem);
             }
             recomp.DsSaveTransfer = () => files.Transfer(engine, strings); // SECOND HUNT SETTINGS > IMPORT/EXPORT DS SAVE
+            Part("file select");
             var multiplayer = new MultiplayerMenu();
             if (!multiplayer.Bind(file, strings)) Console.Error.WriteLine("multiplayer menu: this ROM's pages 25-38 aren't the expected layout (old lobby)");
             if (settingsPath != null) multiplayer.ProfileDir = Path.GetDirectoryName(settingsPath); // the Hunter License (hunter_license.json) beside recomp_settings.json
             multiplayer.ModsDir = modsDir; // GAME MODE's mod modes (MultiplayerMenu.ModModes.cs)
             multiplayer.SavesDir = savesDir; // vanilla's unlocks from the campaign's files (defeated hunters, gateways)
             recomp.ProfileLicense = () => multiplayer.License; // APP > FILES: EXPORT / IMPORT PROFILE (RecompMenus.Profile.cs)
-            recomp.ExportFile = files.ExportFile;
+            // (asked for when it is used: files.ExportFile is set in the session's constructor below, so a copy taken here
+            // was null and EXPORT PROFILE only ever said "work in progress."; owner 2026-12-15, walk step 6)
+            recomp.ExportFile = path => files.ExportFile?.Invoke(path);
             if (settingsPath != null && savesDir != null)
             {
-                // CLOUD SAVE (docs/PROFILE_SYNC.md Phase 2): pulls from the menus (RecompMenus.Cloud.cs), pushes at the sync points
+                // CLOUD SAVE (docs/PROFILE_SYNC.md Phase 2): its worker syncs; the menus merge (RecompMenus.Cloud.cs)
                 MphRecomp.Profile.CloudSync.Current = new MphRecomp.Profile.CloudSync(Path.GetDirectoryName(settingsPath)!, savesDir,
                     settingsPath, () => multiplayer.License, () => recomp.Settings, () => RecompMenus.CloudServerUri, RecompMenus.GameApp);
                 // 9.3 L1 + L2: the map list's short connections (reports, uploads, browse), and takedowns pushed to a hub session
                 MapListLink.Configure(Path.GetDirectoryName(settingsPath)!, () => multiplayer.License?.Name, () => RecompMenus.CloudServerUri, RecompMenus.GameApp);
                 MphRecomp.Online.OnlineClient.MapBlocksReceived = e => MphRecomp.Arenas.Editor.MapBlocklist.Set(e);
-                MphRecomp.Campaign.CampaignSaves.Saved -= CloudCampaignSaved;
-                MphRecomp.Campaign.CampaignSaves.Saved += CloudCampaignSaved;
             }
             // (a DS save's license comes in from the license card's IMPORT SAVE, not the file select: owner 2026-11-06)
             files.ExportUnlocks = multiplayer.DsSaveUnlocks;
@@ -268,8 +294,17 @@ namespace MphRecomp.Frontend
             var session = new FrontendSession(fileSystemRoot, engine, textures, recomp, files, FindBeginGameCall(file, strings),
                 MenuPopup.Load(fileSystemRoot, textures), audio, multiplayer, ending);
             if (settingsPath != null) session.Movies.ProfileDir = Path.GetDirectoryName(settingsPath); // movies_seen.json beside recomp_settings.json
+            recomp.ProfileImported = () =>
+            {
+                session.Movies.Refresh();
+                multiplayer.LicenseChanged();
+                files.SavesChanged(); // (the file select, when it is the page showing: FileSelect.TickSaves)
+            };
             session.Movies.UnlockEverything = () => recomp.Settings.UnlockEverything; // RECOMP SETTINGS > UNLOCKS opens every movie
             MphRecomp.Media.MoviePlayer.Opened = session.Movies.MarkPlayed; // every movie the app plays from now on opens its tile
+            recomp.TakeHeadStart(); // (done by now: the mods and the suits, read on workers)
+            Part("multiplayer and the rest");
+            Console.WriteLine($"front end menus: {parts} ms");
             return session;
         }
 
@@ -388,6 +423,7 @@ namespace MphRecomp.Frontend
             Menu.Tick();
             Popup?.Tick();
             Files.Tick(); // a picked DS save's answer (FileSelect.DsSavePicked)
+            Files.TickSaves(Menu, Menu.Strings); // CLOUD SAVE changed the files under the file select
             TickCrashNotice();
             TickUpdateCheck();
             TickLaunchCheck();
@@ -425,6 +461,14 @@ namespace MphRecomp.Frontend
         // D-pad push or a touch down only asks to skip it, the menus behind stay put; a release or a drag skips nothing
         public bool MovieUp { get; set; }
         public bool SkipMovieAsked { get; set; }
+        // Y over a movie: its two-screen layout, as in the campaign's cutscenes; never a skip (owner 2026-12-26)
+        public bool MovieLayoutAsked { get; set; }
+
+        public void SetCutsceneLayout(string layout)
+        {
+            Settings.CutsceneLayout = layout;
+            Recomp.SaveSettings();
+        }
 
         private bool MovieInput()
         {
@@ -439,6 +483,7 @@ namespace MphRecomp.Frontend
         public void Press(MenuKeys keys)
         {
             if (InputOverlay is { } overlay) { overlay.Press(keys); return; }
+            if (MovieUp && keys == MenuKeys.Y) { MovieLayoutAsked = true; return; }
             if (MovieInput()) return;
             _showFocus = true;
             if (Recomp.CaptureDevice != null) return; // the control customizer is waiting: the host sends it the press
@@ -484,12 +529,13 @@ namespace MphRecomp.Frontend
         // a PC keyboard on the name keyboard / address keypad (MultiplayerMenu.TypeChar): true while one is up and no popup
         // or customizer wait is over it -- the host then sends characters here, and Backspace / Enter to TypeKey
         // (also a rules page's number box being typed in: MultiplayerMenu.ValueEdit.cs)
-        public bool Typing => Recomp.CaptureDevice == null && !PopupOpen && Menu.Page != null
-            && (Multiplayer.TypingPage(Menu.Page.Index) || Multiplayer.Editing(Menu));
+        public bool Typing => Recomp.CaptureDevice == null && (PopupOpen ? Popup!.TakesText : Menu.Page != null
+            && (Multiplayer.TypingPage(Menu.Page.Index) || Multiplayer.Editing(Menu)));
 
         public void TypeChar(char c)
         {
             if (InputOverlay != null || MovieInput()) return;
+            if (PopupOpen && Popup!.TakesText) { Popup.TypeChar(c); return; } // a box in a popup (the map report's note)
             if (Recomp.CaptureDevice != null || PopupOpen || Menu.Page == null) return;
             if (Multiplayer.TypingPage(Menu.Page.Index)) Multiplayer.TypeChar(Menu, c);
             else Multiplayer.TypeEditChar(Menu, c); // a digit on a rules page starts editing its number box
@@ -498,6 +544,7 @@ namespace MphRecomp.Frontend
         public void TypeKey(bool backspace)
         {
             if (InputOverlay != null || MovieInput()) return;
+            if (PopupOpen && Popup!.TakesText) { Popup.TypeKey(backspace); return; }
             if (Typing && !Multiplayer.EditKey(Menu, backspace)) Multiplayer.TypeKey(Menu, backspace);
         }
 
@@ -657,7 +704,12 @@ namespace MphRecomp.Frontend
                 if (TouchMenu(mx, my + 192, i, pageActions: false)) return;
             }
             if (first >= 0 && TouchMenu(fx, fy + 192, first, pageActions: true)) return;
-            if (!title) return;
+            if (!title)
+            {
+                // (a report's "the button doesn't work": did the touch arrive, and where?)
+                Log?.Invoke($"touch at ({x:0}, {y:0}): nothing there on page {Menu.Page?.Index ?? -1}");
+                return;
+            }
             // a tap outside every region, or one the top screen's part of the page didn't answer: the touch screen's centre
             for (int i = 0; i < _placements.Length; i++)
             {
@@ -750,6 +802,7 @@ namespace MphRecomp.Frontend
         public void ScrollWheel(float notches)
         {
             if (InputOverlay is { } overlay) { overlay.ScrollWheel(notches); return; }
+            if (PopupOpen && notches != 0) { Popup!.Scroll(notches > 0 ? -1 : 1); return; } // (a message taller than the screen: MenuPopup.Scroll)
             if (!SectionScrolls) return;
             _wheelRows -= notches * WheelRows;
             int rows = (int)_wheelRows;
@@ -787,16 +840,8 @@ namespace MphRecomp.Frontend
         // (a whole screen's "touch to start") take a tap from anywhere, as before.
         internal static bool TouchRegionCheck = true; // (off: as before 2026-10-10, for the tools)
 
-        private bool TouchInRegion(int region, float x0, float y0, float x1, float y1)
-        {
-            const float slack = 4;
-            if (!TouchRegionCheck) return true;
-            y0 -= 192; y1 -= 192;
-            int home = _layout.RegionOf((x0 + x1) / 2, (y0 + y1) / 2);
-            if (home < 0 || home == region) return true;
-            LayoutRegion r = _layout.Regions[home];
-            return !(x0 >= r.X0 - slack && x1 <= r.X1 + slack && y0 >= r.Y0 - slack && y1 <= r.Y1 + slack);
-        }
+        private bool TouchInRegion(int region, float mx, float my, float x0, float y0, float x1, float y1)
+            => !TouchRegionCheck || _layout.Takes(_placements, region, mx, my, x0, y0 - 192, x1, y1 - 192);
 
         // a touch at DS touch-screen pixel (x, y), y down, as the DS reads it (tools and tests: no layout involved)
         public void TouchDs(float x, float y)
@@ -842,7 +887,7 @@ namespace MphRecomp.Frontend
                 ShowWorkInProgress("rumble pak");
                 return true;
             }
-            return Menu.Touch(x, y, region < 0 ? null : (x0, y0, x1, y1) => TouchInRegion(region, x0, y0, x1, y1), pageActions);
+            return Menu.Touch(x, y, region < 0 ? null : (x0, y0, x1, y1) => TouchInRegion(region, x, y - 192, x0, y0, x1, y1), pageActions);
         }
 
         // ---- WORK IN PROGRESS: a press with nothing behind it yet gets the game's message box with one check ----
@@ -870,11 +915,13 @@ namespace MphRecomp.Frontend
 
         // the last run crashed: offer its report once on the main menu, before the other startup boxes (docs/RELEASE.md, crash
         // reports). The host says whether there's a report the player hasn't been offered (Android CrashLog.HasUnseen) and marks
-        // it offered; YES goes to the same sheet as RECOMP SETTINGS' crash log row. Null hooks (Desktop) never ask.
+        // it offered; YES goes to the same sheet as RECOMP SETTINGS' crash log row (Desktop: the crash folder, the report
+        // selected; DesktopCrashLog.HasUnseen since 12-10). Null hooks never ask.
         public static Func<bool>? CrashUnseen { get; set; }
         public static Action? CrashSeen { get; set; }
         public const string CrashNoticeText = "the game closed unexpectedly last time. share its crash report?";
         private static bool _crashChecked; // per process: the shell coming back from a game doesn't ask again
+
 
         private void TickCrashNotice()
         {
@@ -913,7 +960,7 @@ namespace MphRecomp.Frontend
                 stale = 0;
                 foreach (MphRecomp.Import.ImportGameInfo g in Recomp.Import.Service?.Games ?? Array.Empty<MphRecomp.Import.ImportGameInfo>())
                 {
-                    foreach (MphRecomp.Import.ImportItemInfo i in g.Items) if (ImportGames.Offered(i) && ImportGames.NeedsUpdate(i)) stale++;
+                    foreach (MphRecomp.Import.ImportItemInfo i in g.Items) if (ImportGames.Counted(g, i) && ImportGames.NeedsUpdate(i)) stale++;
                 }
             }
             catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
@@ -1409,6 +1456,26 @@ namespace MphRecomp.Frontend
             return path.StartsWith(@"main menu\wifi", StringComparison.Ordinal) || path.StartsWith(@"main menu\wireless", StringComparison.Ordinal);
         }
 
+        // The menus step TickSeconds at a time (about 30 a second) but are drawn at the screen's rate: a picture with no step,
+        // input or host change since the last build draws the same list again (owner 2026-12-26, 116 of 120 fps in the menus;
+        // the build took most of a 120 Hz picture's time). Every step builds, so anything not in the key is a step late at
+        // most. The host calls Touch after it hands input over. False = the list stands as it was.
+        public bool BuildIfChanged(float width, float height)
+        {
+            var key = (Frame, Menu.Page?.Index ?? -1, width, height, ArenaBackdrop, _hdVersion);
+            if (_built && !RebuildAlways && key == _builtKey) return false;
+            _built = false; // (a build that throws is tried again on the next picture)
+            Build(width, height);
+            (_built, _builtKey) = (true, key);
+            return true;
+        }
+
+        public void Touch() => _built = false;
+
+        public static bool RebuildAlways { get; set; } // (tests: every picture builds, as before)
+        private bool _built;
+        private (long Frame, int Page, float Width, float Height, bool Arena, int Hd) _builtKey;
+
         public void Build(float width, float height)
         {
             if (Multiplayer.TakeCardSnapshot()) KeepCard(); // (EDIT NAME was just pressed: the list still holds the card)
@@ -1441,6 +1508,7 @@ namespace MphRecomp.Frontend
             int pageFrom = DrawList.Vertices.Count;
 
             _tris.Clear();
+            Menu.Widgets.KeepLooks = !RebuildAlways;
             Menu.Collect(_tris);
             Multiplayer.ReplacePreview(Menu, _tris, 0); // the rules pages' arena picture
             Files.DrawSaveData(Menu, _tris, 0); // the file select's SAVE DATA icon and slide (FileSelect.cs)
@@ -1463,7 +1531,7 @@ namespace MphRecomp.Frontend
             var bounds = _itemBounds;
             itemRegion.Clear();
             bounds.Clear();
-            foreach (WidgetTri t in _tris)
+            foreach (ref WidgetTri t in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_tris))
             {
                 var tb = Bounds(t);
                 bounds[t.Item] = bounds.TryGetValue(t.Item, out var b)
@@ -1475,7 +1543,7 @@ namespace MphRecomp.Frontend
             var flatItems = _flatItems;
             flatItems.Clear();
             foreach (int item in bounds.Keys) flatItems.Add(item);
-            foreach (WidgetTri t in _tris)
+            foreach (ref WidgetTri t in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_tris))
             {
                 if (!IsFlatFill(t)) flatItems.Remove(t.Item);
             }
@@ -1533,9 +1601,17 @@ namespace MphRecomp.Frontend
             int shLogoAt = -1;
             if (Settings.SecondHuntLogo && !Paused)
             {
-                for (int i = 0; i < _tris.Count; i++)
+                Span<WidgetTri> tris = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_tris);
+                int asked = Int32.MinValue; // (an item's triangles mostly follow each other: its model asked for once)
+                bool logo = false;
+                for (int i = 0; i < tris.Length; i++)
                 {
-                    if (Menu.ItemModelPath(_tris[i].Item).Contains("toplogo_Model", StringComparison.OrdinalIgnoreCase)) shLogoAt = i + 1;
+                    if (tris[i].Item != asked)
+                    {
+                        asked = tris[i].Item;
+                        logo = Menu.ItemModelPath(asked).Contains("toplogo_Model", StringComparison.OrdinalIgnoreCase);
+                    }
+                    if (logo) shLogoAt = i + 1;
                 }
             }
             int triIndex = 0;
@@ -1777,14 +1853,14 @@ namespace MphRecomp.Frontend
 
         // a plain colour (untextured, or a tiny tiling texture like the white flash's 8x8) -- safe to stretch to any
         // shape; real artwork (the ACTIMAGINE credit is a full-screen picture) is placed like everything else
-        private bool IsFlatFill(WidgetTri t)
+        private bool IsFlatFill(in WidgetTri t)
         {
             if (t.TextureId < 0) return true;
             UiTexture tex = Textures[t.TextureId];
             return tex.Width <= 16 && tex.Height <= 16;
         }
 
-        private static (float X0, float Y0, float X1, float Y1) Bounds(WidgetTri t) => (
+        private static (float X0, float Y0, float X1, float Y1) Bounds(in WidgetTri t) => (
             MathF.Min(t.A.X, MathF.Min(t.B.X, t.C.X)), MathF.Min(t.A.Y, MathF.Min(t.B.Y, t.C.Y)),
             MathF.Max(t.A.X, MathF.Max(t.B.X, t.C.X)), MathF.Max(t.A.Y, MathF.Max(t.B.Y, t.C.Y)));
 

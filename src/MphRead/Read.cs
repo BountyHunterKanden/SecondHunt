@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using MphRead.Archive;
@@ -572,6 +573,17 @@ namespace MphRead
                 textureMatrices, recolors, nodeWeights, nodePos, nodeInitPos, posCounts, posScales);
         }
 
+        // recomp: a table of fixed-point values as floats
+        private static List<float> ReadFloats(ReadOnlySpan<byte> bytes, uint offset, int count)
+        {
+            var results = new List<float>(count);
+            foreach (Fixed value in DoOffsets<Fixed>(bytes, offset, count))
+            {
+                results.Add(value.FloatValue);
+            }
+            return results;
+        }
+
         private static AnimationResults LoadAnimation(string model, string? path, IReadOnlyList<RawNode> nodes, bool firstHunt)
         {
             string temp = model;
@@ -591,6 +603,7 @@ namespace MphRead
             results.MaterialGroupOffsets.AddRange(materialGroupOffsets);
             results.TexcoordGroupOffsets.AddRange(texcoordGroupOffsets);
             results.TextureGroupOffsets.AddRange(textureGroupOffsets);
+            string[]? nodeNames = null; // recomp: the model's node names, made once for all its animations
             foreach (uint offset in nodeGroupOffsets)
             {
                 if (offset == 0)
@@ -617,22 +630,30 @@ namespace MphRead
                 int count = (int)(offset - rawGroup.AnimationOffset) / Sizes.NodeAnimation;
                 // note: some groups have more animations than the model has nodes, and one of GuardBot1's groups has one less
                 IReadOnlyList<NodeAnimation> rawAnimations = DoOffsets<NodeAnimation>(bytes, rawGroup.AnimationOffset, count);
-                var animations = new Dictionary<string, NodeAnimation>();
+                if (nodeNames == null)
+                {
+                    nodeNames = new string[nodes.Count];
+                    for (int i = 0; i < nodeNames.Length; i++)
+                    {
+                        nodeNames[i] = nodes[i].Name.MarshalString();
+                    }
+                }
+                var animations = new Dictionary<string, NodeAnimation>(rawAnimations.Count);
                 for (int i = 0; i < rawAnimations.Count; i++)
                 {
-                    string name = i < nodes.Count ? nodes[i].Name.MarshalString() : $"__no_node_{i.ToString().PadLeft(2, '0')}";
+                    string name = i < nodeNames.Length ? nodeNames[i] : $"__no_node_{i.ToString().PadLeft(2, '0')}";
                     animations.Add(name, rawAnimations[i]);
                 }
                 int scaleCount = (int)(rawGroup.RotateLutOffset - rawGroup.ScaleLutOffset) / 4;
                 int rotCount = (int)(rawGroup.TranslateLutOffset - rawGroup.RotateLutOffset) / 2; // might include padding
                 int transCount = (int)(rawGroup.AnimationOffset - rawGroup.TranslateLutOffset) / 4;
-                var scales = DoOffsets<Fixed>(bytes, rawGroup.ScaleLutOffset, scaleCount).Select(f => f.FloatValue).ToList();
+                var scales = ReadFloats(bytes, rawGroup.ScaleLutOffset, scaleCount);
                 var rotations = new List<float>(rotCount);
                 foreach (ushort value in DoOffsets<ushort>(bytes, rawGroup.RotateLutOffset, rotCount))
                 {
                     rotations.Add(value / 65536.0f * 2.0f * MathF.PI);
                 }
-                var translations = DoOffsets<Fixed>(bytes, rawGroup.TranslateLutOffset, transCount).Select(f => f.FloatValue).ToList();
+                var translations = ReadFloats(bytes, rawGroup.TranslateLutOffset, transCount);
                 results.NodeAnimationGroups.Add(new NodeAnimationGroup(rawGroup, scales, rotations, translations, animations));
             }
             foreach (uint offset in materialGroupOffsets)
@@ -694,7 +715,7 @@ namespace MphRead
                 int scaleCount = (int)(rawGroup.RotateLutOffset - rawGroup.ScaleLutOffset) / 4;
                 int rotCount = (int)(rawGroup.TranslateLutOffset - rawGroup.RotateLutOffset) / 2; // might include padding
                 int transCount = (int)(rawGroup.AnimationOffset - rawGroup.TranslateLutOffset) / 4;
-                var scales = DoOffsets<Fixed>(bytes, rawGroup.ScaleLutOffset, scaleCount).Select(f => f.FloatValue).ToList();
+                var scales = ReadFloats(bytes, rawGroup.ScaleLutOffset, scaleCount);
                 var rotations = new List<float>(rotCount);
                 foreach (ushort value in DoOffsets<ushort>(bytes, rawGroup.RotateLutOffset, rotCount))
                 {
@@ -706,7 +727,7 @@ namespace MphRead
                     // --> currently only doing it for this anim (5) because the enemy actually uses it, but others have issues
                     transCount = 26;
                 }
-                var translations = DoOffsets<Fixed>(bytes, rawGroup.TranslateLutOffset, transCount).Select(f => f.FloatValue).ToList();
+                var translations = ReadFloats(bytes, rawGroup.TranslateLutOffset, transCount);
                 results.TexcoordAnimationGroups.Add(new TexcoordAnimationGroup(rawGroup, scales, rotations, translations, animations));
             }
             foreach (uint offset in textureGroupOffsets)
@@ -758,7 +779,6 @@ namespace MphRead
 
         private static IReadOnlyList<TextureData> GetTextureData(Texture texture, ReadOnlySpan<byte> textureBytes)
         {
-            var data = new List<TextureData>();
             int pixelCount = texture.Width * texture.Height;
             int entriesPerByte = 1;
             if (texture.Format == TextureFormat.Palette2Bit)
@@ -773,58 +793,75 @@ namespace MphRead
             {
                 throw new ProgramException($"Pixel count {pixelCount} is not divisible by {entriesPerByte}.");
             }
-            pixelCount /= entriesPerByte;
+            // recomp: written straight into a list of the known size, the format looked at once a texture (not per pixel)
+            var list = new List<TextureData>(pixelCount);
+            CollectionsMarshal.SetCount(list, pixelCount);
+            Span<TextureData> data = CollectionsMarshal.AsSpan(list);
             if (texture.Format == TextureFormat.DirectRgb)
             {
-                for (int pixelIndex = 0; pixelIndex < pixelCount; pixelIndex++)
+                for (int i = 0; i < data.Length; i++)
                 {
-                    ushort color = SpanReadUshort(textureBytes, (int)(texture.ImageOffset + pixelIndex * 2));
-                    byte alpha = AlphaFromShort(color);
-                    data.Add(new TextureData(color, alpha));
+                    ushort color = SpanReadUshort(textureBytes, (int)(texture.ImageOffset + i * 2));
+                    data[i] = new TextureData(color, AlphaFromShort(color));
+                }
+                return list;
+            }
+            if (pixelCount == 0)
+            {
+                return list;
+            }
+            ReadOnlySpan<byte> image = textureBytes.Slice((int)texture.ImageOffset, pixelCount / entriesPerByte);
+            byte zeroAlpha = (byte)(texture.Opaque == 0 ? 0 : 255);
+            if (texture.Format == TextureFormat.Palette2Bit)
+            {
+                for (int i = 0; i < data.Length; i++)
+                {
+                    uint index = (uint)(image[i >> 2] >> ((i & 3) * 2)) & 0x3;
+                    data[i] = new TextureData(index, index == 0 ? zeroAlpha : (byte)255);
+                }
+            }
+            else if (texture.Format == TextureFormat.Palette4Bit)
+            {
+                for (int i = 0; i < data.Length; i++)
+                {
+                    uint index = (uint)(image[i >> 1] >> ((i & 1) * 4)) & 0xF;
+                    data[i] = new TextureData(index, index == 0 ? zeroAlpha : (byte)255);
+                }
+            }
+            else if (texture.Format == TextureFormat.Palette8Bit)
+            {
+                for (int i = 0; i < data.Length; i++)
+                {
+                    uint index = image[i];
+                    data[i] = new TextureData(index, index == 0 ? zeroAlpha : (byte)255);
+                }
+            }
+            else if (texture.Format == TextureFormat.PaletteA5I3)
+            {
+                for (int i = 0; i < data.Length; i++)
+                {
+                    data[i] = new TextureData((uint)image[i] & 0x7, _alphaA5I3[image[i] >> 3]);
+                }
+            }
+            else if (texture.Format == TextureFormat.PaletteA3I5)
+            {
+                for (int i = 0; i < data.Length; i++)
+                {
+                    data[i] = new TextureData((uint)image[i] & 0x1F, _alphaA3I5[image[i] >> 5]);
                 }
             }
             else
             {
-                for (int pixelIndex = 0; pixelIndex < pixelCount; pixelIndex++)
+                for (int i = 0; i < data.Length; i++)
                 {
-                    byte entry = textureBytes[(int)(texture.ImageOffset + pixelIndex)];
-                    for (int entryIndex = 0; entryIndex < entriesPerByte; entryIndex++)
-                    {
-                        uint index = (uint)(entry >> ((pixelIndex * entriesPerByte + entryIndex) % entriesPerByte
-                            * (8 / entriesPerByte)));
-                        byte alpha = 255;
-                        if (texture.Format == TextureFormat.Palette2Bit)
-                        {
-                            index &= 0x3;
-                        }
-                        else if (texture.Format == TextureFormat.Palette4Bit)
-                        {
-                            index &= 0xF;
-                        }
-                        else if (texture.Format == TextureFormat.PaletteA5I3)
-                        {
-                            index &= 0x7;
-                            alpha = AlphaFromA5I3(entry);
-                        }
-                        else if (texture.Format == TextureFormat.PaletteA3I5)
-                        {
-                            index &= 0x1F;
-                            alpha = AlphaFromA3I5(entry);
-                        }
-                        if (texture.Format == TextureFormat.Palette2Bit || texture.Format == TextureFormat.Palette4Bit
-                            || texture.Format == TextureFormat.Palette8Bit)
-                        {
-                            if (texture.Opaque == 0 && index == 0)
-                            {
-                                alpha = 0;
-                            }
-                        }
-                        data.Add(new TextureData(index, alpha));
-                    }
+                    data[i] = new TextureData(image[i], 255);
                 }
             }
-            return data;
+            return list;
         }
+
+        private static readonly byte[] _alphaA5I3 = Enumerable.Range(0, 32).Select(i => AlphaFromA5I3((byte)(i << 3))).ToArray();
+        private static readonly byte[] _alphaA3I5 = Enumerable.Range(0, 8).Select(i => AlphaFromA3I5((byte)(i << 5))).ToArray();
 
         private static IReadOnlyList<PaletteData> GetPaletteData(Palette palette, ReadOnlySpan<byte> paletteBytes)
         {
@@ -1124,6 +1161,11 @@ namespace MphRead
             {
                 return particle;
             }
+            return LoadParticle(modelName, particleName); // recomp: apart, its lookups' closure was made on every call
+        }
+
+        private static Particle LoadParticle(string modelName, string particleName)
+        {
             // recomp: a kept particle comes back with its model (HostKeepLoads)
             if (_keptParticles.Remove((modelName, particleName), out Particle? kept) && CanKeep
                 && ReferenceEquals(GetModelInstance(modelName).Model, kept.Model))
@@ -1207,7 +1249,7 @@ namespace MphRead
             {
                 throw new ProgramException($"Dlist size {dlist.Size} not divisible by 4.");
             }
-            var list = new List<RenderInstruction>();
+            var list = new List<RenderInstruction>((int)dlist.Size / 4);
             int pointer = (int)dlist.Offset;
             int endPointer = pointer + (int)dlist.Size;
             if (endPointer >= bytes.Length)
@@ -1221,12 +1263,16 @@ namespace MphRead
                 {
                     var instruction = (InstructionCode)(((packedInstructions & 0xFF) << 2) + 0x400);
                     int arity = RenderInstruction.GetArity(instruction);
-                    var arguments = new List<uint>(arity);
-                    for (int j = 0; j < arity; j++)
+                    if (arity == 0)
                     {
-                        arguments.Add(SpanReadUint(bytes, ref pointer));
+                        list.Add(new RenderInstruction(instruction));
                     }
-                    list.Add(new RenderInstruction(instruction, arguments.ToArray()));
+                    else
+                    {
+                        uint first = SpanReadUint(bytes, ref pointer);
+                        list.Add(arity == 1 ? new RenderInstruction(instruction, first)
+                            : new RenderInstruction(instruction, first, SpanReadUint(bytes, ref pointer)));
+                    }
                     packedInstructions >>= 8;
                 }
             }
@@ -1332,6 +1378,15 @@ namespace MphRead
             var results = new List<T>(count);
             if (offset != 0)
             {
+                // recomp: a struct whose bytes are the file's bytes is copied in one go (the marshaller took a copy of
+                // the bytes and a pinned handle for every element, an animation table's single numbers included)
+                if (count > 0 && Blittable<T>.Same)
+                {
+                    ReadOnlySpan<T> values = MemoryMarshal.Cast<byte, T>(bytes.Slice(ioffset, count * Unsafe.SizeOf<T>()));
+                    CollectionsMarshal.SetCount(results, count);
+                    values.CopyTo(CollectionsMarshal.AsSpan(results));
+                    return results;
+                }
                 int size = Marshal.SizeOf<T>();
                 for (uint i = 0; i < count; i++, ioffset += size)
                 {
@@ -1361,16 +1416,64 @@ namespace MphRead
             return results;
         }
 
+        // recomp: whether T in memory is byte for byte what the marshaller makes of the file's bytes (no arrays, strings,
+        // bools or chars in it), tried out once per type on two byte patterns, so ReadStruct and DoOffsets can copy it
+        private static class Blittable<T> where T : struct
+        {
+            public static readonly bool Same = Check();
+
+            private static bool Check()
+            {
+                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                {
+                    return false;
+                }
+                int size = Unsafe.SizeOf<T>();
+                if (size != Marshal.SizeOf<T>())
+                {
+                    return false;
+                }
+                byte[] source = new byte[size];
+                byte[] result = new byte[size];
+                foreach ((int step, int start) in new[] { (37, 2), (101, 131) })
+                {
+                    for (int i = 0; i < size; i++)
+                    {
+                        source[i] = (byte)(start + i * step);
+                    }
+                    T value = MarshalStruct<T>(source);
+                    MemoryMarshal.Write(result, in value);
+                    if (!source.AsSpan().SequenceEqual(result))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+
         public static T ReadStruct<T>(ReadOnlySpan<byte> bytes) where T : struct
         {
-            var handle = GCHandle.Alloc(bytes.ToArray(), GCHandleType.Pinned);
-            object? result = Marshal.PtrToStructure<T>(handle.AddrOfPinnedObject());
-            handle.Free();
-            if (result == null)
+            if (Blittable<T>.Same && bytes.Length >= Unsafe.SizeOf<T>())
             {
-                throw new ProgramException($"Failed to read {typeof(T)} struct.");
+                return MemoryMarshal.Read<T>(bytes);
             }
-            return (T)result;
+            return MarshalStruct<T>(bytes);
+        }
+
+        private static unsafe T MarshalStruct<T>(ReadOnlySpan<byte> bytes) where T : struct
+        {
+            int size = Marshal.SizeOf<T>();
+            if (bytes.Length < size)
+            {
+                byte[] padded = new byte[size];
+                bytes.CopyTo(padded);
+                bytes = padded;
+            }
+            fixed (byte* pointer = bytes)
+            {
+                return ReadStruct<T>((IntPtr)pointer);
+            }
         }
 
         public static T ReadStruct<T>(IntPtr pointer) where T : struct

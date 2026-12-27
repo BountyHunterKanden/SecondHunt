@@ -2,7 +2,7 @@
   "Room": "ECHOES PIPELINE",
   "RoomId": 1004,
   "Arena": "Pipeline",
-  "Saved": "2026-10-10 12:31:20",
+  "Saved": "2026-12-23 18:51:02",
   "Pickups": [],
   "Crates": [
     {
@@ -22,5 +22,81 @@
     }
   ],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": [
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        0.132,
+        -0.001,
+        -0.09
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        29.134,
+        2.959,
+        -0.067
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -21.455,
+        -4.323,
+        -0.041
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        62.637,
+        3.899,
+        0.053
+      ]
+    },
+    {
+      "Kind": "Drop",
+      "Team": 0,
+      "Pos": [
+        64.202,
+        3.899,
+        0.014
+      ]
+    },
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        -22.21,
+        -4.323,
+        -0.486
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 1,
+      "Pos": [
+        62.316,
+        3.899,
+        0.07
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 0,
+      "Pos": [
+        -21.664,
+        -4.323,
+        -0.305
+      ]
+    }
+  ]
 }

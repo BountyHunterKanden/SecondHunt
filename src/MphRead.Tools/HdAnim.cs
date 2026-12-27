@@ -117,7 +117,7 @@ namespace MphRead
             float fit = float.Parse(Arg("--fit", "1"), CultureInfo.InvariantCulture);
             float half = 0.62f * H * fit, cy = 0.5f * top + (fit - 1) * 0.3f * top;
 
-            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "hdanim" };
+            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, StartFocused = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "hdanim" };
             using var win = new NativeWindow(nws);
             win.MakeCurrent();
             int prog = HdLook.Link(GxShader.Vert, GxShader.Frag);

@@ -32,15 +32,24 @@ namespace MphRecomp.Config
         // so it ships hidden; MphRecomp.App HudLayout.ShipsHidden). Not used by the touch layout
         public bool Shown { get; set; }
 
+        // the HUD's alt form parts (HudLayout.Slides): X / Y are the middle of the part at rest. Without it (saved before 0.7.0)
+        // they're the middle of its whole slide in from below the screen, and HudLayout.Centre puts it where it always was
+        public bool AtRest { get; set; }
+
+        // saved before 0.7.0, when BOMBS + BOOST were one HUD part and the drone's two dials another (HudProfiles.SplitAltParts):
+        // 1 = place, size and style are the old pair's and HudLayout.Centre puts this half where it was in it; 2 = the dials'
+        // sides swapped too (the old SWAP DRONE DIALS). 0 = the part's own; the editor makes it that on a move or resize
+        public int Pair { get; set; }
+
         [JsonIgnore]
         public bool Moved => X != null && Y != null;
 
         [JsonIgnore]
-        public bool IsDefault => X == null && Y == null && Anchor == null && Scale == 1 && Opacity == 1 && !Hidden && !Shown;
+        public bool IsDefault => X == null && Y == null && Anchor == null && Scale == 1 && Opacity == 1 && !Hidden && !Shown && Pair == 0;
 
         public LayoutEdit Copy()
         {
-            return new LayoutEdit { X = X, Y = Y, Anchor = Anchor, Scale = Scale, Opacity = Opacity, Hidden = Hidden, Shown = Shown };
+            return new LayoutEdit { X = X, Y = Y, Anchor = Anchor, Scale = Scale, Opacity = Opacity, Hidden = Hidden, Shown = Shown, AtRest = AtRest, Pair = Pair };
         }
 
         // the anchor point as fractions of the screen's width and height; an unknown name is the top left

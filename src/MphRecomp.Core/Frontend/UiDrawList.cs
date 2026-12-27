@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 // What the front end hands a platform to draw each frame: textured, vertex-coloured triangles in canvas pixels (origin
 // top-left, Y down), grouped into batches that share a texture, wrap mode, blend mode and clip rectangle. Everything
@@ -35,7 +36,7 @@ namespace MphRecomp.Frontend
         public UiTexture GetOrAdd(string key, Func<(int Width, int Height, byte[] Rgba)> create)
         {
             if (_byKey.TryGetValue(key, out UiTexture? tex)) return tex;
-            (int w, int h, byte[] rgba) = create();
+            (int w, int h, byte[] rgba) = _ahead.Remove(key, out var ahead) ? ahead.GetAwaiter().GetResult() : create();
             tex = new UiTexture { Id = _byId.Count, Key = key, Width = w, Height = h, Rgba = rgba };
             _byId.Add(tex);
             _byKey[key] = tex;
@@ -43,6 +44,15 @@ namespace MphRecomp.Frontend
         }
 
         public bool TryGet(string key, out UiTexture? tex) => _byKey.TryGetValue(key, out tex);
+
+        // a picture drawn in code, drawn on a worker now, so the page that first shows it only takes it (it waits if the
+        // worker isn't done). `create` is the one GetOrAdd gets for this key, and touches nothing of the menus'
+        public void MakeAhead(string key, Func<(int Width, int Height, byte[] Rgba)> create)
+        {
+            if (!_byKey.ContainsKey(key) && !_ahead.ContainsKey(key)) _ahead[key] = Task.Run(create);
+        }
+
+        private readonly Dictionary<string, Task<(int Width, int Height, byte[] Rgba)>> _ahead = new();
     }
 
     public struct UiVertex
@@ -63,12 +73,12 @@ namespace MphRecomp.Frontend
 
     public sealed class UiBatch
     {
-        public int TextureId { get; init; } = -1; // -1 = untextured (vertex colour only)
-        public UiWrap WrapS { get; init; }
-        public UiWrap WrapT { get; init; }
-        public UiBlend Blend { get; init; }
-        public UiRect Clip { get; init; } = UiRect.None; // canvas pixels; None = no clipping
-        public int Start { get; init; } // first vertex
+        public int TextureId { get; set; } = -1; // -1 = untextured (vertex colour only)
+        public UiWrap WrapS { get; set; }
+        public UiWrap WrapT { get; set; }
+        public UiBlend Blend { get; set; }
+        public UiRect Clip { get; set; } = UiRect.None; // canvas pixels; None = no clipping
+        public int Start { get; set; } // first vertex
         public int Count { get; set; } // vertex count (multiple of 3)
     }
 
@@ -90,8 +100,35 @@ namespace MphRecomp.Frontend
         {
             Version++;
             Vertices.Clear();
+            _spare.AddRange(Batches);
             Batches.Clear();
             Clip = UiRect.None;
+        }
+
+        // the last Clear's batches, used again: the match HUD rebuilds its list every picture (a batch is good until Clear)
+        private readonly List<UiBatch> _spare = new();
+
+        private UiBatch NewBatch(int textureId, UiWrap wrapS, UiWrap wrapT, UiBlend blend)
+        {
+            UiBatch batch;
+            if (_spare.Count > 0)
+            {
+                batch = _spare[^1];
+                _spare.RemoveAt(_spare.Count - 1);
+            }
+            else
+            {
+                batch = new UiBatch();
+            }
+            batch.TextureId = textureId;
+            batch.WrapS = wrapS;
+            batch.WrapT = wrapT;
+            batch.Blend = blend;
+            batch.Clip = Clip;
+            batch.Start = Vertices.Count;
+            batch.Count = 0;
+            Batches.Add(batch);
+            return batch;
         }
 
         public void Triangle(int textureId, UiWrap wrapS, UiWrap wrapT, UiBlend blend, in UiVertex a, in UiVertex b, in UiVertex c)
@@ -100,8 +137,7 @@ namespace MphRecomp.Frontend
             if (last == null || last.TextureId != textureId || last.WrapS != wrapS || last.WrapT != wrapT
                 || last.Blend != blend || last.Clip != Clip)
             {
-                last = new UiBatch { TextureId = textureId, WrapS = wrapS, WrapT = wrapT, Blend = blend, Clip = Clip, Start = Vertices.Count };
-                Batches.Add(last);
+                last = NewBatch(textureId, wrapS, wrapT, blend);
             }
             Vertices.Add(a);
             Vertices.Add(b);
@@ -117,8 +153,7 @@ namespace MphRecomp.Frontend
             if (last == null || last.TextureId != -1 || last.WrapS != UiWrap.Clamp || last.WrapT != UiWrap.Clamp
                 || last.Blend != UiBlend.Alpha || last.Clip != Clip)
             {
-                last = new UiBatch { TextureId = -1, WrapS = UiWrap.Clamp, WrapT = UiWrap.Clamp, Blend = UiBlend.Alpha, Clip = Clip, Start = Vertices.Count };
-                Batches.Add(last);
+                last = NewBatch(-1, UiWrap.Clamp, UiWrap.Clamp, UiBlend.Alpha);
             }
             Vertices.AddRange(vertices);
             last.Count += vertices.Count;

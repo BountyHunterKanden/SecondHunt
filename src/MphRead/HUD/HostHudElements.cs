@@ -24,6 +24,12 @@ namespace MphRead
         // and only that scene sets it.
         public bool HostHudStandIn { get; set; }
 
+        // that view's ALT FORM side (owner 2026-12-26: "should there be a second alt form view for hud editing maybe"; the bombs
+        // and the Trooper's drone dials show only in alt form, so the editor never had them): PlayerHud draws the alt form's
+        // parts for the standing player. HostHudAltShown: the HUD recorded last was that side
+        public bool HostHudStandInAlt { get; set; }
+        public bool HostHudAltShown { get; set; }
+
         private readonly List<HostHudElementRange> _hudElementRanges = new();
         private string? _hudElementOpen;
         private int _hudElementStart;

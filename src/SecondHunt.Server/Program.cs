@@ -93,6 +93,12 @@ namespace SecondHunt.Server
             hub.Turn = turn ?? new TurnConfig();
             hub.DrainFile = Admin.DrainPath(dbPath); // (served games: admin drain on)
             hub.BlockedMapsFile = Admin.BlockedMapsPath(dbPath); // (0.11.3: custom maps taken down: HubMapBlocks.cs)
+            if (File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dbPath)) ?? ".", "count_dev_apps")))
+            {
+                // (0.13.6, the TEST hub only: dev builds count on the Gaming Hub, so the owner can try hub rank; HubRank.cs)
+                hub.CountDevApps = true;
+                Console.WriteLine($"hub: count_dev_apps: dev builds count on the Gaming Hub ({store.UnhideDevBuilds()} unhidden)");
+            }
             hub.ReplayDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dbPath)) ?? ".", "replays"); // (0.9.0: shared replays)
             hub.MapDir = MapTakedown.MapsPath(dbPath); // (0.13.0: the map list, HubMaps.cs)
             hub.ReportAlertUrl = Environment.GetEnvironmentVariable("REPORT_ALERT_URL")?.Trim() ?? ""; // HubAlerts.cs

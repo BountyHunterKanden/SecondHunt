@@ -26,6 +26,30 @@ namespace MphRecomp.Online
         public string? Mode { get; set; }
         public string? Arena { get; set; }
         public int Seconds { get; set; }
+        // server 0.13.6 (docs/PROFILE_SYNC.md §19): every human seat's signature over this result (ResultSigning.Statement:
+        // the key, the game, teams and each row's seat, code, place and team). With one from every row the hub counts the
+        // match's rank once, whoever sends it; without, it moves no rank (head to head as before). Copy = a guest's copy of
+        // the set (sent only to a 0.13.6+ hub, which counts a match once; an older one would count it again per sender)
+        public List<ResultSig>? Sigs { get; set; }
+        public bool Copy { get; set; }
+    }
+
+    // one seat's signature (ResultSigning): its friend code, its public key (base64, 65 bytes: the code is made from it) and
+    // the P-256 signature over the statement (base64, 64 bytes)
+    public sealed class ResultSig
+    {
+        public string Code { get; set; } = "";
+        public string Key { get; set; } = "";
+        public string Sig { get; set; } = "";
+    }
+
+    // server 0.13.6: the answer to a signed result: Verdict = counted (rank moved now), already (counted before), waiting (a
+    // player in it has never logged in: counted at their first login), refused (Why: a signature missing or wrong, ...)
+    public sealed class ResultVerdictMsg : OnlineMsg
+    {
+        public const string Counted = "counted", Already = "already", Waiting = "waiting", Refused = "refused";
+        public string Verdict { get; set; } = "";
+        public string Why { get; set; } = "";
     }
 
     public sealed class ResultRow
@@ -34,6 +58,8 @@ namespace MphRecomp.Online
         // 0 = first; equal places tie
         public int Place { get; set; }
         public int Team { get; set; } = -1;
+        // the seat it played in (0.13.6, part of the signed statement; -1 from an older client)
+        public int Seat { get; set; } = -1;
         // the Gaming Hub's numbers for this seat (null from an older client)
         public ResultStats? Stats { get; set; }
     }

@@ -4,7 +4,12 @@
   "files": [
     {
       "name": "sound/smashbros_sound.brsar",
-      "sha1": "5344fa5328ea966e2d1468f17c86dc554a4f7cc8"
+      "sha1": "5344fa5328ea966e2d1468f17c86dc554a4f7cc8",
+      "regionSha1": {
+        "Europe": "59e132fe9da9d5bbec134ec6847ddc82803749d8",
+        "Japan": "5ab69f432ffd5b0122589789ab323acf60b1041c",
+        "Korea": "dc725a4bdbf66f4c20af68de3360faa0985c40b2"
+      }
     }
   ],
   "soundArchive": "sound/smashbros_sound.brsar",

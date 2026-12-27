@@ -50,10 +50,11 @@ namespace MphRecomp.Render
             Model reference = Read.GetModelInstance(refName).Model;
             if (src.Nodes.Count < ice.Nodes.Count) return null; // (not a biped's skeleton: nothing to fit to)
             if (body == refName) return Build(name, src, ice, reference, facets);
-            // one private copy of the body for its bind height and then its pose (a stand-in's copy is a whole rebuild from its
-            // recipe), the reference posed once for every body (the Odin's freeze hitch, 11-09: 1.5 s mid-match)
+            // one private copy of the body for its bind height and then its pose (Model.HostCopy: no second read of its files,
+            // or rebuild of a stand-in from its recipe), the reference posed once for every body (the Odin's freeze hitch,
+            // 11-09: 1.5 s mid-match)
             long t0 = Stopwatch.GetTimestamp();
-            ModelInstance inst = Read.GetModelInstance(body, noCache: true);
+            var inst = new ModelInstance(src.HostCopy());
             float height = BindHeight(inst.Model);
             Model ps = Posed(inst);
             (Model pr, List<Vector3[]> rs) = PosedReference(refName);

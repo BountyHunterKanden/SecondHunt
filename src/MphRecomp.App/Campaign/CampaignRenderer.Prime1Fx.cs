@@ -286,6 +286,14 @@ internal sealed partial class CampaignRenderer
         float fogNear = P1SnowFogNear * s, fogFar = P1SnowFogFar * s, half = P1SnowFlake * s / 2;
         Matrix4 vp = scene.ViewMatrix * scene.PerspectiveMatrix;
         Vector3 ax = right * half, ay = up * half;
+        // the flakes on the GPU, the same maths (CampaignRenderer.SnowGpu.cs; perfoff snowgpu: the loop below)
+        if (FxTexture(lib.FlakeTex) is int flakeTex && flakeTex != 0 && SnowGpuRoof(snow))
+        {
+            SnowGpuDraw(vp, cam, fwd, ax, ay, corner, _p1Drift, s, field, t, bright, fogNear, fogFar, lib.Flakes.Length, flakeTex);
+            return;
+        }
+        bool fastSnow = PerfOff.SnowFast;
+        if (fastSnow) SnowAxes(vp, ax, ay);
         int n = 0;
         for (int i = 0; i < lib.Flakes.Length; i++)
         {
@@ -299,9 +307,12 @@ internal sealed partial class CampaignRenderer
             if (ahead <= 0) continue;
             float dist = d.Length;
             if (dist >= fogFar) continue;
+            Vector4 clip = default;
+            if (fastSnow && !SnowInView(vp, at, out clip)) continue; // off the screen whole (CampaignRenderer.SnowFast.cs)
             if (Roofed(snow, at)) continue;
             float a = bright * MathF.Min(1, (fogFar - dist) / (fogFar - fogNear));
-            Quad(ref n, vp, at - ax + ay, at + ax + ay, at - ax - ay, at + ax - ay, new Vector4(1, 1, 1, a));
+            if (fastSnow) SnowQuad(ref n, clip, a);
+            else Quad(ref n, vp, at - ax + ay, at + ax + ay, at - ax - ay, at + ax - ay, new Vector4(1, 1, 1, a));
         }
         if (n == 0) return;
         GLES30.GlUseProgram(_fxProg);

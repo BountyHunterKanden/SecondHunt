@@ -34,6 +34,11 @@ namespace MphRead
             {
                 template.Players[0].Skin = HostSkin;
             }
+            // LOOKS_HOST=Weavel:SSBBWeavel : the host as another hunter in one of its skins
+            if (Environment.GetEnvironmentVariable("LOOKS_HOST")?.Split(':') is { Length: 2 } host)
+            {
+                (template.Players[0].Hunter, template.Players[0].Skin) = (Enum.Parse<Hunter>(host[0]), host[1]);
+            }
             template.Players[0].ColourPick = HostColour;
             MatchPlayer? bot = template.Players.LastOrDefault(p => p.Bot);
             if (bot != null)

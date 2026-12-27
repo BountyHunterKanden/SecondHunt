@@ -340,6 +340,7 @@ namespace MphRead.Entities
         private Vector3 _field410;
         private Vector3 _field41C;
         private Vector3 _field428;
+        private bool _swayRunning = false; // recomp: the three above were set in this idle (PlayerProcess.cs, the sway's start)
 
         private ushort _timeIdle = 0;
         private byte _crushBits = 0;
@@ -964,6 +965,13 @@ namespace MphRead.Entities
                 // the game only does this in multiplayer, but it can't hurt either way
                 ResetReticle();
                 _weaponIconInst.SetIndex(0, _scene);
+                if (CurrentWeapon != BeamType.PowerBeam)
+                {
+                    // recomp: the game always spawns with the Power Beam, whose reticle and icon the two lines above put back;
+                    // a mod's player.limit_weapons hands over another. The Imperialist's scope kept the normal reticle's size
+                    // after a respawn, so a custom scope drew at half size (owner, 2026-12-25)
+                    HudOnWeaponSwitch(CurrentWeapon);
+                }
             }
             _cloakTextTimer = 30 / 30f;
             _doubleDamageTextTimer = 60 / 30f;
@@ -1415,7 +1423,7 @@ namespace MphRead.Entities
             PreviousWeapon = CurrentWeapon;
             CurrentWeapon = WeaponSelection = beam;
             if (GameEvents.Any) GameEvents.Raise("weapon_switch", SlotIndex, beam.ToString(), PreviousWeapon.ToString()); // recomp: mod event (GameEvents.cs)
-            if (beam == AffinityBeam // recomp: the seat's (the Trooper's is the Pirate Blaster, PlayerPirateBlaster.cs)
+            if (HoldsAffinity(beam) // recomp: the seat's (the Trooper's is the Pirate Blaster, PlayerPirateBlaster.cs)
                 || GameState.SinglePlayer && (Hunter == Hunter.Samus && (beam == BeamType.PowerBeam || beam == BeamType.OmegaCannon)
                 || Hunter == Hunter.Guardian && beam == BeamType.VoltDriver))
             {
@@ -1491,7 +1499,9 @@ namespace MphRead.Entities
             Debug.Assert(slot == 2);
             // recomp (T4 N15): the Pirate Blaster has its own ring slot, so it doesn't push the Omega Cannon out of the third
             // slot (it still takes an empty or other weapon's slot); matches recorded before (HostPirateBlasterKey off) as before
-            if (beam == BeamType.PirateBlaster && HostPirateBlasterKey && _weaponSlots[slot] == BeamType.OmegaCannon
+            // (12-23: the Hyper Beam too, HostHyperBeamPool)
+            if ((beam == BeamType.PirateBlaster && HostPirateBlasterKey || beam == BeamType.HyperBeam && HostHyperBeamPool)
+                && _weaponSlots[slot] == BeamType.OmegaCannon
                 && _availableWeapons[BeamType.OmegaCannon])
             {
                 return;
@@ -1532,7 +1542,17 @@ namespace MphRead.Entities
                     WeaponInfo info = PirateBlaster.Info(BeamType.PirateBlaster);
                     if (info.Priority > priority && _ammo[info.AmmoType] >= info.AmmoCost)
                     {
+                        priority = info.Priority;
                         nextBeam = BeamType.PirateBlaster;
+                    }
+                }
+                // recomp: and the Hyper Beam (12)
+                if (HostHyperBeamPool && _availableWeapons[BeamType.HyperBeam])
+                {
+                    WeaponInfo info = PirateBlaster.Info(BeamType.HyperBeam);
+                    if (info.Priority > priority && _ammo[info.AmmoType] >= info.AmmoCost)
+                    {
+                        nextBeam = BeamType.HyperBeam;
                     }
                 }
                 UpdateAffinityWeaponSlot(nextBeam);
@@ -1853,12 +1873,11 @@ namespace MphRead.Entities
             }
             if (attacker != null && attacker != this && beam != null)
             {
-                // bugfix?: since double damage was already applied above,
-                // it's possible to increase efficiency with double damage hits
-                GameState.BeamDamageDealt[attacker.SlotIndex] = Math.Min(
-                    GameState.BeamDamageDealt[attacker.SlotIndex] + (int)damage,
-                    GameState.BeamDamageMax[attacker.SlotIndex]
-                );
+                // (MphRead's "bugfix?" note here, that double damage hits raise efficiency, was wrong: a beam's double
+                // damage is applied at spawn, so the fired total doubles too; the doubling above is a non-beam hit's, rev 1
+                // arm9 0x20173E0, never counted as dealt)
+                // recomp (2026-12-12): the shot's allowance, not the hit's damage (true RESULTS efficiency: BeamShotCredit.cs)
+                HostCountBeamDealt(attacker, beam, damage);
             }
             // recomp: not on a hit the host already scaled (a match client replays the host's health drop: PlayerNet.cs
             // NetApply); scaled again, HIGH killed seats the host kept alive and LOW left the dead standing (11-24 Discord)

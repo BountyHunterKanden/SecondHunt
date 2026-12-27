@@ -23,6 +23,16 @@ namespace MphRecomp.Campaign
         public Part? Get(uint id) => _parts.TryGetValue(id, out Part? p) ? p : null;
         public int Count => _parts.Count;
         public void Add(uint id, Part p) => _parts[id] = p;
+        // the textures its parts draw with their alpha taken from a colour (ALSC; RetroBillboard.AlphaFrom), so the renderer
+        // can make those copies before their first draw
+        public IEnumerable<(uint Tex, byte AlphaFrom)> AlphaCopies()
+        {
+            foreach (Part p in _parts.Values)
+            {
+                byte from = RetroParticleSystem.AlphaFromOf(p);
+                if (from != 0 && p["TEXR"] is Part.Elem tex && tex.Id is not (0 or UInt32.MaxValue)) yield return (tex.Id, from);
+            }
+        }
         // a texture's size (a flipbook's tiles need it)
         public void SetTextureSize(uint id, int w, int h) => _texSize[id] = (w, h);
         public (int W, int H)? TextureSize(uint id) => _texSize.TryGetValue(id, out (int, int) s) ? s : null;
@@ -31,6 +41,18 @@ namespace MphRecomp.Campaign
         // Prime 1 effects by Retro's own rules too, plus their LINE particles and ICTS/IITS/IDTS child systems
         // (RetroParticleSystem.P1; the Prime 1 arena effects, Arenas/Prime1Fx.cs, 2026-11-16)
         public bool Prime1Rules;
+        // Prime 1's pulls toward a point (IMPL / LMPL / EMPL) move its particles too (the arm cannon's charge streaks; the arenas'
+        // Prime 1 effects are left as the owner passed them, without)
+        public bool Prime1Pulls;
+        // Prime 1's effects by all of its rules: also SWRL, MBLR (a sprite smeared along its move) and TIND (the picture behind
+        // it bent). The Prime 1 arm cannon's shots; its charge effects, as the owner passed them, use none of the three
+        public bool Prime1Full;
+        // Echoes' effects by all of its rules, not only those its arena effects needed (RetroParticleSystem.Full; the Prime 2
+        // arm cannon's. The arenas' are left as the owner passed them, without)
+        public bool EchoesFull;
+        // Corruption's effects by all of its rules (RetroParticleSystem.C3; the Prime 3 arm cannon's, read from its program,
+        // rs5mp3_p.dol, 2026-12-26). The Hyper Beam's and the pickups' run on RetroRules alone, as the owner passed them
+        public bool CorruptionFull;
 
         // every "<hex id>.part" in a folder (what Import/Effects/BodyFx.cs writes; mp3: Corruption's, HyperFx.cs)
         public static RetroParticles Load(string dir, bool mp3 = false, bool echoes = false)
@@ -83,6 +105,13 @@ namespace MphRecomp.Campaign
         // size; the texture's u), Width (ROTA, else 1) times Fore x the camera's forward across it (v); zero: a billboard
         public Vector3 Fore;
         public float Width;
+        // Echoes (EchoesFull) and Corruption's cannon: RSOP (Echoes only), the width across Fore isn't foreshortened; TIND, the picture behind the sprite shows
+        // through it (times its colour), bent by the texture Warp (0: none)
+        public bool FullWidth;
+        public bool Behind;
+        public uint Warp;
+        // INDM: the picture is copied at half size first, so the same bend reaches twice as far
+        public bool WarpHalf;
         // LINE (Corruption, RetroRules): a strip from Position to LineEnd (world), LineWidthPx pixels wide on a 448-line
         // screen, the tile's (u0, v0) at the start and (u1, v1) at the end on both edges; zero: not a line
         public Vector3 LineEnd;
@@ -107,6 +136,7 @@ namespace MphRecomp.Campaign
         public uint Texture;
         public Vector4 Uv;
         public byte AlphaFrom; // as RetroBillboard's
+        public int Before;     // KidsFirst: drawn before the sprite with this number in CollectInOrder's list
     }
 
     public sealed class RetroParticleSystem
@@ -116,6 +146,7 @@ namespace MphRecomp.Campaign
             public Vector3 Pos, Vel;    // world (Follow: effect space)
             public Vector3 PrevPos;     // Pos before this frame's move (LINE)
             public int Age, Life;
+            public float Rot, Size;     // Full: this frame's ROTA (LINE: WIDT) and SIZE (LINE: LENG), kept as Retro does
             public readonly Dictionary<Part.Elem, float> Init = new(ReferenceEqualityComparer.Instance);
         }
 
@@ -129,6 +160,14 @@ namespace MphRecomp.Campaign
         float _remainder;
         int _frame, _made;
         bool _emitting = true;
+        // Corruption (C3): where the system stood a frame ago (ISVF / SVEO), and whether its head start (PSWT) has run
+        Vector3 _stood, _went;
+        bool _placed, _warm;
+        // (C3, not Follow) a shot's own systems: its speed, metres a frame in the system's space, which Corruption hands them
+        // each frame as that move (its first frame's too) in place of measuring one. Null: measured
+        public Vector3? Speed { get; init; }
+        // Corruption's external values (CEXT n), set by the game's code on an effect: a hit's 3 is the metres from the eye to it
+        public float[]? External;
 
         public uint Id { get; }
         public RetroParticles Lib => _lib;
@@ -157,6 +196,28 @@ namespace MphRecomp.Campaign
 
         readonly Part.Elem? _psts, _pslt, _grte, _maxp, _size, _colr, _rota, _leng, _widt;
         readonly Part.Elem?[] _mods;
+
+        // the system and its children moved (each step hands the children theirs; this is for a draw between steps)
+        public void Place(in Matrix4 transform)
+        {
+            Transform = transform;
+            foreach (RetroParticleSystem k in _kids) k.Place(transform);
+        }
+
+        // Prime 1: the system's point light (LTYP 1) with quadratic falloff (LFOT 2): its colour (LCLR), and LINT / LFOR,
+        // its strength one unit away (the GameCube's light attenuation: LINT / (LFOR x distance squared)). False without one
+        public bool PointLight(out Vector3 colour, out float atOne)
+        {
+            colour = default;
+            atOne = 0;
+            if (SysInt("LTYP", 0) != 1 || SysInt("LFOT", 0) != 2) return false;
+            var c = new Ctx(null, Math.Max(0, _frame - 1), 1);
+            float falloff = EvalReal(_part["LFOR"], c, 1);
+            if (falloff <= 1e-6f) return false;
+            colour = EvalColor(_part["LCLR"], c).Xyz;
+            atOne = EvalReal(_part["LINT"], c, 1) / falloff;
+            return true;
+        }
 
         // the owner stops emission (the event's frames are up); children stop with it
         public bool Emitting
@@ -199,11 +260,20 @@ namespace MphRecomp.Campaign
             }
         }
 
+        // nothing left, and nothing more to come even if the owner lets it emit again
+        bool Spent => _live.Count == 0 && _frame >= SysInt(_pslt, Int32.MaxValue) && _kids.Count == 0 && Done;
+
         // one 60 Hz tick: PSTS scales the system's own frames a tick (CElementGen::InternalUpdate; its kids step on
         // these frames and scale by their own PSTS)
         public void Step()
         {
             _version++;
+            if (C3 && !_warm)
+            {
+                // PSWT: this many frames run before the first is shown
+                _warm = true;
+                for (int i = Math.Min(SysInt("PSWT", 0), 600); i > 0; i--) StepFrame();
+            }
             if (_psts == null)
             {
                 StepFrame();
@@ -221,11 +291,29 @@ namespace MphRecomp.Campaign
 
         void StepFrame()
         {
+            if (C3 && !Follow)
+            {
+                Vector3 now = Transform.Row3.Xyz;
+                Vector3 step = _placed ? now - _stood : Vector3.Zero;
+                if (Speed is Vector3 own)
+                {
+                    _went = Vector3.TransformVector(own, Transform);
+                    // a tail that keeps up with its shot (ISVF) stays as far behind it as in Corruption, at our shot's speed
+                    if (_placed && _part["ISVF"] != null)
+                    {
+                        foreach (Particle p in _live) (p.Pos, p.PrevPos) = (p.Pos + step - _went, p.PrevPos + step - _went);
+                    }
+                }
+                else _went = step;
+                (_stood, _placed) = (now, true);
+            }
             foreach (Part.Spawn s in _part.Spawns)
             {
                 if (s.Frame == _frame && _lib.Get(s.Part) is Part kid)
                 {
-                    _kids.Add(new RetroParticleSystem(_lib, kid, s.Part, Transform, Follow, _rand, this));
+                    // DFLG 8: seen with the Echo Visor only
+                    if (_part.Echoes && Full && kid["DFLG"] is Part.Elem flags && (flags.I & 8) != 0) continue;
+                    _kids.Add(new RetroParticleSystem(_lib, kid, s.Part, Transform, Follow, _rand, this) { KidsFirst = KidsFirst });
                 }
             }
             if (P1) ChildSystems();
@@ -237,19 +325,30 @@ namespace MphRecomp.Campaign
                 p.Age++;
                 // Retro keeps a particle through its birth frame + LTME (removed once mEndFrame < mCurFrame), so a
                 // MAXP 1 system with PSLT just past LTME doesn't get a second one in the freed slot
-                if (p.Age > p.Life)
+                // (Corruption: LTME n is n frames shown, 0 as 1)
+                if (C3 ? p.Age >= p.Life : p.Age > p.Life)
                 {
                     _live.RemoveAt(i);
                     Free(p);
                     continue;
                 }
-                p.Vel += ModVelocity(p, out bool kill);
+                bool kill;
+                if (Full)
+                {
+                    // Retro's order: the move, then what changes the velocity (or the place, SPOS), then ROTA and SIZE
+                    p.PrevPos = p.Pos;
+                    p.Pos += p.Vel;
+                    kill = FullVelocity(p, Of(p));
+                    KeepRotSize(p, Of(p));
+                }
+                else p.Vel += ModVelocity(p, out kill);
                 if (kill)
                 {
                     _live.RemoveAt(i);
                     Free(p);
                     continue;
                 }
+                if (Full) continue;
                 p.PrevPos = p.Pos;
                 p.Pos += p.Vel;
             }
@@ -259,10 +358,12 @@ namespace MphRecomp.Campaign
                 int n = (int)MathF.Floor(_remainder);
                 _remainder -= n;
                 int max = SysInt(_maxp, 256);
-                for (int i = 0; i < n && _live.Count < max; i++) Emit();
+                for (int i = 0; i < n && _live.Count < max; i++) Emit(i, n);
             }
             foreach (RetroParticleSystem k in _kids) k.Step();
-            _kids.RemoveAll(k => k.Done);
+            // (Corruption's cannon stops and starts its flash: a child waits through a stop, gone only when it can make no more)
+            if (C3) _kids.RemoveAll(static k => k.Spent);
+            else _kids.RemoveAll(static k => k.Done);
             _frame++;
         }
 
@@ -283,10 +384,11 @@ namespace MphRecomp.Campaign
         void AddKids(uint id, int n)
         {
             if (id == 0 || id == UInt32.MaxValue || _lib.Get(id) is not Part kid) return;
-            for (int i = 0; i < Math.Min(n, 16); i++) _kids.Add(new RetroParticleSystem(_lib, kid, id, Transform, Follow, _rand, this));
+            for (int i = 0; i < Math.Min(n, 16); i++) _kids.Add(new RetroParticleSystem(_lib, kid, id, Transform, Follow, _rand, this) { KidsFirst = KidsFirst });
         }
 
-        void Emit()
+        // the i-th of n made this frame
+        void Emit(int i, int n)
         {
             Particle p = NewParticle();
             var c = new Ctx(p, _frame, 1);
@@ -294,6 +396,13 @@ namespace MphRecomp.Campaign
             p.Life = Math.Max(Mp3Rules ? 0 : 1, EvalInt(_part["LTME"], c, 1));
             c.Life = p.Life;
             _made++;
+            var born = new Ctx(p, 0, p.Life) { Emitter = _frame };
+            if (Full)
+            {
+                // the values kept from birth (KPIN / IRND in ADVn and VAVn) are taken before the particle is placed
+                foreach (string t in AdvTags) if (_part[t] is Part.Elem a) EvalReal(a, born, 0);
+                foreach (string t in VavTags) if (_part[t] is Part.Elem a) EvalVec(a, born);
+            }
             Vector3 pos = Vector3.Zero, vel = Vector3.Zero;
             Part.Elem? em = _part["EMTR"];
             if (em != null)
@@ -349,11 +458,86 @@ namespace MphRecomp.Campaign
             {
                 p.Pos = Vector3.TransformPosition(pos, Transform);
                 p.Vel = Vector3.TransformVector(vel, Transform);
+                if (C3)
+                {
+                    // ISVF: a share of the system's own move kept as speed; SVEO: a frame's new ones spread back along that move
+                    float share = SysReal("ISVF", 0), spread = SysReal("SVEO", 0);
+                    if (share != 0) p.Vel += _went * share;
+                    if (spread != 0) p.Pos -= _went * (spread * i / n);
+                }
             }
             // as if it had moved here: a LINE shows its length from its first frame
             p.PrevPos = p.Pos - p.Vel;
+            if (Full)
+            {
+                KeepRotSize(p, born);
+                if (_part.Flag("VMPC") && FullVelocity(p, born)) { Free(p); return; }
+            }
             _live.Add(p);
         }
+
+        void KeepRotSize(Particle p, Ctx c)
+        {
+            bool line = _part.Flag("LINE");
+            p.Rot = EvalReal(line ? _widt : _rota, c, line ? 1 : 0);
+            if (C3 && line) p.Rot = Math.Clamp(p.Rot, 0, 42.5f);
+            p.Size = EvalReal(line ? _leng : _size, c, line ? 1 : 0.1f);
+        }
+
+        // Full: VEL1-4 in turn on the particle's velocity and place, in the system's own space; true: a pull took the particle.
+        // A system left in the world (not Follow: a hit's) keeps its particles in world space, so each goes into the space Retro
+        // runs it in and back (CElementGen::UpdateVelocitySource): the system's own with its VMDn on, else the world's axes
+        // about the system's place
+        bool FullVelocity(Particle p, Ctx c)
+        {
+            if (Follow) return FullVelocity(p, c, -1);
+            for (int i = 0; i < _mods.Length; i++)
+            {
+                if (_mods[i] == null) continue;
+                Matrix4 space = i == 0 || _part.Flag(VmdTags[i]) ? Transform : WorldAxes(), inv = space.Inverted();
+                p.Pos = Vector3.TransformPosition(p.Pos, inv);
+                p.Vel = Vector3.TransformVector(p.Vel, inv);
+                Vector3 before = p.PrevPos;
+                if (C3) p.PrevPos = Vector3.TransformPosition(before, inv); // (PLCO reads it: SPOS(PLCO) holds a hit's streaks in place)
+                bool taken = FullVelocity(p, c, i);
+                p.PrevPos = before;
+                p.Pos = Vector3.TransformPosition(p.Pos, space);
+                p.Vel = Vector3.TransformVector(p.Vel, space);
+                if (taken) return true;
+            }
+            return false;
+        }
+
+        static readonly string[] VmdTags = { "", "VMD1", "VMD2", "VMD3", "VMD4" };
+
+        // Retro's world axes (Z up) in MPH's (Y up), at the system's place and scale
+        Matrix4 WorldAxes()
+        {
+            float s = Transform.Row0.Xyz.Length;
+            return new Matrix4(new Vector4(s, 0, 0, 0), new Vector4(0, 0, -s, 0), new Vector4(0, s, 0, 0), Transform.Row3);
+        }
+
+        // only: one of _mods (-1: all of them)
+        bool FullVelocity(Particle p, Ctx c, int only)
+        {
+            for (int i = Math.Max(only, 0); i < (only < 0 ? _mods.Length : only + 1); i++)
+            {
+                Part.Elem? m = _mods[i];
+                for (int n = 0; m != null && m.Kind == "CHAN" && n < 8; n++) m = c.Frame < EvalInt(m.Kid(2), c, 0) ? m.Kid(0) : m.Kid(1);
+                if (m == null) continue;
+                switch (m.Kind)
+                {
+                    case "CNST": p.Vel = new Vector3(EvalReal(m.Kid(0), c, 0), EvalReal(m.Kid(1), c, 0), EvalReal(m.Kid(2), c, 0)); break;
+                    case "GRAV": p.Vel += EvalVec(m.Kid(0), c); break;
+                    case "WIND": p.Vel += (EvalVec(m.Kid(0), c) - p.Vel) * EvalReal(m.Kid(1), c, 0); break;
+                    case "SPOS": p.Pos = EvalVec(m.Kid(0), c); break;
+                    default: if (Mp3Mod(m, c, ref p.Vel, p.Pos)) return true; break;
+                }
+            }
+            return false;
+        }
+
+        static readonly string[] VavTags = { "VAV1", "VAV2", "VAV3" };
 
         // one particle now at a point (world; Follow: effect space), living the given frames, for an effect the game's code
         // places itself (Corruption's PhazonBallContactPoints has no rate of its own and takes its life from code)
@@ -391,8 +575,8 @@ namespace MphRecomp.Campaign
 
         static readonly string[] ModTags = { "PSVM", "VEL1", "VEL2", "VEL3", "VEL4" };
 
-        // PSVM / VEL1-4: the constant, gravity and wind kinds, and Corruption's IMPL / SWRL / SPHV (the others are left
-        // out); kill = an implosion took the particle
+        // PSVM / VEL1-4: the constant, gravity and wind kinds, Corruption's IMPL / SWRL / SPHV and Prime 1's IMPL / LMPL /
+        // EMPL (Prime1Pulls; the others are left out); kill = an implosion took the particle
         Vector3 ModVelocity(Particle p, out bool kill)
         {
             kill = false;
@@ -420,6 +604,8 @@ namespace MphRecomp.Campaign
                         break;
                     }
                     case "IMPL" or "SWRL" or "SPHV" when Mp3Rules:
+                    case "IMPL" or "LMPL" or "EMPL" when P1 && _lib.Prime1Pulls:
+                    case "SWRL" when P1Full:
                     {
                         // on the velocity so far (Retro runs VEL1-4 in turn on one velocity), in the system's own space
                         // (unscaled, as Retro's particle space: the effect's placement is applied when drawn)
@@ -445,14 +631,18 @@ namespace MphRecomp.Campaign
             switch (m.Kind)
             {
                 case "IMPL":
+                case "LMPL":
+                case "EMPL":
                 {
                     // toward the point by a fixed amount within maxMag; inside minMag (when enabled) it dies
+                    // (LMPL: that is its whole velocity; EMPL: the amount times the distance)
                     Vector3 dv = EvalVec(m.Kid(0), c) - pos;
                     float dist = dv.Length;
                     if (dist > EvalReal(m.Kid(2), c, 0)) return false;
                     if (m.Kid(4)?.B == true && dist < EvalReal(m.Kid(3), c, 0)) return true;
                     if (dist == 0) return false;
-                    vel += EvalReal(m.Kid(1), c, 0) * (dv / dist);
+                    Vector3 pull = EvalReal(m.Kid(1), c, 0) * (dv / dist);
+                    vel = m.Kind == "LMPL" ? pull : m.Kind == "EMPL" ? vel + pull * dist : vel + pull;
                     return false;
                 }
                 case "SWRL":
@@ -488,32 +678,62 @@ namespace MphRecomp.Campaign
         {
             if (_againOk && _againVersion == _version && _againTransform == Transform)
             {
-                into.AddRange(_again);
+                if (_again != null) into.AddRange(_again);
                 return;
             }
-            int from = into.Count;
+            int from = _cachedAt = into.Count;
             long rolls = t_rolls;
             Collect(into);
             _againOk = t_rolls == rolls;
-            _again.Clear();
+            _again?.Clear();
             if (!_againOk) return;
-            for (int i = from; i < into.Count; i++) _again.Add(into[i]);
+            if (into.Count > from) _again ??= t_spare?.Count > 0 ? t_spare.Pop() : new();
+            for (int i = from; i < into.Count; i++) _again!.Add(into[i]);
             _againVersion = _version;
             _againTransform = Transform;
         }
 
-        readonly List<RetroBillboard> _again = new();
+        // an effect that is done gives CollectAgain's list to the next one (a beam's hits come many a second, and each grew a
+        // list of its own: 200 KB a second of rapid fire); on the thread that draws it. It can still be collected after
+        public void Recycle()
+        {
+            if (_again == null) return;
+            _again.Clear();
+            if ((t_spare ??= new()).Count < 32) t_spare.Push(_again);
+            _again = null;
+            _againOk = false;
+        }
+
+        [ThreadStatic] static Stack<List<RetroBillboard>>? t_spare;
+        List<RetroBillboard>? _again;
         bool _againOk;
         int _version, _againVersion;
         Matrix4 _againTransform;
 
+        // Corruption's order (rs5mp3_p.dol 0x80359f6c): each effect inside this one drawn whole, first to last, then this
+        // one's models, then its sprites. A hit's blue glow is its last effect: drawn over the spikes it makes the white
+        // middle, drawn under them it left dark spikes. Set before the first Step; off, the shipped order (own sprites first)
+        public bool KidsFirst { get; init; }
+        int _ownAt, _cachedAt;
+
+        // both lists in KidsFirst's order: each model's Before says which sprite it comes just ahead of
+        public void CollectInOrder(List<RetroBillboard> boards, List<RetroModelParticle> models)
+        {
+            int from = boards.Count, first = models.Count;
+            CollectAgain(boards);
+            CollectModels(models);
+            foreach (ref RetroModelParticle m in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(models)[first..]) m.Before += from - _cachedAt;
+        }
+
         // the billboards to draw this frame (children included)
         public void Collect(List<RetroBillboard> into)
         {
+            if (KidsFirst) foreach (RetroParticleSystem k in _kids) k.Collect(into);
+            _ownAt = into.Count;
             Part.Elem? tex = _part["TEXR"];
             // RDOP (PrimeDecomp CElementGen::Render, on by default): off = no sprites, so a PMUS system draws only its
             // squares; LINE systems draw their lines either way. Corruption only
-            bool noSprites = Mp3Rules && !_part.Flag("LINE") && _part["RDOP"] is Part.Elem rdop && !rdop.B;
+            bool noSprites = (Mp3Rules || Full || P1Full) && !_part.Flag("LINE") && _part["RDOP"] is Part.Elem rdop && !rdop.B;
             if (tex != null && tex.Id != 0 && _live.Count > 0 && !noSprites)
             {
                 float scale = Transform.Row0.Xyz.Length;
@@ -526,14 +746,20 @@ namespace MphRecomp.Campaign
                 bool sorted = Mp3Rules && _part.Flag("SORT");
                 bool oriented = Retro && _part.Flag("ORNT");
                 // LINE (PrimeDecomp CElementGen::RenderLines): from the particle to LENG times its last move ahead (FXLL: times
-                // its direction), WIDT pixels wide; SIZE and ROTA unused. Corruption and Prime1Rules (Echoes keeps its sprites)
-                bool line = (Mp3Rules || P1) && _part.Flag("LINE");
+                // its direction), WIDT pixels wide; SIZE and ROTA unused. Corruption, Prime1Rules and EchoesFull (the
+                // arenas' Echoes effects keep their sprites)
+                bool line = (Mp3Rules || P1 || Full) && _part.Flag("LINE");
+                // the picture behind shows only through a sprite with a TIND: Retro looks at CIND nowhere else
+                // (CElementGen::IsIndirectTextured), so CIND alone changes nothing
+                uint warp = (Full || Mp3Rules || P1Full) && _part["TIND"] is Part.Elem ind && ind.Id != UInt32.MaxValue ? ind.Id : 0;
+                // MBLR: MBSP copies, each a part of the last frame's move further on, sharing the alpha
+                int smear = (P1Full || Full && _part.Echoes) && !oriented && !line && warp == 0 && _part.Flag("MBLR") ? Math.Max(1, EvalInt(_part["MBSP"], new Ctx(null, _frame, 1), 1)) : 1;
                 Part.Elem? pofsE = _part["POFS"];
                 FlipbookSetup(tex, out int tilesX, out int tiles, out Vector4 tileSize, out Vector2 stride, out int cycle, out bool loop);
                 foreach (Particle p in _live)
                 {
                     var c = Of(p);
-                    float size = line ? 0 : EvalReal(_size, c, 0.1f);
+                    float size = line ? 0 : Full ? p.Size : EvalReal(_size, c, 0.1f);
                     if (!line && size <= 0.0005f) continue;
                     Vector4 col = EvalColor(_colr, c);
                     if (col.W <= 0.002f) continue;
@@ -543,12 +769,12 @@ namespace MphRecomp.Campaign
                     {
                         Vector3 d = p.Pos - p.PrevPos;
                         if (_part.Flag("FXLL") && d.LengthSquared > 1e-12f) d.Normalize();
-                        d *= EvalReal(_leng, c, 1);
+                        d *= Full ? p.Size : EvalReal(_leng, c, 1);
                         into.Add(new RetroBillboard
                         {
                             Position = pos,
                             LineEnd = pos + (Follow ? Vector3.TransformVector(d, Transform) : d),
-                            LineWidthPx = MathF.Max(0.01f, EvalReal(_widt, c, 1)),
+                            LineWidthPx = MathF.Max(0.01f, Full ? p.Rot : EvalReal(_widt, c, 1)),
                             Color = col,
                             Texture = tex.Id,
                             Uv = tiles > 0 ? Flipbook(p.Age, tilesX, tiles, tileSize, stride, Cycle(tex, c, cycle), loop)
@@ -570,13 +796,18 @@ namespace MphRecomp.Campaign
                         if (v.LengthSquared <= 1e-12f) v = Follow ? Vector3.TransformVector(Vector3.UnitZ, Transform) : Vector3.UnitZ;
                         fore = v.Normalized() * size * scale;
                     }
-                    into.Add(new RetroBillboard
+                    if (smear > 1) col.W /= smear;
+                    var sprite = new RetroBillboard
                     {
                         Fore = fore,
-                        Width = oriented && _rota != null ? EvalReal(_rota, c, 1) : 1,
+                        Width = oriented && _rota != null ? Full ? p.Rot : EvalReal(_rota, c, 1) : 1,
+                        FullWidth = Full && _part.Flag("RSOP"),
+                        Behind = warp != 0,
+                        Warp = warp,
+                        WarpHalf = warp != 0 && _part.Flag("INDM"),
                         Position = pos,
                         Size = size * scale,
-                        Rotation = EvalReal(_rota, c, 0),
+                        Rotation = Full ? p.Rot : EvalReal(_rota, c, 0),
                         Color = col,
                         Texture = tex.Id,
                         Uv = tiles > 0 ? Flipbook(p.Age, tilesX, tiles, tileSize, stride, Cycle(tex, c, cycle), loop)
@@ -587,15 +818,25 @@ namespace MphRecomp.Campaign
                         DepthWrite = zbuf,
                         AlphaFrom = alphaFrom,
                         Sorted = sorted,
-                    });
+                    };
+                    if (smear == 1)
+                    {
+                        into.Add(sprite);
+                        continue;
+                    }
+                    Vector3 on = (p.Pos - p.PrevPos) / smear;
+                    if (Follow) on = Vector3.TransformVector(on, Transform);
+                    for (int k = 1; k <= smear; k++) into.Add(sprite with { Position = pos + on * k });
                 }
             }
-            foreach (RetroParticleSystem k in _kids) k.Collect(into);
+            if (!KidsFirst) foreach (RetroParticleSystem k in _kids) k.Collect(into);
         }
 
         // ALSC (Corruption, main.dol 0x80363e60): 0-2 take the texture's alpha from its red, green or blue (swap table
         // ALSC + 1: RGBR, RGBG, RGBB); 3 or none, its own alpha. As RetroBillboard.AlphaFrom (1-3; 0: its own)
-        byte AlphaFrom() => Mp3Rules && _part["ALSC"] is Part.Elem al && al.Kind == "CNST" && al.I is >= 0 and <= 2 ? (byte)(al.I + 1) : (byte)0;
+        byte AlphaFrom() => Mp3Rules ? AlphaFromOf(_part) : (byte)0;
+        internal static byte AlphaFromOf(Part part)
+            => part["ALSC"] is Part.Elem al && al.Kind == "CNST" && al.I is >= 0 and <= 2 ? (byte)(al.I + 1) : (byte)0;
 
         // the model particles (PMDL), as Metaforce's CElementGen::RenderModels: each at its position plus PMOP (in the
         // system's turn), turned by PMRT (degrees: Z, then Y, then X about the turned axes) and scaled by PMSC, in the
@@ -606,6 +847,7 @@ namespace MphRecomp.Campaign
         // particle's age.
         public void CollectModels(List<RetroModelParticle> into)
         {
+            if (KidsFirst) foreach (RetroParticleSystem k in _kids) k.CollectModels(into);
             Part.Elem? pmdl = _part["PMDL"];
             bool square = _part.Flag("PMUS");
             if ((square || pmdl != null && pmdl.Id is not (0 or UInt32.MaxValue)) && _live.Count > 0)
@@ -624,19 +866,20 @@ namespace MphRecomp.Campaign
                     // (kept beside its ADVs), not the first particle's
                     if (Mp3Rules && tex.Kind == "TEXP") ownTile = tex;
                 }
-                if (square && squareTex == 0) { foreach (RetroParticleSystem k in _kids) k.CollectModels(into); return; }
+                if (square && squareTex == 0) { if (!KidsFirst) foreach (RetroParticleSystem k in _kids) k.CollectModels(into); return; }
                 // Corruption: MBDM, the models' blend mode (0 alpha, else added), as PBDM for the sprites
                 bool additive = _part.Flag("PMAB") || Mp3Rules && _part["MBDM"] is Part.Elem mb && mb.Kind == "CNST" && mb.I != 0;
                 bool worldAxes = _part.Flag("PMOO");
                 Part.Elem? pmop = _part["PMOP"], pmrt = _part["PMRT"], pmsc = _part["PMSC"], pmcl = _part["PMCL"];
                 // Corruption PMOV (main.dol 0x803628a0): the model looks along it (LookAt from 0 to it, up +Z: its +Y on
                 // it), after PMRT; in the system's own space (a world velocity, not following, is taken back into it)
-                Part.Elem? pmov = Mp3Rules ? _part["PMOV"] : null;
+                Part.Elem? pmov = Mp3Rules || Full ? _part["PMOV"] : null;
                 Matrix4 unturn = pmov != null && !Follow ? Matrix4.Invert(Transform.ClearTranslation()) : Matrix4.Identity;
                 byte alphaFrom = AlphaFrom();
                 // the system's turn and scale (effect -> world, no move); PMOO: its scale only
                 Matrix4 turn = Transform.ClearTranslation();
-                if (worldAxes) turn = Matrix4.CreateScale(Transform.Row0.Xyz.Length);
+                // (Full: PMOO drops the system's own turn, and it has none: Transform is all placement, which stays)
+                if (worldAxes && !Full) turn = Matrix4.CreateScale(Transform.Row0.Xyz.Length);
                 foreach (Particle p in _live)
                 {
                     var c = Of(p);
@@ -662,10 +905,11 @@ namespace MphRecomp.Campaign
                         Color = pmcl != null ? EvalColor(pmcl, c) : Vector4.One,
                         Additive = additive,
                         AlphaFrom = alphaFrom,
+                        Before = _ownAt,
                     });
                 }
             }
-            foreach (RetroParticleSystem k in _kids) k.CollectModels(into);
+            if (!KidsFirst) foreach (RetroParticleSystem k in _kids) k.CollectModels(into);
         }
 
         // Retro's CTransform::LookAt (0 -> v, up +Z) as a turn (row vectors): +X right (v x up), +Y along v, +Z up; none
@@ -781,7 +1025,12 @@ namespace MphRecomp.Campaign
         bool Retro => _part.Echoes || Mp3Rules || P1;
         bool Mp3Rules => _part.Mp3 && _lib.RetroRules;
         // Prime 1 effects in a library that asks for Retro's rules (RetroParticles.Prime1Rules)
+        // Echoes effects in a library that asks for all of Echoes' rules (RetroParticles.EchoesFull)
+        bool Full => _part.Echoes && _lib.EchoesFull || C3;
+        // Corruption effects in a library that asks for all of its rules (RetroParticles.CorruptionFull)
+        bool C3 => Mp3Rules && _lib.CorruptionFull;
         bool P1 => !_part.Echoes && !_part.Mp3 && _lib.Prime1Rules;
+        bool P1Full => P1 && _lib.Prime1Full;
 
         float Rnd()
         {
@@ -898,6 +1147,12 @@ namespace MphRecomp.Campaign
                     float a = EvalReal(e.Kid(0), c, 0), b = EvalReal(e.Kid(1), c, 0);
                     return HasInitial(e, c, out float iv) ? iv : KeepInitial(e, c, Lerp(a, b, RndKept(c)));
                 }
+                // the first on the particle's first frame, then the second (ReadsItself: under every rule set; the blend below
+                // reads both at the same frame, so an ADVn reading its own PAPn never ended: a stack overflow)
+                case "ISWT" when Full || e.ReadsItself:
+                    return c.Frame == 0 ? EvalReal(e.Kid(0), c, 0) : EvalReal(e.Kid(1), new Ctx(c.P, c.Frame - 1, c.Life) { Emitter = c.Emitter }, 0);
+                case "PSLL" when Full: return c.P?.Size ?? 0; // the particle's own size and rotation as they stand
+                case "PRLW" when Full: return c.P?.Rot ?? 0;
                 case "LFTW": case "ISWT":
                     return Lerp(EvalReal(e.Kid(0), c, 0), EvalReal(e.Kid(1), c, 0), Math.Min(1f, c.Frame / (float)Math.Max(1, c.Life)));
                 case "RLPT": return Math.Max(0, EvalReal(e.Kid(0), c, 0)) / 100f * c.Life;
@@ -917,8 +1172,15 @@ namespace MphRecomp.Campaign
                 case "VXTR": return EvalVec(e.Kid(0), c).X;
                 case "VYTR": return EvalVec(e.Kid(0), c).Y;
                 case "VZTR": return EvalVec(e.Kid(0), c).Z;
-                // Corruption: the system's external variable n (set only by scripts; none here: 0)
-                case "CEXT": return Mp3Rules ? 0 : EvalInt(e.Kid(0), c, 0);
+                // Corruption: the system's external variable n, 0 unless the game's code set it (External, on the whole effect)
+                case "CEXT": return Mp3Rules ? Outside(EvalInt(e.Kid(0), c, 0)) : EvalInt(e.Kid(0), c, 0);
+                // Echoes and Corruption (its program, 0x803b6b3c): 0 .. n-1 for the first n particles this system makes, n-1 .. 0 for the
+                // next n, and again (the same +0x308 count as GTCP)
+                case "OCSP":
+                {
+                    int n = Math.Max(1, EvalInt(e.Kid(0), c, 1)), t = _made % (2 * n);
+                    return t < n ? t : n - 1 - t % n;
+                }
                 case "PSLL": case "PRLW": return c.Frame;
                 case "CHAN" when Retro: return c.Frame < EvalInt(e.Kid(2), c, 0) ? EvalReal(e.Kid(0), c, 0) : EvalReal(e.Kid(1), c, 0);
                 // Corruption
@@ -931,6 +1193,13 @@ namespace MphRecomp.Campaign
                     return c.P != null && _part[AdvTags[e.Kind[3] - '1']] is Part.Elem adv ? EvalReal(adv, c, 0) : 0;
             }
             return dflt;
+        }
+
+        float Outside(int n)
+        {
+            RetroParticleSystem s = this;
+            while (s._parent != null) s = s._parent;
+            return s.External is { } v && n >= 0 && n < v.Length ? v[n] : 0;
         }
 
         Vector3 EvalVec(Part.Elem? e, Ctx c)
@@ -970,7 +1239,16 @@ namespace MphRecomp.Campaign
                     if (len < 1e-6f) return Vector3.Zero;
                     return Vector3.Normalize(dir / len + RandomDir() * Math.Clamp(spread, 0, 1)) * len;
                 }
-                case "PVEL" when Mp3Rules: return c.P?.Vel ?? Vector3.Zero; // the particle's velocity
+                case "PLOC" when Full: return c.P?.Pos ?? Vector3.Zero;
+                case "PLCO" when C3: return c.P?.PrevPos ?? Vector3.Zero; // where it was before this frame's move
+                case "ISWT" when C3:
+                    return c.Frame == 0 ? EvalVec(e.Kid(0), c) : EvalVec(e.Kid(1), new Ctx(c.P, c.Frame - 1, c.Life) { Emitter = c.Emitter });
+                case "NORM":
+                {
+                    Vector3 v = EvalVec(e.Kid(0), c);
+                    return v.LengthSquared > 1e-12f ? v.Normalized() : Vector3.Zero;
+                }
+                case "PVEL" when Mp3Rules || Full: return c.P?.Vel ?? Vector3.Zero; // the particle's velocity
                 case "RNDV": return RandomDir() * EvalReal(e.Kid(0), c, 0); // Corruption: a random direction this long
                 case "CIRC" when Retro:
                 {
@@ -984,6 +1262,17 @@ namespace MphRecomp.Campaign
                     float a = MathHelper.DegreesToRadians(deg);
                     return centre + (u * MathF.Cos(a) + v * MathF.Sin(a)) * r;
                 }
+                case "KPIN" when e.Kids.Length == 3:   // Echoes: the vector at birth, kept per particle
+                {
+                    if (HasInitial(e, c, out float ix) && HasInitial(e.Kid(1)!, c, out float iy) && HasInitial(e.Kid(2)!, c, out float iz)) return new Vector3(ix, iy, iz);
+                    Vector3 v = EvalVec(e.Kid(0), c);
+                    KeepInitial(e, c, v.X); KeepInitial(e.Kid(1)!, c, v.Y); KeepInitial(e.Kid(2)!, c, v.Z);
+                    return v;
+                }
+                // Echoes: the particle's own vector parameter (VAVn)
+                case "PAP1": return c.P != null ? EvalVec(_part["VAV1"], c) : Vector3.Zero;
+                case "PAP2": return c.P != null ? EvalVec(_part["VAV2"], c) : Vector3.Zero;
+                case "PAP3": return c.P != null ? EvalVec(_part["VAV3"], c) : Vector3.Zero;
             }
             return Vector3.Zero;
         }

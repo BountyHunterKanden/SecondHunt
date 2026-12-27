@@ -235,6 +235,14 @@ namespace MphRead.Entities
                         TryEquipWeapon(BeamType.PirateBlaster);
                     }
                 }
+                // recomp: and of the Hyper Beam (HostHyperBeamPool)
+                else if (HostHyperBeamPool && Controls.HyperBeam.IsPressed)
+                {
+                    if (CurrentWeapon != BeamType.HyperBeam)
+                    {
+                        TryEquipWeapon(BeamType.HyperBeam);
+                    }
+                }
                 else if (Controls.AffinitySlot.IsPressed)
                 {
                     BeamType weapon = _weaponSlots[2];
@@ -1266,7 +1274,7 @@ namespace MphRead.Entities
             shotVec = shotVec.Normalized();
             NetEventShotRay(ref origin, ref shotVec); // recomp: Fruity P2, a device's shot event leaves where and as it left there
             WeaponInfo curWeapon = EquipInfo.Weapon;
-            if (IsPrimeHunter)
+            if (IsPrimeHunter && CurrentWeapon != BeamType.HyperBeam) // recomp: its affinity row's stream is Dark Samus's alone (owner 12-23), who holds that row already
             {
                 // todo?: make this more solid to avoid e.g. the battlehammer ammo cost thing
                 EquipInfo.Weapon = PirateBlaster.Info(CurrentWeapon, affinity: true); // recomp: was Weapons.Current[+ 9]
@@ -1326,12 +1334,15 @@ namespace MphRead.Entities
                     _scene.UnlinkEffectEntry(_muzzleEffect);
                     _muzzleEffect = null;
                 }
-                int effectId = Metadata.MuzzleEffectIds[PirateBlaster.BaseIndex(CurrentWeapon)];
+                // recomp: the shot's own flash instead (BeamHyperShot.cs)
+                _hyperOwnFlash = CurrentWeapon == BeamType.HyperBeam && (HyperBeam.Streams(EquipInfo.Weapon)
+                    || EquipInfo.ChargeLevel < EquipInfo.Weapon.FullCharge * 2); // (all but the orb shot's) todo: FPS stuff
+                int effectId = Metadata.MuzzleEffectIds[ChargeFxIndex]; // recomp: ChargeFxIndex, the Hyper Beam's in blue
                 _muzzleEffect = _scene.SpawnEffectGetEntry(effectId, _gunVec2, _gunVec1, FxMuzzlePos); // recomp: HostFxMuzzle
                 // recomp: the Pirate Blaster's first bolt with the Prime look hides the Power Beam's yellow tip blast too, as
                 // bolts 2-3 do (PlayerPirateBlaster.cs; release 0.2.0 F4: "yellow first then red ... can it just be red?")
                 if (_muzzleEffect != null && (!IsMainPlayer || CurrentWeapon == BeamType.PirateBlaster && HostOwnPirateBlasterLook
-                    || HostOwnBeamLook(CurrentWeapon))) // recomp: the app's Brawl / Corruption look
+                    || _hyperOwnFlash || HostOwnBeamLook(CurrentWeapon))) // recomp: the app's Brawl / Corruption look
 
                 {
                     _muzzleEffect.SetDrawEnabled(false);
@@ -3011,6 +3022,7 @@ namespace MphRead.Entities
         public Keybind AffinitySlot { get; }
         public Keybind Pause { get; }
         public Keybind PirateBlaster { get; } = new Keybind(Keys.Unknown); // recomp: host-driven only (HostDown)
+        public Keybind HyperBeam { get; } = new Keybind(Keys.Unknown); // recomp: host-driven only (HostDown)
 
         public bool InvertAimY { get; }
         public bool InvertAimX { get; }
@@ -3066,7 +3078,7 @@ namespace MphRead.Entities
                 moveLeft, moveRight, moveUp, moveDown, rollLeft, rollRight, rollUp, rollDown, aimLeft, aimRight, aimUp, aimDown,
                 shoot, zoom, jump, morph, boost, altAttack, scanVisor, scan, nextWeapon, prevWeapon, weaponMenu, powerBeam,
                 missile, voltDriver, battlehammer, imperialist, judicator, magmaul, shockCoil, omegaCannon, affinitySlot, pause,
-                PirateBlaster // recomp
+                PirateBlaster, HyperBeam // recomp
             };
         }
 

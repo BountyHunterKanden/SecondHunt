@@ -9,5 +9,8 @@
   "gunSet": 0,
   "arm": "4ad9bbac",
   "armSet": 0,
-  "lights": [3, 5]
+  "lights": [3, 5],
+  "rules": "mp2",
+  "look": 3,
+  "leftArm": "All"
 }

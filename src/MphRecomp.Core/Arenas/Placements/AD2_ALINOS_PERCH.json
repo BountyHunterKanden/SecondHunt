@@ -2,7 +2,7 @@
   "Room": "AD2 ALINOS PERCH",
   "RoomId": 113,
   "Arena": "Alinos Perch",
-  "Saved": "2026-10-10 13:06:33",
+  "Saved": "2026-12-27 01:42:02",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -21,9 +21,30 @@
         -18.183
       ],
       "RespawnSeconds": 10
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        -16.988,
+        22.08,
+        -0.912
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        -16.978,
+        22.085,
+        -2.889
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

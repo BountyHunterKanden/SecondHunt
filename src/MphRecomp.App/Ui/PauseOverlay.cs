@@ -210,6 +210,11 @@ internal sealed partial class PauseOverlay
 
     // (none of them while the touch layout editor is up: Editing; the HUD editor takes them while it is up: HudEditing)
     public void Press(MenuKeys keys) => HoldSounds(() => { if (HudEditing) { _hudEditor!.Press(keys); return; } if (!Editing) _session?.Press(keys); });
+    // a PC keyboard while the pause shows a name keyboard or a box to type in (the map report's note): as the menus'
+    // FrontendRenderer.Typing (owner 2026-12-20: "on pc you should just be able to type straight into the box")
+    public bool Typing => IsOpen && !HudEditing && !Editing && _session?.Typing == true;
+    public void TypeChar(char c) { if (Typing) _session!.TypeChar(c); }
+    public void TypeKey(bool backspace) { if (Typing) _session!.TypeKey(backspace); }
     public void Navigate(int dx, int dy) { if (HudEditing) { _hudEditor!.Navigate(dx, dy); return; } if (!Editing) _session?.Navigate(dx, dy); }
     public void Touch(float x, float y) => HoldSounds(() => { if (HudEditing) { _hudEditor!.Touch(x, y); return; } if (!Editing) _session?.TouchCanvas(x, y); });
     // a touch's down / move / up / cancel (0-3): settings and CONTROLS scroll by a drag (FrontendSession.TouchCanvas)

@@ -70,7 +70,8 @@ namespace SecondHunt.Server
             Check(card.Totals[Store.Kills] == 5 && card.Totals[Store.Wins] == 1 && card.Totals[Store.Seconds] == 300 && card.Totals[Store.Shots] == 120
                 && card.Totals[HubCategory.BipedKills] == 4 && card.Hunters["trooper"] == 1 && card.Weapons["pirate_blaster"] == 1
                 && card.Arenas["mp1_sanctorus"] == 1 && card.Places[HubCategory.Points] == 1 && card.Totals[HubCategory.Points] == 8
-                && card.Totals[HubCategory.RankPoints] == 4, "hub: a player's stats card (Overall 8 = 1st, star points 4 = +2 over two)");
+                && card.Totals.GetValueOrDefault(HubCategory.RankPoints) == 0,
+                "hub: a player's stats card (Overall 8 = 1st; no star points: since 0.13.6 a host's own report moves no rank, SelfTestRank.cs)");
             StatsMsg doctored = await g2.RequestAsync<StatsMsg>(new StatsReq());
             Check(doctored.Code == g2.Me.Code && doctored.Totals[Store.Kills] == 20 && doctored.Totals[HubCategory.Headshots] == 20
                 && doctored.Totals[HubCategory.Points] == 7
@@ -92,9 +93,10 @@ namespace SecondHunt.Server
             Check(rate.Rows.First() is { Place: 1, Value: 1000 } && rate.Rows.First().Code == h.Me.Code
                 && run.Rows.Single().Value == 10 && games.Rows.Count == 3 && games.Rows.All(x => x is { Place: 1, Value: 10 })
                 && rate.Mine == null, "hub: boards (win rate 100.0%, 10 wins in a row, a tie shares 1st)");
-            // the host after 10 wins: 40 + 40 + 0 + 0 + 10 Overall, 40 star points = super hunter (rank 1) on the row
+            // the host after 10 wins: 40 + 40 + 0 + 0 + 10 Overall; the row's rank is the hub's rank copy (0.13.6: a host's own
+            // reports don't move it, so still rank 0 here; SelfTestRank.cs counts signed and served matches)
             LeadersMsg overall = await s.RequestAsync<LeadersMsg>(new LeadersReq { Category = HubCategory.Points });
-            Check(overall.Rows.FirstOrDefault(x => x.Code == h.Me.Code) is { Value: 90, Rank: 1 }, "hub: Overall Points + rank on a row");
+            Check(overall.Rows.FirstOrDefault(x => x.Code == h.Me.Code) is { Value: 90, Rank: 0 }, "hub: Overall Points + rank on a row");
 
             // friends only: the stranger and a friend; the asker's own place under the board
             await s.RequestAsync<OkMsg>(new AddReq { Code = g2.Me.Code, Kind = LinkKind.Friend });

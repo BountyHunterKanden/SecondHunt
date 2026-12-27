@@ -688,13 +688,19 @@ namespace MphRead
             {
                 OutputStart();
             }
-            GC.Collect(generation: 2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            // recomp: it stops every thread, the host's sound too, so the host may get its sound ready for it (HostCollect)
+            if (HostCollect is Action<Action> hostCollect) hostCollect(CollectLoad);
+            else CollectLoad();
             if (!Headless)
             {
                 // desktop runtime tuning; Android's runtime throws PlatformNotSupportedException here
                 GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
             }
         }
+
+        public static Action<Action>? HostCollect { get; set; } // runs the load's collection (its argument) and returns
+
+        private static void CollectLoad() => GC.Collect(generation: 2, GCCollectionMode.Forced, blocking: true, compacting: true);
 
         private int _frameBuffer = 0;
         private int _screenTexture = 0;
@@ -1452,12 +1458,17 @@ namespace MphRead
             GL.BindTexture(TextureTarget.Texture2D, 0);
         }
 
+        // recomp: called with each model set up during play instead of with its room, and what it cost (its textures decoded
+        // and its display lists made inside a step: a hitch), so the host's log names it
+        public static Action<string, double>? HostLateModel { get; set; }
+
         public void UpdateMaterials(Model model, int recolorId)
         {
             // recomp: a replay keyframe from another process can bring a model this scene never set up (loaded by name
             // during the restore); set up its textures the first time it draws, as particles do
             if (!_texPalMap.ContainsKey(model.Id))
             {
+                long lateStart = HostLateModel != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 InitTextures(model);
                 if (!_texPalMap.ContainsKey(model.Id))
                 {
@@ -1465,6 +1476,7 @@ namespace MphRead
                 }
                 // and its display lists (a host-built model swapped onto an entity at draw time: PlayerEntity.HostBodyModel)
                 GenerateLists(model, isRoom: false);
+                HostLateModel?.Invoke(model.Name, System.Diagnostics.Stopwatch.GetElapsedTime(lateStart).TotalMilliseconds);
             }
             for (int i = 0; i < model.Materials.Count; i++)
             {
@@ -1516,6 +1528,7 @@ namespace MphRead
                 GL.BindFramebuffer(FramebufferTarget.Framebuffer, _frameBuffer);
                 GL.UseProgram(_shaderProgramId);
             }
+            HostFrameMark(null); // recomp: dev step timing
             LoadAndUnload();
             // todo: FPS stuff
             _frameTime = 1 / 60f;
@@ -1563,6 +1576,8 @@ namespace MphRead
                 _freeRenderItems.Enqueue(item);
             }
             _nextPolygonId = 1;
+            _lateId = 0;
+            HostFrameMark("frame: input + list reset");
             if (ProcessFrame && _room != null)
             {
                 GameState.ProcessFrame(this);
@@ -1570,6 +1585,7 @@ namespace MphRead
                 {
                     UpdateScene();
                 }
+                HostFrameMark("frame: mode hud + state");
                 if (!Headless)
                 {
                     Sound.Sfx.Update(_frameTime);
@@ -1583,6 +1599,7 @@ namespace MphRead
                 UpdateCameraPosition();
             }
             UpdateProjection();
+            HostFrameMark("frame: camera");
             // (recomp: a served match host has no player and no HUD: PlayerServedHost.cs)
             if (ProcessFrame && !PlayerEntity.HostNoLocalSeat && PlayerEntity.Main.LoadFlags.TestFlag(LoadFlags.Active) && !GameState.DialogPause)
             {
@@ -1598,6 +1615,7 @@ namespace MphRead
             {
                 seenSeat.HostUpdateSeatHud(); // recomp: a served match's replay, the watched seat's HUD (PlayerServedHost.cs)
             }
+            HostFrameMark("frame: hud");
             if (Headless)
             {
                 // fades normally advance in OnRenderFrame -> UpdateUniforms; their end actions load rooms/movies
@@ -1617,6 +1635,7 @@ namespace MphRead
                     }
                 }
             }
+            HostFrameMark("frame: fade + draw-free state");
             if (!Headless || (CollectDrawItems && !HostSkipDrawList)) // recomp: HostSkipDrawList (a replay seek's unseen steps)
             {
                 GetDrawItems();
@@ -1624,15 +1643,37 @@ namespace MphRead
                 {
                     RecordHud();
                 }
+                HostFrameMark("draw list: hud record");
             }
             else
             {
                 _room?.UpdateVisibility();
+                HostFrameMark("skip: room visibility");
+                // recomp: HostSkipDrawLooks (PlayerSkipDraw.cs): a skipped step that will be followed by a drawn one keeps
+                // the draw-side state the next picture shows -- players' charge/muzzle effects placed at this step's gun
+                if (HostSkipDrawLooks)
+                {
+                    foreach (PlayerEntity player in GetPlayerEntities())
+                    {
+                        if (player.Initialized && player.LoadFlags.TestFlag(LoadFlags.Active))
+                        {
+                            _hostItemOwner = player;
+                            player.HostSkippedDraw();
+                        }
+                    }
+                    _hostItemOwner = null;
+                }
+                HostFrameMark("skip: fx players");
                 // recomp: HostDrawFreeSim ages effects on frames without a draw list too (GetDrawItems' own condition)
                 if (HostDrawFreeSim && ProcessFrame && GameState.MatchState == MatchState.InProgress && !GameState.DialogPause)
                 {
-                    ProcessEffects(_activeElements); // (no cosmetic effects: nothing is drawn)
+                    ProcessEffects(_activeElements);
+                    if (HostSkipDrawLooks)
+                    {
+                        ProcessCosmeticEffects(); // holiday snow keeps its speed (a seek's unseen steps leave it, nothing is drawn)
+                    }
                 }
+                HostFrameMark("skip: effects step");
             }
             if (ProcessFrame)
             {
@@ -1653,6 +1694,7 @@ namespace MphRead
                 }
             }
             _frameAdvanceLastFrame = _frameAdvanceOn;
+            HostFrameMark("frame: messages + time");
         }
 
         public Matrix4 GetPerspectiveMatrix(float fov)
@@ -3188,6 +3230,8 @@ namespace MphRead
         }
 
         private EntityBase? _hostItemOwner; // recomp: RenderItem.HostOwner
+        // recomp: whose move between steps the items added now are drawn with (an entity's own by default; BeamHyperShot.cs)
+        internal EntityBase? HostItemOwner { get => _hostItemOwner; set => _hostItemOwner = value; }
         public bool HostOneLayerItems { get; set; } // recomp: RenderItem.HostOneLayer for the items added while set
         public bool HostViewmodelItems { get; set; } // recomp: RenderItem.HostViewmodel for the items added while set
 
@@ -3196,6 +3240,34 @@ namespace MphRead
             item.HostOwner = _hostItemOwner;
             item.HostOneLayer = HostOneLayerItems;
             item.HostViewmodel = HostViewmodelItems;
+            if (HostLateItems)
+            {
+                _lateItems.Add(item);
+                return;
+            }
+            ListRenderItem(item);
+        }
+
+        // recomp: see-through items added while HostLateItems is set go in after everything else of the frame (drawn last
+        // among the see-through ones), and HostLateId is one polygon ID a frame for items that should all blend over each
+        // other (the layers draw one ID's items in list order): the Hyper Beam's white cores over all its blue
+        // (BeamHyperShot.cs)
+        internal bool HostLateItems { get; set; }
+        internal int HostLateId => _lateId != 0 ? _lateId : _lateId = GetNextPolygonId();
+        private int _lateId;
+        private readonly List<RenderItem> _lateItems = new List<RenderItem>();
+
+        private void ListLateItems()
+        {
+            for (int i = 0; i < _lateItems.Count; i++)
+            {
+                ListRenderItem(_lateItems[i]);
+            }
+            _lateItems.Clear();
+        }
+
+        private void ListRenderItem(RenderItem item)
+        {
             if (item.RenderMode == RenderMode.Decal)
             {
                 _decalItems.Add(item);
@@ -3257,6 +3329,18 @@ namespace MphRead
         // recomp: dev step timing (-replaysteptime, ReplayTest.StepTime.cs, owner 2026-12-06 "trace them however you need
         // to"): each entity's Process, the bots' visibility pass and each bot's AI, with its time in ms; null = off
         public static Action<string, double>? HostStepTimer { get; set; }
+        // (the same timer for the rest of a step, 12-11 sim cost thread: HostFrameMark(name) books the time since the last
+        // mark to "frame: ..." / "draw list: ..." names; UpdateScene's own parts stay as above)
+        private long _hostFrameTick;
+
+        private void HostFrameMark(string? name)
+        {
+            Action<string, double>? timer = HostStepTimer;
+            if (timer == null) return;
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (name != null) timer(name, (now - _hostFrameTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            _hostFrameTick = now;
+        }
 
         private void UpdateScene()
         {
@@ -3312,6 +3396,7 @@ namespace MphRead
                         stepTimer?.Invoke($"bot AI {player.SlotIndex}", System.Diagnostics.Stopwatch.GetElapsedTime(ta).TotalMilliseconds);
                     }
                 }
+                HostFrameMark(null); // (recomp: dev step timing, the parts above are timed one by one)
                 // (recomp: a served host has no HUD, PlayerServedHost.cs; a replay's watched seat gets the mode HUD, HudOwner)
                 if (playerActive && !PlayerEntity.HostNoLocalSeat || PlayerEntity.HudOwner != PlayerEntity.Main)
                 {
@@ -3337,6 +3422,7 @@ namespace MphRead
                 _room.GetDrawInfo();
                 _room.GetDisplayVolumes();
             }
+            HostFrameMark("draw list: room");
             HostDrawPlayerVisibility = true; // recomp: (RoomEntity.IsNodeRefVisible)
             foreach (PlayerEntity player in GetPlayerEntities())
             {
@@ -3354,6 +3440,7 @@ namespace MphRead
                 }
             }
             HostDrawPlayerVisibility = false;
+            HostFrameMark("draw list: players");
             HostDrawVisibility = true; // recomp: HostDrawCullWiden (the room's widened parts for these draws)
             foreach (EntityBase entity in Entities)
             {
@@ -3375,11 +3462,13 @@ namespace MphRead
 
             HostDrawVisibility = false;
             _hostItemOwner = null;
+            HostFrameMark("draw list: entities");
             if (ProcessFrame && GameState.MatchState == MatchState.InProgress && !GameState.DialogPause)
             {
                 ProcessEffects(_activeElements);
                 ProcessCosmeticEffects(); // recomp: Renderer.HostCosmetic.cs (own pools and random numbers, draw-only)
             }
+            HostFrameMark("draw list: effects step");
 
             for (int i = 0; i < _activeElements.Count + _cosmeticActive.Count; i++)
             {
@@ -3422,6 +3511,8 @@ namespace MphRead
                 }
             }
             _hostItemOwner = null;
+            ListLateItems();
+            HostFrameMark("draw list: particles");
         }
 
         private void UpdateUniforms()
@@ -4554,6 +4645,98 @@ namespace MphRead
         private readonly Dictionary<HostHudSprite, HostHudSprite> _damageWhole = new();
         public int DamageArrowItem { get; private set; } = -1; // the last flash's HUD item this step (tests: -dmgind)
 
+        // recomp: the damage flash's sprites made ahead, a piece a call (PlayerPrimeHud DamageWarmStep, in the
+        // match's load frame): baked on the first hit instead, they made the owner's first hit a 15 ms step (Odin 2026-12-20
+        // 18:48:12, spirit1dm1). The same bakes into the same caches as RecordHudDamageModel and DrawHudDamageArrow (a part
+        // whose texture isn't in yet is left to them); true once all are made.
+        private int _damageWarmNext = 1;
+
+        public bool HostWarmDamageSprites(ModelInstance inst)
+        {
+            if (!Headless)
+            {
+                return true;
+            }
+            Model model = inst.Model;
+            if (_damageWarmNext < 9)
+            {
+                // the vanilla parts (nodes 1-8), one a call
+                if (_damageWarmNext < model.Nodes.Count && model.Nodes[_damageWarmNext] is { MeshCount: > 0 } node
+                    && !_damageSprites.ContainsKey(node))
+                {
+                    UpdateMaterials(model, 0);
+                    var bakedPart = BakeDamagePart(model, node);
+                    if (bakedPart.Item1.Width > 0)
+                    {
+                        _damageSprites[node] = bakedPart;
+                    }
+                }
+                _damageWarmNext++;
+                return false;
+            }
+            Node? north = model.GetNodeByName("north");
+            if (north == null || north.MeshCount == 0)
+            {
+                return true;
+            }
+            if (!Features.DamageTrueDirection)
+            {
+                return true;
+            }
+            if (!_damageSprites.TryGetValue(north, out var part))
+            {
+                UpdateMaterials(model, 0);
+                var baked = BakeDamagePart(model, north);
+                if (baked.Item1.Width == 0)
+                {
+                    return true; // (its texture isn't in yet: left to DrawHudDamageArrow)
+                }
+                _damageSprites[north] = baked;
+                return false;
+            }
+            if (part.Sprite.Width == 0)
+            {
+                return true;
+            }
+            HostHudSprite whole = DamageWhole(part.Sprite);
+            // the true direction's 72 turns: on a worker (~2.2 ms each on the Odin: 170 ms in all, too long for the load
+            // frame, and made at each angle's first hit they were a 2-3 ms, ~125 KB step part through a fight)
+            if (_damageTurnedAhead == null)
+            {
+                var ahead = new HostHudSprite?[72];
+                _damageAheadWhole = whole;
+                _damageTurnedAhead = ahead;
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    for (int step = 0; step < ahead.Length; step++)
+                    {
+                        Volatile.Write(ref ahead[step], TurnDamageSprite(whole, step * MathF.Tau / ahead.Length));
+                    }
+                });
+            }
+            return true;
+        }
+
+        private HostHudSprite?[]? _damageTurnedAhead;
+        private HostHudSprite? _damageAheadWhole;
+
+        // the north part drawn whole, mirrored up (DrawHudDamageArrow), made once
+        private HostHudSprite DamageWhole(HostHudSprite half)
+        {
+            if (!_damageWhole.TryGetValue(half, out HostHudSprite? whole))
+            {
+                var pixels = new ColorRgba[half.Width * half.Height * 2];
+                for (int y = 0; y < half.Height; y++)
+                {
+                    Array.Copy(half.Pixels, y * half.Width, pixels, (half.Height - 1 - y) * half.Width, half.Width);
+                    Array.Copy(half.Pixels, y * half.Width, pixels, (half.Height + y) * half.Width, half.Width);
+                }
+                whole = new HostHudSprite { Width = half.Width, Height = half.Height * 2, Pixels = pixels };
+                _damageWhole[half] = whole;
+            }
+            return whole;
+        }
+
         // recomp (2026-11-02, the app's view following the aim, CampaignLookAhead.cs): the main player's reticle as this
         // step recorded it -- its HUD item (-1 = none), the point it marks and where it sat (0..1 screen fractions, as
         // HudObjectInstance.PositionX/Y) -- so a host drawing a turned view can move it to match. Drawing only.
@@ -4585,23 +4768,14 @@ namespace MphRead
             {
                 return;
             }
-            if (!_damageWhole.TryGetValue(part.Sprite, out HostHudSprite? whole))
-            {
-                HostHudSprite half = part.Sprite;
-                var pixels = new ColorRgba[half.Width * half.Height * 2];
-                for (int y = 0; y < half.Height; y++)
-                {
-                    Array.Copy(half.Pixels, y * half.Width, pixels, (half.Height - 1 - y) * half.Width, half.Width);
-                    Array.Copy(half.Pixels, y * half.Width, pixels, (half.Height + y) * half.Width, half.Width);
-                }
-                whole = new HostHudSprite { Width = half.Width, Height = half.Height * 2, Pixels = pixels };
-                _damageWhole[part.Sprite] = whole;
-            }
+            HostHudSprite whole = DamageWhole(part.Sprite); // (recomp: shared with HostWarmDamageSprites)
             const int Steps = 72;
             int step = ((int)MathF.Round(angle / (MathF.Tau / Steps)) % Steps + Steps) % Steps;
             if (!_damageTurned.TryGetValue((whole, step), out HostHudSprite? sprite))
             {
-                sprite = TurnDamageSprite(whole, step * MathF.Tau / Steps);
+                // (made ahead on a worker by HostWarmDamageSprites when it's got there; otherwise made here)
+                sprite = _damageTurnedAhead is { } ahead && _damageAheadWhole == whole ? Volatile.Read(ref ahead[step]) : null;
+                sprite ??= TurnDamageSprite(whole, step * MathF.Tau / Steps);
                 _damageTurned[(whole, step)] = sprite;
             }
             // DS pixels from the view's centre, y up: where the line that way meets the view's edge, then out by however

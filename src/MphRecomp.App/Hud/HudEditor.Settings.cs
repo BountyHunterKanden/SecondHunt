@@ -23,7 +23,7 @@ internal sealed partial class HudEditor
     int _sRow;
     readonly float[] _sRowY = new float[SRowCount];
 
-    const int SRowHunter = 0, SRowMode = 1, SRowProfiles = 2, SRowReset = 3, SRowResetAll = 4, SRowCount = 5;
+    const int SRowHunter = 0, SRowMode = 1, SRowView = 2, SRowProfiles = 3, SRowReset = 4, SRowResetAll = 5, SRowCount = 6;
 
     // the main menu's CUSTOMIZE HUD: show and edit another hunter's HUD (MenuHudPreview reloads the view on that hunter);
     // null in the pause (its HUD is the hunter being played)
@@ -40,6 +40,18 @@ internal sealed partial class HudEditor
     {
         if (PickMode == null || ModeNames.Length == 0) return;
         PickMode((ModeAt + dir + ModeNames.Length) % ModeNames.Length);
+    }
+
+    // the main menu's CUSTOMIZE HUD: the HUD on foot or in alt form (owner 2026-12-26: "should there be a second alt form view
+    // for hud editing maybe"); null in the pause (the form the player is in, the other's parts as outlines)
+    public Action<bool>? PickAlt;
+    public bool AltAt;
+    bool _altShown;
+    int _altPick;
+
+    void SetView(bool alt)
+    {
+        if (PickAlt != null && alt != AltAt) PickAlt(alt);
     }
 
     string ModeName => ModeAt >= 0 && ModeAt < ModeNames.Length ? ModeNames[ModeAt] : "";
@@ -65,6 +77,7 @@ internal sealed partial class HudEditor
     {
         SRowHunter => PickHunter != null,
         SRowMode => PickMode != null,
+        SRowView => PickAlt != null,
         SRowResetAll => PerHunter,
         _ => true,
     };
@@ -136,6 +149,7 @@ internal sealed partial class HudEditor
         {
             case SRowHunter: StepHunter(dir); break;
             case SRowMode: StepMode(dir); break;
+            case SRowView: SetView(!AltAt); break;
             case SRowProfiles: SetPerHunter(!PerHunter); break;
             case SRowReset: ResetAll(); break;
             case SRowResetAll: ResetEveryHunter(); break;
@@ -169,7 +183,7 @@ internal sealed partial class HudEditor
             _sRow = row;
         }
         // (left / right change the cycling rows; the buttons need A or a tap)
-        if (dx != 0 && _sRow is SRowHunter or SRowMode or SRowProfiles) SStep(_sRow, dx);
+        if (dx != 0 && _sRow is SRowHunter or SRowMode or SRowView or SRowProfiles) SStep(_sRow, dx);
     }
 
     void SettingsDown(float x, float y)
@@ -243,6 +257,10 @@ internal sealed partial class HudEditor
                 case SRowMode:
                     Label("MODE", x0 + 4 * u, y, rowH, a);
                     SCycler(row, l, r, y, rowH, PickMode != null ? ModeName : "THE MATCH PLAYED", on);
+                    break;
+                case SRowView:
+                    Label("VIEW", x0 + 4 * u, y, rowH, a);
+                    SCycler(row, l, r, y, rowH, PickAlt == null ? "THE FORM PLAYED" : AltAt ? "ALT FORM" : "ON FOOT", on);
                     break;
                 case SRowProfiles:
                     Label("HUD", x0 + 4 * u, y, rowH, a);

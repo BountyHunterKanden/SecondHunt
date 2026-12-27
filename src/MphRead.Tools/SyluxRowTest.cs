@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using MphRecomp.Campaign;
 using MphRecomp.Config;
@@ -81,6 +83,14 @@ namespace MphRead
                     string? hint = SettingHints.For(SettingHints.All, "campaignsyluxtype", "BEYOND SYLUX", publicBuild: true, desktop: false);
                     Check("BEYOND SYLUX has its own hint", hint != null && hint.Contains("beyond"));
                 }
+                // the picker's order with both imported (owner 2026-12-26): his Brawl body before Beyond's, each once
+                string both = Path.Combine(root, "both");
+                Directory.CreateDirectory(Path.Combine(both, "hd", "MP4Sylux"));
+                File.WriteAllText(Path.Combine(both, "hd", "MP4Sylux", "MP4Sylux.dae"), "");
+                Directory.CreateDirectory(Path.Combine(both, "bodies", "SSBBSylux"));
+                File.WriteAllText(Path.Combine(both, "bodies", "SSBBSylux", "body.bin"), "");
+                string order = string.Join(",", MphRecomp.Multiplayer.Characters.Skins(MphRecomp.Multiplayer.Characters.Sylux, Path.Combine(both, "hd")));
+                Check($"both imported: original, Brawl, Beyond ({order})", order == "original,SSBBSylux,MP4Sylux");
                 // a campaign's pause: the row follows the file being played, not the other slots (owner 2026-11-09)
                 saves.CreateNew(1, Hunter.Weavel, MphRecomp.Multiplayer.Characters.Trooper.Id, "MP1PowerTrooper");
                 menus.CampaignPlays = () => null;
@@ -94,6 +104,15 @@ namespace MphRead
                 var bare = new RecompMenus(null!, null!, new RecompSettings(), Path.Combine(empty, "s.json"), modsDir: null);
                 bare.SavesDir = savesDir;
                 Check("no Sylux skin imported (a Sylux file all the same): the row is hidden", Row(bare) == null);
+                // an import or a delete reads the lists again (OnImportChanged): nothing twice, a deleted skin gone
+                void Rescan() => typeof(RecompMenus).GetMethod("ScanSuits", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(menus, null);
+                List<string> Skins() => ((List<string>)typeof(RecompMenus).GetField("_syluxSkins", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(menus)!).ToList();
+                List<string> once = Skins();
+                Rescan();
+                Check($"after an import each skin is listed once ({string.Join(", ", Skins())})", once.Count == 2 && Skins().SequenceEqual(once));
+                Directory.Delete(Path.Combine(data, "hd", "MP4Sylux"), recursive: true);
+                Rescan();
+                Check($"after deleting the import the row is hidden ({Skins().Count} skins)", Row(menus) == null);
             }
             finally
             {

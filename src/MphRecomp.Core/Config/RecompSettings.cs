@@ -91,8 +91,15 @@ namespace MphRecomp.Config
         // always smooth. Drawing only. (The HUD keeps the DS pixels: HUD FILTER / SmoothHud removed, owner 2026-12-06; an
         // old file's "SmoothHud" key is ignored on load. The menus stay sharp: owner 2026-10-26, SMOOTH MENUS removed.)
         public bool SmoothTextures { get; set; }
+        // SUIT BEAM VISUALS (owner 2026-12-26): what the Power Beam of an imported Prime arm cannon looks and sounds like.
+        // "prime" = its own game's (shots, hits, muzzle flash, charge orb and light, steam, sounds), "vanilla" = MPH's. The
+        // cannon itself stays. Live, draw and sound only; every seat's on this screen (CampaignRenderer.PrimeBeamsOff)
+        public string SuitBeams { get; set; } = "prime";
         public string Music { get; set; } = "original";
         public string MenuLayout { get; set; } = "combined";
+        // The two-screen cutscenes' layout: "sidebyside", "top" (the top screen alone) or "stacked". Y during a cutscene steps
+        // it and saves it here (App Campaign/CampaignMovie.cs; GitHub issue #25: it was forgotten at every restart)
+        public string CutsceneLayout { get; set; } = "sidebyside";
         // First Hunt's menus (App FirstHuntMenuRenderer), apart from MPH's: "combined" = the one-screen 16:9 layout,
         // "sidebyside" = the DS's two screens
         public string FirstHuntMenuLayout { get; set; } = "combined";
@@ -118,6 +125,17 @@ namespace MphRecomp.Config
         public bool WideTouchBar { get; set; } = true;
         // HUD/menu line art redrawn as clean geometry from the user's ROM (Frontend/Redraw, PixelRedraw); off = the DS pixels
         public bool RedrawArt { get; set; } = true;
+        // the frame rate in a corner (owner 2026-12-24, GitHub #33): every build, off until picked. During play only, or on
+        // every screen (FpsCounterAlways); its corner; a dark box behind it and how solid that is, in percent (owner
+        // 2026-12-26). The defaults are how it looked before those choices (App Platform/FpsCounter.cs)
+        public bool FpsCounter { get; set; }
+        public bool FpsCounterAlways { get; set; }
+        public string FpsCounterCorner { get; set; } = "topleft";
+        public bool FpsCounterBox { get; set; }
+        public int FpsCounterBoxOpacity { get; set; } = 50;
+        public static readonly string[] FpsCorners = { "topleft", "topright", "bottomleft", "bottomright" };
+        public static bool FpsCornerRight(string? corner) => corner is "topright" or "bottomright";
+        public static bool FpsCornerBottom(string? corner) => corner is "bottomleft" or "bottomright";
         public bool DeveloperMode { get; set; }
         // dev only: the upper-left status text in gameplay (fps, scoreboard, L3 cycles it); off in every release (owner 2026-10-10)
         public bool StatusText { get; set; }
@@ -140,6 +158,10 @@ namespace MphRecomp.Config
         // same as TROOPER TYPE): "original" (MPH's own) or an imported Sylux skin (MP4Sylux, Beyond's). One that isn't
         // imported leaves him original (CampaignRenderer.SyluxSkinFromSettings). Changing it in the pause menu swaps him on resume.
         public string SyluxSkin { get; set; } = "original";
+        // Dark Samus's look on a Dark Samus campaign file (SECOND HUNT SETTINGS > GAME > CAMPAIGN DARK SAMUS TYPE, 2026-12-27: the
+        // same as TROOPER TYPE): an imported Dark Samus or Limoki's low-poly one; one that isn't here leaves her first
+        // (Characters.CampaignDarkSamusSkin). Changing it in the pause menu swaps her on resume.
+        public string DarkSamusSkin { get; set; } = "MP2DarkSamus";
         // The campaign's camera: first person (the game's own) or third person (the suit's body seen from behind; render
         // only, CampaignActivity.UpdateThirdPerson). Was a Select toggle until 2026-10-03; Select opens the map now.
         public bool ThirdPerson { get; set; }
@@ -277,6 +299,9 @@ namespace MphRecomp.Config
         public Dictionary<string, HudReticle> HudReticles { get; set; } = new();
         // the IMPERIALIST RETICLE part's (the game's zoom reticle while the Imperialist is held), per profile the same way
         public Dictionary<string, HudReticle> HudSniperReticles { get; set; } = new();
+        // the HUD editor's reticle LIBRARY (owner 2026-12-12; Config/HudReticle.cs SavedReticle, HudProfiles.Library): the
+        // player's saved reticles, for every hunter and both reticle parts
+        public List<SavedReticle> HudReticleLibrary { get; set; } = new();
         // the HUD editor's part styles (P3; Config/HudProfiles.cs HudStyles): per profile, per part, "mph" / "prime" /
         // "compact" / "minimal" ("auto" or no entry = as the HUD setting ships it)
         public Dictionary<string, Dictionary<string, string>> HudStyles { get; set; } = new();
@@ -347,7 +372,8 @@ namespace MphRecomp.Config
         public int MusicVolume { get; set; } = 9;
         public string Speakers { get; set; } = "stereo";
         // The Prime songs imported from the player's own discs (docs/PRIME_MUSIC.md, owner 2026-10-14), each player's own:
-        // MatchMusic "" = the arena's own music, "shuffle" = another shown song each match, else a song's id
+        // MatchMusic "" = the arena's own music, "shuffle" = another shown song each match ("shuffle-all": another of every
+        // imported song, the picker's ALL tab), else a song's id
         // ("tracks:MP1PhendranaDrifts"); MenuMusic the same for the menus' theme ("" = the game's, "shuffle" = another each
         // start); MusicPicker = a small MUSIC row on the match rules pages, like the arena picker; HiddenSongs = song ids
         // left out of the match lists and shuffles (SOUND > ARENA SONGS), HiddenMenuSongs the same for the menus' (MENU
@@ -359,10 +385,11 @@ namespace MphRecomp.Config
         public List<string> HiddenSongs { get; set; } = new();
         public List<string>? HiddenMenuSongs { get; set; }
         public List<string> MenuHiddenSongs() => HiddenMenuSongs ??= new List<string>(HiddenSongs);
-        // what the shuffles leave out when they play: nothing in a public build, which has no ARENA SONGS / MENU SONGS rows
-        // (RecompMenus.HiddenInPublic), so a list saved by a dev build can't hide songs there with no way to undo it
-        public List<string> PlayHiddenSongs() => PublicBuild ? new List<string>() : HiddenSongs;
-        public List<string> PlayMenuHiddenSongs() => PublicBuild ? new List<string>() : MenuHiddenSongs();
+        // what the shuffles leave out when they play: the saved lists, in every build. (Public 0.4.5-0.5.1 had SOUND > SONG
+        // LIST; 0.5.2 hid its two replacements and 0.6.2 ignored the saved ticks there. Owner 2026-12-10: "nothing regresses
+        // or goes back unless i specifically say to do so": ARENA SONGS / MENU SONGS show in every build again.)
+        public List<string> PlayHiddenSongs() => HiddenSongs;
+        public List<string> PlayMenuHiddenSongs() => MenuHiddenSongs();
         // STREAMING (owner 2026-10-28: "toggle off their ip address, username, and friend code, hiding them anywhere they
         // appear in the game"): on = shown as usual, off = masked on screen (Config/StreamerPrivacy.cs). Draw only: the
         // other players, the server and the logs still get the real ones.
@@ -385,10 +412,13 @@ namespace MphRecomp.Config
         private static bool? _lastLoadedRecord; // the last RecordReplays read or written, to catch the file changing under us
         // PREPARE REPLAYS (thread B, fast seeking): when a recorded match's seek keyframes are made, in another process at a
         // low priority. "during" = as the match is played (ready when it ends), "after" = once it is saved, "off" = only
-        // when the replay is first watched (App Campaign/MatchReplay.cs StartPrepare). The default is per platform (perf runs
-        // 2026-10-26): the Odin plays the same with it on, a PC's frame times got worse, so the PC prepares after the match
+        // when the replay is first watched (App Campaign/MatchReplay.cs StartPrepare). During everywhere since 0.7.0: the PC
+        // prepared after the match until then (perf runs 2026-10-26); measured again 2026-12-26, it costs the PC no frames
         public string PrepareReplays { get; set; } = PrepareReplaysDefault;
-        public static string PrepareReplaysDefault => OperatingSystem.IsAndroid() ? "during" : "after";
+        public const string PrepareReplaysDefault = "during";
+        // which default the file was saved with: 1 = "during" on every platform. A PC file from before has none, and its
+        // "after" was the default, so it gets the new one once (Migrate); an "after" picked since then stays
+        public int PrepareDefault { get; set; } = 1;
         // Multiplayer's hunters and arenas: false = vanilla's unlocks (the Adventure and matches open them; HunterLicense),
         // true = every one open (owner 2026-10-07: vanilla by default, a confirmed switch to open everything)
         public bool UnlockEverything { get; set; }
@@ -491,8 +521,24 @@ namespace MphRecomp.Config
             return result;
         }
 
+        // CLOUD SAVE's worker (Profile/CloudSync.cs): the settings as they are on disk now, read with no side effect
+        // (nothing logged, moved aside or switched), so it can run off the menus' thread. null: no file or unreadable.
+        public static RecompSettings? ReadForSync(string path)
+        {
+            if (!File.Exists(path) || !TryRead(path, out RecompSettings? s, out string json, out _)) return null;
+            Migrate(s!, json);
+            if (!(s!.TouchSens > 0)) s.TouchSens = TouchScale.FromLevel(s.GameSensitivity);
+            return s;
+        }
+
         // a save from before a setting existed gets what that build did, so an update changes nothing the player set
         private static RecompSettings Migrated(RecompSettings s, string json)
+        {
+            Migrate(s, json);
+            return Carried(s);
+        }
+
+        private static void Migrate(RecompSettings s, string json)
         {
             // a save from before gyro smoothing (0.3.8 and older) had none: keep it off so an update changes nothing
             // the player set (owner 10-26). Fresh installs get the default.
@@ -503,7 +549,10 @@ namespace MphRecomp.Config
             // default (the row was dev-only until then), so it gets "auto" once. HolidayDefault is saved from here on, so a
             // player who sets OFF afterwards keeps it
             if (json.IndexOf("\"HolidayDefault\"", StringComparison.OrdinalIgnoreCase) < 0 && s.HolidayMode == "off") s.HolidayMode = "auto";
-            return Carried(s);
+            // PREPARE REPLAYS on a PC: "after" was the default up to 0.6.2 and every save wrote it, so it can't be told from a
+            // choice; it becomes "during" once (PrepareDefault). On Android "after" was always picked: kept, as "off" is everywhere
+            if (!OperatingSystem.IsAndroid() && json.IndexOf("\"PrepareDefault\"", StringComparison.OrdinalIgnoreCase) < 0
+                && s.PrepareReplays == "after") s.PrepareReplays = "during";
         }
 
         private static bool TryRead(string path, out RecompSettings? s, out string json, out string error)
@@ -513,7 +562,12 @@ namespace MphRecomp.Config
             error = "";
             try
             {
-                json = File.ReadAllText(path);
+                // (a read that lets a save of the file go on: CLOUD SAVE's worker reads it from its own thread, ReadForSync)
+                using (FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader reader = new(fs, System.Text.Encoding.UTF8))
+                {
+                    json = reader.ReadToEnd();
+                }
                 s = JsonSerializer.Deserialize<RecompSettings>(json, Options);
                 if (s != null) return true;
                 error = "empty";
@@ -595,6 +649,7 @@ namespace MphRecomp.Config
             }
         }
 
+
         public void Save(string? path)
         {
             if (path == null) return;
@@ -627,7 +682,9 @@ namespace MphRecomp.Config
             if (diskJson != null && diskJson != newJson) KeepHistory(path, diskJson, newJson);
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, newJson);
-            File.Move(tmp, path, overwrite: true);
+            MphRecomp.Profile.ProfilePack.MoveOver(tmp, path); // (CLOUD SAVE's worker may be reading it: not moved under its read)
+            // CLOUD SAVE (Profile/CloudSync.cs): every setting goes up when it is saved, from whichever page saved it
+            if (diskJson != newJson) MphRecomp.Profile.CloudSync.Changed("a setting changed");
             try
             {
                 File.WriteAllText(path + ".bak", newJson);

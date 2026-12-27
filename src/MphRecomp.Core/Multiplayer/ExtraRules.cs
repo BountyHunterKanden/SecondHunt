@@ -63,7 +63,8 @@ namespace MphRecomp.Multiplayer
             try
             {
                 Directory.CreateDirectory(dir);
-                File.WriteAllText(Path.Combine(dir, FileName), JsonSerializer.Serialize(this));
+                lock (MphRecomp.Profile.ProfilePack.FileGate) File.WriteAllText(Path.Combine(dir, FileName), JsonSerializer.Serialize(this)); // (CLOUD SAVE's worker never reads half a file)
+                MphRecomp.Profile.CloudSync.Changed("the extra rules saved"); // (CLOUD SAVE: they go up now)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
             {

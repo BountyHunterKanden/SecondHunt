@@ -38,6 +38,15 @@ internal sealed class MenuHudPreview : IMenuInputOverlay, IDisposable
         (GameMode.Defender, "DEFENDER"), (GameMode.Nodes, "NODES"), (GameMode.PrimeHunter, "PRIME HUNTER"),
     };
     static int s_lastMode;
+    // the editor's VIEW pick: on foot, or in alt form (owner 2026-12-26: "a second alt form view": the bombs, the boost and the
+    // Trooper's drone dials show only there). The same scene draws either, so it changes at once
+    static bool s_lastAlt = !RecompSettings.PublicBuild && Environment.GetEnvironmentVariable("MPH_DEV_MENUHUD_VIEW") == "alt";
+    void PickAlt(bool alt)
+    {
+        s_lastAlt = alt;
+        if (_editor != null) _editor.AltAt = alt;
+        if (!_loading) _renderer.HudPreviewView(_layout.KeyOverride ?? "samus", alt);
+    }
     int _mode;
     int _width, _height;
     UiDrawList? _loadList;
@@ -198,6 +207,7 @@ internal sealed class MenuHudPreview : IMenuInputOverlay, IDisposable
                 Done = true;
                 return false;
             }
+            _renderer.HudPreviewView(_layout.KeyOverride ?? "samus", s_lastAlt);
             Log.Info("MPHHud", $"menu HUD editor: view up {(Now - _begun) * 1000:0} ms after the press");
             dt = 1 / 60.0;
         }
@@ -218,7 +228,7 @@ internal sealed class MenuHudPreview : IMenuInputOverlay, IDisposable
         if (_editor != null && DevMenuHud == "modes" && ++_devFrames == 30)
         {
             _devFrames = 0;
-            Log.Info("MPHHud", $"menu HUD editor dev modes: {Modes[_mode].Name} parts {string.Join(",", _layout.Order)}"
+            Log.Info("MPHHud", $"menu HUD editor dev modes: {_layout.HunterKey} {(s_lastAlt ? "ALT FORM" : "ON FOOT")} {Modes[_mode].Name} parts {string.Join(",", _layout.Order)}"
                 + $" live {string.Join(",", _layout.Live)}");
             PickMode((_mode + 1) % Modes.Length);
         }
@@ -261,6 +271,8 @@ internal sealed class MenuHudPreview : IMenuInputOverlay, IDisposable
         });
         _editor.PickHunter = PickHunter;
         _editor.PickMode = PickMode;
+        _editor.PickAlt = PickAlt;
+        _editor.AltAt = s_lastAlt;
         // TRY IT: FrontendRenderer.StepHudPreview opens TRY CONTROLS' pop-up over this view (the editor stays up)
         HudEditor editor = _editor;
         _editor.Try = () =>

@@ -14,7 +14,7 @@ Every game button can be rebound, combos included. The sticks, Start and the but
 
 ## Controller
 
-Xbox-style layout: A bottom, B right, X left, Y top. On Windows, BUTTONS has a NINTENDO LAYOUT row for controllers
+Xbox-style layout: A bottom, B right, X left, Y top. On a PC, BUTTONS has a NINTENDO LAYOUT row for controllers
 with A on the right.
 
 | Input | Action |
@@ -48,6 +48,10 @@ with A on the right.
 | L2 | Cutting laser |
 | A or L1 | Rise (hold), let go to sink |
 
+**Rear buttons** (AYN Odin): M1 and M2 do nothing until you give them a function in CONTROLS > BUTTONS, alone or in a
+combo. Set both to "Default" in the Odin's own settings first. Set to a front button there, they work as a copy of that
+button.
+
 A few functions have no button until you give them one: CHAT (the quick message wheel, with a CHAT MODE row for
 hold or toggle), GYRO (see [Gyro](#gyro)) and L3.
 
@@ -57,7 +61,7 @@ CONTROLS > BUTTONS for hold or toggle.
 
 ## Keyboard and mouse
 
-Windows only. A controller works on Windows too, with the buttons above.
+Windows and Linux. A controller works there too, with the buttons above.
 
 | Input | Action |
 |---|---|
@@ -75,13 +79,13 @@ Windows only. A controller works on Windows too, with the buttons above.
 | Mouse wheel | Next / previous weapon (only weapons you have, with ammo) |
 | Hold middle click | Weapon ring: move the mouse toward a weapon, let go to equip it |
 | 1 to 0 | Power Beam, missiles, Volt Driver, Battlehammer, Imperialist, Judicator, Magmaul, Shock Coil, Omega Cannon, Pirate Blaster |
-| Arrow keys | The controller's D-pad |
+| Arrow keys | Up scan visor on/off (campaign), down missiles, left / right previous / next weapon; with ZOOM STEP on, up / down while zoomed zoom in / out. On the map, the ship's screens and a replay's bar they move the selection |
 | Esc | Pause menu (also backs out of menus, the map and the ship's screens) |
 | Tab | Hold for the live scoreboard in a match |
-| M | Map (campaign) |
+| M | Open or close the map (campaign). Its key is the MAP row in CONTROLS > BUTTONS, with CONTROLS FOR on KEYBOARD & MOUSE |
 | V | Push to talk (online) |
 | Enter or T | Type a chat message (online) |
-| F11 or Alt+Enter | Full screen |
+| F11 or Alt+Enter | Full screen on or off (the PC game starts full screen on your main monitor; your choice is kept). Also SCREEN MODE in SETTINGS > VISUALS > GRAPHICS, with WINDOW SIZE while windowed |
 | Space, Enter or left click in dialogs | OK or YES (Backspace or right click is NO) |
 
 With the Scout Drone out: left click fires the blasters, right click is the cutting laser and Space rises.
@@ -110,6 +114,7 @@ boost. The touch buttons keep their jobs whatever the controller's buttons are c
 
 Under CONTROLS > TOUCH:
 
+- EDIT TOUCH LAYOUT: move, resize, fade or hide any touch button
 - TOUCH CONTROLS: AUTO (only while no controller is connected), ON, AIM ONLY or OFF
 - TOUCH AIM: STICK, or STYLUS to aim like the DS
 - AIM WHILE FIRING (on by default) lets the thumb on FIRE aim too
@@ -122,8 +127,8 @@ are greyed when there is nothing to vibrate.
 
 ## Gyro
 
-Tilt the device, or a controller with a gyro (on Android or Windows), to fine-tune your aim. The right stick still
-works as normal, and the gyro adds on top of it. On Windows the GYRO sub-tab shows up once a controller with a gyro
+Tilt the device, or a controller with a gyro (on any system), to fine-tune your aim. The right stick still
+works as normal, and the gyro adds on top of it. On a PC the GYRO sub-tab shows up once a controller with a gyro
 has been connected.
 
 CONTROLS > GYRO has the speed, axis (YAW, ROLL, or YAW+ROLL to turn fully at any aim height), invert, deadband,

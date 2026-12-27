@@ -27,12 +27,18 @@ internal static class AndroidFileLog
 {
     const int KeepRuns = 4; // older runs besides this one
     const long MaxBytes = 64L * 1024 * 1024; // per run; a runaway logger stops at this, the game goes on
-    static readonly BlockingCollection<string> _lines = new(new ConcurrentQueue<string>(), 20000);
+    // a line on its way to the file: its parts, put together by the writer thread as they're written (12-23: made into strings
+    // on the game's thread, and again for logcat and for _echo, the log was most of the garbage left in a match); Text = a
+    // whole line as it is
+    readonly record struct FileLine(string? Text, DateTimeOffset Time, int Tid, char Level, string Tag, string Message);
+
+    static readonly BlockingCollection<FileLine> _lines = new(new ConcurrentQueue<FileLine>(), 20000);
     static string? _path;
     static volatile bool _copying;
     static int _dropped; // lines lost to a full queue since the last marker
-    // lines Write put in the file that logcat will echo (tag + line -> how many still to come), so the copy skips them
-    static readonly ConcurrentDictionary<string, int> _echo = new();
+    // lines Write put in the file that logcat will echo (EchoKey of tag + line -> how many still to come), so the copy skips
+    // them. Its own lock.
+    static readonly Dictionary<ulong, int> _echo = new();
     static readonly System.Text.RegularExpressions.Regex _logcatLine =
         new(@"^(\d\d)-(\d\d) (\S+)\s+\d+\s+(\d+) (\w) (.*?)\s*: (.*)$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
@@ -66,7 +72,11 @@ internal static class AndroidFileLog
             {
                 _copying = true;
                 new Thread(CopyLogcat) { IsBackground = true, Name = "filelog-logcat" }.Start();
-                new Thread(() => LastExits(context)) { IsBackground = true, Name = "filelog-exits" }.Start();
+                new Thread(() =>
+                {
+                    LastExits(context);
+                    CrashLog.ReportLastExit(context); // a native crash / ANR / kill in the game: its report now (12-10)
+                }) { IsBackground = true, Name = "filelog-exits" }.Start();
             }
         }
         catch (Exception ex)
@@ -75,29 +85,102 @@ internal static class AndroidFileLog
         }
     }
 
+    // one line of the app's log: to the file (by the writer thread) and to logcat (now, so logcat has it if the app dies on
+    // the next line)
     public static void Write(AppLog.Level level, string tag, string message)
     {
-        if (_path == null)
+        if (_path != null)
         {
-            return;
+            if (t_tid == 0) t_tid = Android.OS.Process.MyTid();
+            Add(new FileLine(null, DateTimeOffset.Now, t_tid, LogFormat.Letter(level), tag, message));
         }
-        if (_copying && message.Length < 4000) // (logcat splits longer ones; those few come in twice)
+        Logcat(level, tag, message);
+    }
+
+    [ThreadStatic] static int t_tid;
+    [ThreadStatic] static byte[]? t_logcat; // the line as logcat takes it: tag, 0, text, 0 (UTF-8)
+    static bool _noLiblog;
+
+    [System.Runtime.InteropServices.DllImport("log", EntryPoint = "__android_log_write")]
+    static extern unsafe int LogcatWrite(int priority, byte* tag, byte* text);
+
+    // a tagged line ("MPHPlay[weapon,omega]", LogFormat) goes under its area, its tags first in the text. Through liblog
+    // itself, from one kept buffer a thread: Android.Util.Log needs both parts as new strings
+    static unsafe void Logcat(AppLog.Level level, string tag, string message)
+    {
+        int open = tag.IndexOf('['), area = open < 0 ? tag.Length : open;
+        int most = Encoding.UTF8.GetMaxByteCount(tag.Length + message.Length) + 3;
+        byte[]? buffer = t_logcat;
+        if (buffer == null || buffer.Length < most)
+        {
+            buffer = new byte[Math.Max(most, 4096)];
+            if (buffer.Length <= 65536) t_logcat = buffer;
+        }
+        int tagLength = Encoding.UTF8.GetBytes(tag.AsSpan(0, area), buffer);
+        buffer[tagLength] = 0;
+        int text = tagLength + 1, end = text;
+        if (area < tag.Length)
+        {
+            end += Encoding.UTF8.GetBytes(tag.AsSpan(area), buffer.AsSpan(end));
+            buffer[end++] = (byte)' ';
+        }
+        end += Encoding.UTF8.GetBytes(message, buffer.AsSpan(end));
+        buffer.AsSpan(text, end - text).Replace((byte)0, (byte)' ');
+        buffer[end] = 0;
+        if (_path != null && _copying && message.Length < 4000) // (logcat splits longer ones; those few come in twice)
+        {
+            Expect(buffer.AsSpan(0, tagLength), buffer.AsSpan(text, end - text));
+        }
+        int priority = level switch { AppLog.Level.Debug => 3, AppLog.Level.Info => 4, AppLog.Level.Warn => 5, _ => 6 };
+        if (!_noLiblog)
+        {
+            try
+            {
+                fixed (byte* p = buffer) LogcatWrite(priority, p, p + text);
+                return;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                _noLiblog = true;
+            }
+        }
+        AndroidLog.WriteLine((Android.Util.LogPriority)priority, tag[..area], area < tag.Length ? tag[area..] + " " + message : message);
+    }
+
+    // the lines logcat will show for this text (one per line of it) are in the file already
+    static void Expect(ReadOnlySpan<byte> tag, ReadOnlySpan<byte> text)
+    {
+        lock (_echo)
         {
             if (_echo.Count > 20000)
             {
                 _echo.Clear(); // (logcat dropped some: forget, at worst a few lines twice)
             }
-            (string catTag, string catMessage) = ForLogcat(tag, message); // (the key is what logcat will print)
-            foreach (string part in catMessage.Split('\n'))
+            while (true)
             {
-                _echo.AddOrUpdate(EchoKey(catTag, part), 1, (_, n) => n + 1);
+                int nl = text.IndexOf((byte)'\n');
+                ulong key = EchoKey(tag, nl < 0 ? text : text[..nl]);
+                _echo[key] = _echo.GetValueOrDefault(key) + 1;
+                if (nl < 0) return;
+                text = text[(nl + 1)..];
             }
         }
-        Add(LogFormat.Line(level, Android.OS.Process.MyTid(), tag, message));
+    }
+
+    // (FNV-1a; two lines with one key would only leave a logcat line out of the copy)
+    static ulong EchoKey(ReadOnlySpan<byte> tag, ReadOnlySpan<byte> line)
+    {
+        ulong h = 14695981039346656037UL;
+        foreach (byte b in tag) h = (h ^ b) * 1099511628211UL;
+        h = (h ^ 1) * 1099511628211UL;
+        foreach (byte b in line) h = (h ^ b) * 1099511628211UL;
+        return h;
     }
 
     // full queue (disk stuck): the line is dropped and counted, and Drain writes the count once it catches up
-    static void Add(string line)
+    static void Add(string line) => Add(new FileLine(line, default, 0, ' ', "", ""));
+
+    static void Add(in FileLine line)
     {
         if (!_lines.TryAdd(line))
         {
@@ -172,6 +255,30 @@ internal static class AndroidFileLog
     // `logcat -v threadtime --pid=<ours>` (from this process's first line, then live) into the file, minus the lines
     // Write already put there. Lines look like "MM-DD HH:MM:SS.mmm  pid  tid L tag: message"; they go in as the file's
     // other lines, "<ISO time>  tid L tag: message [logcat]" (their own time, so they can sit a few ms out of order)
+    // whether Write already put this logcat line in the file (its EchoKey is waiting): _logcatLine's tag and text, read in
+    // place. Only the logcat thread calls it
+    static bool Echoed(ReadOnlySpan<byte> line)
+    {
+        int i = 0;
+        for (int field = 0; field < 4; field++) // date, time, pid, tid
+        {
+            while (i < line.Length && line[i] != ' ') i++;
+            while (i < line.Length && line[i] == ' ') i++;
+        }
+        i += 2; // the level and its space
+        if (i >= line.Length) return false;
+        int colon = line[i..].IndexOf(": "u8);
+        if (colon < 0) return false;
+        ulong key = EchoKey(line.Slice(i, colon).TrimEnd((byte)' '), line[(i + colon + 2)..]);
+        lock (_echo)
+        {
+            if (!_echo.TryGetValue(key, out int n)) return false;
+            if (n <= 1) _echo.Remove(key);
+            else _echo[key] = n - 1;
+            return true;
+        }
+    }
+
     static void CopyLogcat()
     {
         try
@@ -186,29 +293,39 @@ internal static class AndroidFileLog
             {
                 return;
             }
-            string? line;
-            while ((line = p.StandardOutput.ReadLine()) != null)
+            // read as bytes, a line at a time in one kept buffer: nearly every line is an echo, found without a string
+            Stream logcat = p.StandardOutput.BaseStream;
+            var buffer = new byte[65536];
+            int have = 0, read;
+            while ((read = logcat.Read(buffer, have, buffer.Length - have)) > 0)
             {
-                System.Text.RegularExpressions.Match m = _logcatLine.Match(line);
-                if (!m.Success)
+                have += read;
+                int start = 0, nl;
+                while ((nl = buffer.AsSpan(start, have - start).IndexOf((byte)'\n')) >= 0)
                 {
-                    continue; // ("--------- beginning of main" and the like)
+                    CopyLine(buffer.AsSpan(start, nl));
+                    start += nl + 1;
                 }
-                string tag = m.Groups[6].Value, text = m.Groups[7].Value, key = EchoKey(tag, text);
-                if (_echo.TryGetValue(key, out int n))
-                {
-                    if (n <= 1) _echo.TryRemove(key, out _);
-                    else _echo[key] = n - 1;
-                    continue;
-                }
-                Add(LogFormat.Line(LogcatStamp(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value), m.Groups[4].Value,
-                    m.Groups[5].Value[0], tag, text + " [logcat]"));
+                if (start == 0 && have == buffer.Length) start = have; // (a line longer than the buffer: left out)
+                buffer.AsSpan(start, have - start).CopyTo(buffer);
+                have -= start;
             }
         }
         catch (Exception ex)
         {
             AndroidLog.Warn("MPHLog", "logcat copy stopped: " + ex.Message);
         }
+    }
+
+    static void CopyLine(ReadOnlySpan<byte> bytes)
+    {
+        if (Echoed(bytes)) return;
+        string line = Encoding.UTF8.GetString(bytes).TrimEnd('\r');
+        System.Text.RegularExpressions.Match m = _logcatLine.Match(line);
+        if (!m.Success) return; // ("--------- beginning of main" and the like)
+        string tag = m.Groups[6].Value, text = m.Groups[7].Value;
+        Add(LogFormat.Line(LogcatStamp(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value), m.Groups[4].Value,
+            m.Groups[5].Value[0], tag, text + " [logcat]"));
     }
 
     // a logcat line's "MM-DD HH:MM:SS.mmm" as LogFormat's ISO time (logcat has no year: this one, or last year's for a
@@ -251,14 +368,7 @@ internal static class AndroidFileLog
             foreach (Android.App.ApplicationExitInfo e in exits)
             {
                 int reason = (int)e.Reason;
-                string name = reason switch
-                {
-                    1 => "exited itself", 2 => "killed by a signal", 3 => "low memory kill", 4 => "crash (Java/.NET)",
-                    5 => "native crash", 6 => "ANR (not responding)", 7 => "start-up failed", 8 => "permission changed",
-                    9 => "too much resource use", 10 => "user requested", 11 => "user stopped (swiped/force stop)",
-                    12 => "a dependency died", 13 => "other", 14 => "frozen", 15 => "package state changed",
-                    16 => "app updated", _ => "reason " + reason,
-                };
+                string name = ExitReasonName(reason);
                 Add(LogFormat.Line(LogFormat.Stamp(), "", 'I', "MPHExit", $"{LogFormat.Stamp(DateTimeOffset.FromUnixTimeMilliseconds(e.Timestamp).ToLocalTime())} "
                     + $"{e.ProcessName} pid {e.Pid}: {name}, status {e.Status}, importance {e.Importance}, pss {e.Pss / 1024} MB, rss {e.Rss / 1024} MB"
                     + (string.IsNullOrEmpty(e.Description) ? "" : ", " + e.Description)));
@@ -287,13 +397,31 @@ internal static class AndroidFileLog
         }
     }
 
-    static string EchoKey(string tag, string line) => tag + "\u0001" + line;
-
-    // how a line goes to logcat: a tagged one ("MPHPlay[weapon,omega]", LogFormat) under its area, its tags first in the text
-    public static (string Tag, string Message) ForLogcat(string tag, string message)
+    // ApplicationExitInfo.REASON_* in words (MPHExit lines, CrashLog.ReportLastExit)
+    internal static string ExitReasonName(int reason) => reason switch
     {
-        string area = LogFormat.Area(tag);
-        return area.Length == tag.Length ? (tag, message) : (area, tag[area.Length..] + " " + message);
+        1 => "exited itself", 2 => "killed by a signal", 3 => "low memory kill", 4 => "crash (Java/.NET)",
+        5 => "native crash", 6 => "ANR (not responding)", 7 => "start-up failed", 8 => "permission changed",
+        9 => "too much resource use", 10 => "user requested", 11 => "user stopped (swiped/force stop)",
+        12 => "a dependency died", 13 => "other", 14 => "frozen", 15 => "package state changed",
+        16 => "app updated", _ => "reason " + reason,
+    };
+
+    // a log file's first characters (its title line: the run id and start), or null
+    internal static string? ReadHead(string? path, int maxChars)
+    {
+        if (path == null || !File.Exists(path)) return null;
+        try
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), Encoding.UTF8);
+            var buf = new char[maxChars];
+            int n = reader.ReadBlock(buf, 0, maxChars);
+            return new string(buf, 0, n);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     static void Drain(StreamWriter file)
@@ -301,7 +429,7 @@ internal static class AndroidFileLog
         long bytes = 0;
         try
         {
-            foreach (string line in _lines.GetConsumingEnumerable())
+            foreach (FileLine line in _lines.GetConsumingEnumerable())
             {
                 if (bytes > MaxBytes)
                 {
@@ -312,8 +440,15 @@ internal static class AndroidFileLog
                 {
                     file.WriteLine(LogFormat.Line(LogFormat.Stamp(), "", 'W', "MPHLog", $"{dropped} lines dropped here (the log queue was full)"));
                 }
-                file.WriteLine(line);
-                bytes += line.Length + 1;
+                if (line.Text is string text)
+                {
+                    file.WriteLine(text);
+                    bytes += text.Length + 1;
+                }
+                else
+                {
+                    bytes += LogFormat.WriteLine(file, line.Time, line.Tid, line.Level, line.Tag, line.Message) + 1;
+                }
                 if (bytes > MaxBytes)
                 {
                     file.WriteLine(LogFormat.Line(LogFormat.Stamp(), "", 'W', "MPHLog", $"log file full ({MaxBytes >> 20} MB), the rest of this run is in logcat only"));
@@ -392,8 +527,6 @@ internal static class AndroidFileLog
             _line.Clear();
             string tag = LogFormat.ConsoleTag(text); // (network lines get [net])
             AndroidFileLog.Write(AppLog.Level.Info, tag, text);
-            (tag, text) = AndroidFileLog.ForLogcat(tag, text);
-            AndroidLog.Info(tag, text);
         }
     }
 }

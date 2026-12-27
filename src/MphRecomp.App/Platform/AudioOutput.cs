@@ -43,6 +43,9 @@ public interface IPcmTrack
     long PlaybackHeadPosition { get; }
     // 0..1 gain on the whole track
     void SetVolume(float gain);
+    // hold up to this many frames ahead of the speaker instead of the usual few (0: back to them), so the sound outlasts a
+    // stop of the thread that fills it; returns how many more frames now fit (0: this track's size doesn't change)
+    int HoldAhead(int frames) => 0;
     // for the log: what the platform actually gave (Android: the performance mode)
     string Describe();
 }

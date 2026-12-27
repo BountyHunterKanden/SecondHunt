@@ -31,7 +31,7 @@ namespace MphRead
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = args.Skip(1).Select(x => x.Split('=', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            var uri = ToolServer.Of(a);
             Console.WriteLine($"chattest: {uri}");
             if (a.ContainsKey("server")) RecompMenus.OnlineServerOverride = uri.ToString(); // (the menus too, not just the PC joiner)
             string? fail = null;

@@ -84,7 +84,7 @@ public class MainActivity : Activity
         {
             AppNav.ReturnToGame = false;
             AppNav.ReturnedFromGame = true;
-            StartActivity(new Intent(this, typeof(GameActivity)).AddFlags(ActivityFlags.ReorderToFront));
+            StartActivity(new Intent(this, typeof(GameActivity)).AddFlags(ActivityFlags.ReorderToFront | ActivityFlags.NoAnimation));
             Finish();
             return;
         }
@@ -123,7 +123,7 @@ public class MainActivity : Activity
         {
             AppNav.ReturnToGame = false;
             AppNav.ReturnedFromGame = true;
-            StartActivity(new Intent(this, typeof(GameActivity)).AddFlags(ActivityFlags.ReorderToFront));
+            StartActivity(new Intent(this, typeof(GameActivity)).AddFlags(ActivityFlags.ReorderToFront | ActivityFlags.NoAnimation));
             Finish();
         }
     }

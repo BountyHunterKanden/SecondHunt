@@ -13,7 +13,7 @@ namespace SecondHunt.Desktop;
 //   In the game: MphRead's own PC controls (KeyboardMouseInput: WASD, mouse aim, left click fire, right click zoom / scan, Space
 //     jump, C morph, Q bomb / scan, E scan visor, wheel / middle click / 1-9 weapons), Tab the pause menu (MphRead's
 //     pause key), Esc as Android's Back (the pause menu, or back out of a menu), M the map (the controller's Select),
-//     F3 the status line (L3). The mouse is captured while playing and free over the game's own screens.
+//     F3 the status line, F4 a replay's free cam (CampaignRenderer.PcKeys.cs: their own calls, not L3 / R3). The mouse is captured while playing and free over the game's own screens.
 //   In the game's screens and menus: arrows / WASD move, Enter / Space choose (A), Backspace back (B), Q / E page (L / R),
 //     X / Y, the mouse clicks (the DS touch screen). On the name keyboard and the address keypad the keys type (Backspace
 //     deletes, Enter is ENTER / OK, Esc backs out; the arrows still move over the on-screen keys).
@@ -30,7 +30,7 @@ internal sealed class DesktopInput
     bool _captured;
     // where the grabbed cursor last was (GLFW's own unbounded position while captured). Mouse aim is each move from here,
     // not OpenTK's e.Delta: that is from the last move the window saw, and a cursor that left the window (another monitor,
-    // the taskbar) before the grab made the first move after it one big jump (owner 11-27 [20691a0e]: right after a LAN
+    // the taskbar) before the grab made the first move after it one big jump (owner 11-27: right after a LAN
     // match started the view shot up to the sky)
     OpenTK.Mathematics.Vector2 _aimFrom;
     // the gamepad's previous buttons / pushes, for presses and once-per-push moves
@@ -38,7 +38,7 @@ internal sealed class DesktopInput
     int _hatX, _hatY, _stickX, _stickY;
     float _menuRy; // the right stick's up / down in the menus: scrolls settings and CONTROLS (FrontendSession.ScrollStick)
     float _prevL2, _prevR2; // the triggers (0..1) last poll, for the control customizer's capture
-    int _wheelFrames; // mouse wheel in the map: L1 / R1 held a few frames
+    int _wheelFrames; // the mouse wheel on the map: its zoom held a few frames (CampaignRenderer.MapWheel)
 
     public DesktopInput(DesktopApp app, NativeWindow window)
     {
@@ -77,6 +77,7 @@ internal sealed class DesktopInput
     void Release()
     {
         _app.Game?.Pad.Clear();
+        _app.Game?.ReleaseScreenKeys(); // (the keyboard's own keys on the game's screens, CampaignRenderer.PcKeys.cs)
         SetCapture(false);
     }
 
@@ -104,16 +105,36 @@ internal sealed class DesktopInput
         CampaignRenderer? game = _app.Game;
         // a dialog frees it for its buttons; a test run grabs only once the owner clicks into it (owner 2026-11-20: test
         // windows must never take focus, but "i cant control the open windows")
-        SetCapture(game != null && game.InGameplay && !game.DialogUp && _w.IsFocused && (!_app.Background || _clickedIn));
+        bool grab = game != null && game.InGameplay && !game.DialogUp && _w.IsFocused && (!_app.Background || _clickedIn);
+        // a replay leaves the pointer free for its bar; in free cam the right mouse button held grabs it to look around
+        // (owner 2026-12-10: "i want mouse movement made available for replays"; MatchReplay.cs FlyFreeCam)
+        if (game is { ReplayPlaying: true }) grab &= game.ReplayFreeCamFlying && !game.PhotoOpen && _w.MouseState.IsButtonDown(MouseButton.Right);
+        SetCapture(grab);
         DesktopApp.Step = "gamepads";
         PollGamepad();
         DesktopApp.Step = "input";
-        if (game != null && _wheelFrames > 0 && --_wheelFrames == 0)
-        {
-            game.Pad.Set(PadButton.L1, false);
-            game.Pad.Set(PadButton.R1, false);
-        }
+        if (game != null && _wheelFrames > 0 && --_wheelFrames == 0) game.MapWheel(0);
         if (game != null) game.PhotoKeys(game.PhotoOpen ? (_w.IsFocused ? PhotoHeld() : 0) | _scriptPhoto : CampaignRenderer.PhotoHold.None);
+        if (game is { ReplayPlaying: true })
+        {
+            game.ReplayFreeCamKeys((_w.IsFocused && !game.PauseMenuOpen && !game.ChatLineOpen && !game.PhotoOpen ? FreeCamHeld() : 0) | _scriptFreeCam);
+        }
+    }
+
+    // a replay's free cam (MatchReplay.cs FlyFreeCam): W A S D move, R / F up / down, Shift faster. None of these is a
+    // replay bar key (CampaignRenderer.ScreenKey, read by MatchReplay); they do nothing in the other cameras.
+    CampaignRenderer.FreeCamHold FreeCamHeld()
+    {
+        var k = _w.KeyboardState;
+        var h = CampaignRenderer.FreeCamHold.None;
+        if (k.IsKeyDown(Keys.W)) h |= CampaignRenderer.FreeCamHold.Forward;
+        if (k.IsKeyDown(Keys.S)) h |= CampaignRenderer.FreeCamHold.Back;
+        if (k.IsKeyDown(Keys.A)) h |= CampaignRenderer.FreeCamHold.Left;
+        if (k.IsKeyDown(Keys.D)) h |= CampaignRenderer.FreeCamHold.Right;
+        if (k.IsKeyDown(Keys.R)) h |= CampaignRenderer.FreeCamHold.Up;
+        if (k.IsKeyDown(Keys.F)) h |= CampaignRenderer.FreeCamHold.Down;
+        if (k.IsKeyDown(Keys.LeftShift) || k.IsKeyDown(Keys.RightShift)) h |= CampaignRenderer.FreeCamHold.Fast;
+        return h;
     }
 
     // photo mode's held keys (CampaignRenderer.PhotoMode.cs): WASD move, Space / Ctrl or C up / down, Q / E roll, Shift fast,
@@ -147,6 +168,9 @@ internal sealed class DesktopInput
     int _scriptFire; // "fire": the game's left click held this many more frames (a replay test's "press FIRE to begin")
     // "photo:open" opens photo mode; "photo:Forward+RollLeft" holds those PhotoHold keys until "photo:none" (photo tests)
     CampaignRenderer.PhotoHold _scriptPhoto;
+    // "freecam:Forward+Up" holds those replay free cam keys until "freecam:none"; "freecamlook:<dx>;<dy>" is a grabbed
+    // mouse move of that many pixels (free cam tests)
+    CampaignRenderer.FreeCamHold _scriptFreeCam;
 
     public void SetScript(string spec)
     {
@@ -188,6 +212,22 @@ internal sealed class DesktopInput
                         if (Enum.TryParse(name, ignoreCase: true, out CampaignRenderer.PhotoHold h)) _scriptPhoto |= h;
                 }
             }
+            else if (action.StartsWith("freecamlook:", StringComparison.Ordinal))
+            {
+                string[] xy = action[12..].Split(';');
+                _app.Game?.ReplayFreeCamLook(float.Parse(xy[0], System.Globalization.CultureInfo.InvariantCulture),
+                    float.Parse(xy[1], System.Globalization.CultureInfo.InvariantCulture));
+            }
+            else if (action.StartsWith("freecam:", StringComparison.Ordinal))
+            {
+                _scriptFreeCam = CampaignRenderer.FreeCamHold.None;
+                foreach (string name in action[8..].Split('+'))
+                    if (Enum.TryParse(name, ignoreCase: true, out CampaignRenderer.FreeCamHold h)) _scriptFreeCam |= h;
+            }
+            else if (action.StartsWith("drop:", StringComparison.Ordinal))
+            {
+                _app.DroppedReplays(new[] { action[5..] }); // a file dropped on the window (replay import tests)
+            }
             else if (action == "fire")
             {
                 _scriptFire = 3;
@@ -210,6 +250,8 @@ internal sealed class DesktopInput
         if (_app.TopScreen is FrontendRenderer front && front.Typing) front.Post(s => s.TypeChar(c)); // the name keyboard / keypad
         else if (_app.TopScreen is FrontendRenderer rules && c is >= '0' and <= '9') rules.Post(s => s.TypeChar(c)); // a digit on a rules page: its value keypad
         else if (_app.TopScreen is PageScreen page) page.Text(c);
+        else if (_app.TopScreen is CampaignRenderer paused && paused.PauseMenuOpen && paused.PauseMenu?.Typing == true)
+            paused.PauseMenuInput(p => p.TypeChar(c)); // the pause's name keyboard / the map report's note
         else if (_app.TopScreen is CampaignRenderer game && game.ChatLineOpen) game.ChatLineChar(c); // MatchChat.cs
         else if (_app.TopScreen is MapEditorScreen editor && editor.Typing != null) editor.TypeChar(c); // MAP SETTINGS name / author
     }
@@ -263,6 +305,8 @@ internal sealed class DesktopInput
 
     void OnKeyDown(KeyboardKeyEventArgs e)
     {
+        if (e.Key is Keys.Enter or Keys.KeyPadEnter or Keys.Space) MenuHold.Key(true); // (HUD editor DRAW: held A draws)
+        if (e.Key is Keys.Q or Keys.PageUp or Keys.E or Keys.PageDown) MenuHold.ShoulderKey(e.Key is Keys.E or Keys.PageDown, true, keyboard: true); // (DRAW: shape width / height)
         // the customizer waits: a key is the answer (the keyboard & mouse page), Esc keeps the buttons as they are
         if (CaptureDevice() is string device)
         {
@@ -281,7 +325,7 @@ internal sealed class DesktopInput
         switch (_app.TopScreen)
         {
         case FrontendRenderer front:
-            if (front.Typing && TypingKey(front, e)) break;
+            if (front.Typing && TypingKey(e, back => front.Post(s => s.TypeKey(back)), () => front.Post(s => s.Press(MenuKeys.B)))) break;
             if (!e.IsRepeat) LobbyTalk(front, true, e.Key.ToString(), true);
             if (e.Key == Keys.Escape)
             {
@@ -317,6 +361,8 @@ internal sealed class DesktopInput
 
     void OnKeyUp(KeyboardKeyEventArgs e)
     {
+        if (e.Key is Keys.Enter or Keys.KeyPadEnter or Keys.Space) MenuHold.Key(false);
+        if (e.Key is Keys.Q or Keys.PageUp or Keys.E or Keys.PageDown) MenuHold.ShoulderKey(e.Key is Keys.E or Keys.PageDown, false, keyboard: true);
         // a key let go while the customizer waits: the capture commits once every pressed key is up (combos)
         if (CaptureDevice() == "keys")
         {
@@ -326,10 +372,8 @@ internal sealed class DesktopInput
         if (_app.TopScreen is FrontendRenderer front) LobbyTalk(front, true, e.Key.ToString(), false);
         if (_app.TopScreen is CampaignRenderer game)
         {
-            if (e.Key == Keys.F3) game.Pad.Set(PadButton.ThumbL, false);
-            if (e.Key == Keys.F4) game.Pad.Set(PadButton.ThumbR, false);
-            if (PadKey(e.Key) is PadButton b) game.Pad.Set(b, false);
-            if (ReplayKey(game, e.Key) is PadButton rb) game.Pad.Set(rb, false);
+            if (e.Key == Keys.F3) game.StatusLineKey(false); // (CampaignRenderer.PcKeys.cs)
+            game.ScreenKey(e.Key, false); // (always: a key let go anywhere is let go)
         }
     }
 
@@ -343,40 +387,29 @@ internal sealed class DesktopInput
         }
     });
 
-    // a replay's bar (MatchReplay.cs) from the keyboard: Enter A (press the picked button), Space X (pause / play),
-    // Q / E L1 / R1 (10 s back / forward), Z / C L2 / R2 (slower / faster), Y the camera, H B (hide the bar and HUD), M Select (CLIP);
-    // the arrows are the D-pad
-    static PadButton? ReplayKey(CampaignRenderer game, Keys key) => !game.ReplayPlaying ? null : key switch
-    {
-        Keys.Enter or Keys.KeyPadEnter => PadButton.A,
-        Keys.Space => PadButton.X,
-        Keys.Q => PadButton.L1,
-        Keys.E => PadButton.R1,
-        Keys.Z => PadButton.L2,
-        Keys.C => PadButton.R2,
-        Keys.Y => PadButton.Y,
-        Keys.H => PadButton.B,
-        Keys.M => PadButton.Select, // CLIP / SAVE CLIP (replay clipping, SecondHunt issue 18)
-        _ => null,
-    };
+    // a replay's bar (MatchReplay.cs) reads the keyboard's own keys beside its buttons (CampaignRenderer.ScreenKey): Enter
+    // presses the picked button, Space pause / play, Q / E 10 s back / forward, Z / C slower / faster, Y the camera, H hides
+    // the bar and HUD, M CLIP, the arrows move along the bar. They no longer stand in for the controller's buttons (owner
+    // 2026-12-18: keys never fake a controller)
 
     // the name keyboard / address keypad up (FrontendSession.Typing): characters come through TextInput (TypeChar), so
     // the letter keys don't move the focus or press X / Y / L / R; Backspace deletes (repeating), Enter is ENTER / OK, Esc
     // backs out (B: CANCEL); the arrows still move over the on-screen keys. True when the key was taken here.
-    static bool TypingKey(FrontendRenderer front, KeyboardKeyEventArgs e)
+    // (the pause's too: PauseOverlay.Typing)
+    static bool TypingKey(KeyboardKeyEventArgs e, Action<bool> typeKey, Action back)
     {
         switch (e.Key)
         {
         case Keys.Up or Keys.Down or Keys.Left or Keys.Right:
             return false;
         case Keys.Backspace:
-            front.Post(s => s.TypeKey(backspace: true));
+            typeKey(true);
             return true;
         case Keys.Enter or Keys.KeyPadEnter:
-            if (!e.IsRepeat) front.Post(s => s.TypeKey(backspace: false));
+            if (!e.IsRepeat) typeKey(false);
             return true;
         case Keys.Escape:
-            if (!e.IsRepeat) front.Post(s => s.Press(MenuKeys.B));
+            if (!e.IsRepeat) back();
             return true;
         default:
             return true; // (typed: TextInput)
@@ -410,29 +443,9 @@ internal sealed class DesktopInput
         if (key != MenuKeys.None) press(key);
     }
 
-    // the keys that stand in for controller buttons on the game's own screens (the map, the ship, a cutscene): the
-    // arrows are the D-pad everywhere; the rest only off the game itself, where MphRead's controls don't apply
-    PadButton? PadKey(Keys key)
-    {
-        switch (key)
-        {
-        case Keys.Up: return PadButton.DpadUp;
-        case Keys.Down: return PadButton.DpadDown;
-        case Keys.Left: return PadButton.DpadLeft;
-        case Keys.Right: return PadButton.DpadRight;
-        }
-        if (_app.Game is { InGameplay: true }) return null;
-        return key switch
-        {
-            Keys.Enter or Keys.KeyPadEnter or Keys.Space => PadButton.A,
-            Keys.Backspace => PadButton.B,
-            Keys.X => PadButton.X,
-            Keys.Y => PadButton.Y,
-            Keys.Q => PadButton.L1,
-            Keys.E => PadButton.R1,
-            _ => null,
-        };
-    }
+
+    // can the map key open or close the map now (a replay: M is CLIP, MatchReplay reads it)
+    static bool MapKeys(CampaignRenderer game) => !game.PauseMenuOpen && !game.ReplayPlaying;
 
     void GameKeyDown(CampaignRenderer game, KeyboardKeyEventArgs e)
     {
@@ -481,35 +494,37 @@ internal sealed class DesktopInput
             return;
         }
         // Tab is the keyboard SCOREBOARD key since 2026-10-11 (KeyboardMouseInput); Esc opens the pause menu
-        if (e.Key == Keys.M && !game.PauseMenuOpen && !game.ReplayPlaying) // (a replay: M is CLIP, ReplayKey)
+        if (MapKeys(game) && KeyboardMouse.MapPress(e.Key, _w.KeyboardState.IsKeyDown, _w.MouseState.IsButtonDown))
         {
-            if (!e.IsRepeat) game.SelectPressed(); // the map (Select)
-            return;
+            if (!e.IsRepeat) game.SelectPressed(); // the map (M unless moved: CONTROLS > BUTTONS)
+            // (closing the map it does nothing else there; elsewhere a key that is also a screen's own, Space on a
+            // cutscene, still reaches it below)
+            if (game.MapOpen) return;
         }
         if (game.PauseMenuOpen)
         {
+            if (game.PauseMenu?.Typing == true && TypingKey(e, back => game.PauseMenuInput(p => p.TypeKey(back)), () => game.PauseMenuInput(p => p.Press(MenuKeys.B))))
+                return;
             MenuKey(e, key => game.PauseMenuInput(p => p.Press(key)), (dx, dy) => game.PauseMenuInput(p => p.Navigate(dx, dy)));
             return;
         }
+        // F3 / F4 call their own jobs, never the controller's L3 / R3 (owner 2026-12-18: F4 as R3 was push to talk, and
+        // Alt+F4 while talking closed a player's game): F3 the status line, F4 a replay's free cam or a solo run's
+        // camera, either one the PRIME map's report (CampaignRenderer.PcKeys.cs)
         if (e.Key == Keys.F3)
         {
-            game.Pad.Set(PadButton.ThumbL, true); // the status line cycles on the release (as L3)
+            if (!e.IsRepeat) game.StatusLineKey(true);
             return;
         }
         if (e.Key == Keys.F4)
         {
-            game.Pad.Set(PadButton.ThumbR, true); // R3: a replay's free cam toggle (MatchReplay.cs; no desktop R3 key otherwise)
+            if (!e.IsRepeat) game.CameraKey();
             return;
         }
-        if (ReplayKey(game, e.Key) is PadButton rb)
-        {
-            game.Pad.Set(rb, true);
-            return;
-        }
-        if (PadKey(e.Key) is PadButton b)
-        {
-            game.Pad.Set(b, true);
-        }
+        // the game's own screens (the map, the ship pages, a cutscene, a replay's bar, the dev pause) and, in play, the dev
+        // placers read the keyboard's own held keys, beside their controller buttons (CampaignRenderer.PcKeys.cs); in play
+        // the arrows are keyboard binds of their own (KeyboardMouseInput.FixedArrow)
+        game.ScreenKey(e.Key, true);
     }
 
     // ---- mouse ----
@@ -540,6 +555,11 @@ internal sealed class DesktopInput
                 else if (e.Button == MouseButton.Right) game.PhotoKeyPress(CampaignRenderer.PhotoPress.Back);
                 break;
             }
+            if (MapKeys(game) && KeyboardMouse.MapPress(e.Button, _w.KeyboardState.IsKeyDown, _w.MouseState.IsButtonDown))
+            {
+                game.SelectPressed(); // the map on a mouse button
+                if (game.MapOpen) break;
+            }
             if (_captured) break; // playing: KeyboardMouseInput reads the buttons
             if (game.DialogUp && !game.PauseMenuOpen && !game.MapOpen && !game.ShipMenuOpen)
             {
@@ -561,7 +581,7 @@ internal sealed class DesktopInput
                 // the save prompt's YES / NO, game over's rows: a click on one chooses it
                 if (_app.PanelLineAt(x, y) is { } hit) game.ShipPanelTap(hit.Text, hit.Line);
             }
-            else if (!game.InGameplay) game.Pad.Set(PadButton.A, true); // a cutscene or a ship page: a click is A (skips, next)
+            else if (!game.InGameplay) game.ScreenClick(true); // a cutscene or a ship page: a click is their OK (skips, next)
             // (in gameplay and not yet grabbed this is the click that brought the window back: not a jump)
             break;
         case PageScreen page:
@@ -585,10 +605,10 @@ internal sealed class DesktopInput
             return;
         }
         if (_app.TopScreen is not CampaignRenderer game || e.Button != MouseButton.Left) return;
-        // (a click's A is let go even when the mouse was grabbed since it went down, or A stays held and Jump never fires again)
+        // (a click is let go even when the mouse was grabbed since it went down, or it stays held on the next ship page)
         if (_captured)
         {
-            game.Pad.Set(PadButton.A, false);
+            game.ScreenClick(false);
             return;
         }
         float x = _w.MouseState.X, y = _w.MouseState.Y;
@@ -596,7 +616,7 @@ internal sealed class DesktopInput
         else if (game.MapOpen) game.MapTouch(x, y, 2);
         else if (game.ShipMenuOpen) game.ShipTouch(x, y, 2);
         else if (game.ReplayPlaying) game.ReplayTouch(x, y, 2);
-        game.Pad.Set(PadButton.A, false);
+        game.ScreenClick(false);
     }
 
     void OnMouseMove(MouseMoveEventArgs e)
@@ -615,7 +635,8 @@ internal sealed class DesktopInput
                 {
                     Log.Info("MPHDesktop", $"mouse: a {e.DeltaX:0},{e.DeltaY:0} px jump from before the grab left out (aim moved {d.X:0},{d.Y:0})");
                 }
-                game.Pad.AddAim(d.X, d.Y); // MphRead's mouse units: one per pixel
+                if (game.ReplayPlaying) game.ReplayFreeCamLook(d.X, d.Y); // (grabbed in a replay only for the free cam's look)
+                else game.Pad.AddAim(d.X, d.Y); // MphRead's mouse units: one per pixel
             }
             else if (_w.MouseState.IsButtonDown(MouseButton.Left))
             {
@@ -648,9 +669,10 @@ internal sealed class DesktopInput
             {
                 game.PhotoWheel(e.OffsetY); // photo mode's zoom
             }
-            else if (_captured)
+            else if (_captured && !game.ReplayPlaying)
             {
                 KeyboardMouse.AddScroll(e.OffsetY); // MphRead: wheel up / down = previous / next weapon
+                if (e.OffsetY != 0 && !game.PauseMenuOpen && KeyboardMouse.MapPressWheel(e.OffsetY > 0)) game.SelectPressed(); // (opens it; on the map the wheel zooms)
             }
             else if (game.PauseMenuOpen)
             {
@@ -658,8 +680,8 @@ internal sealed class DesktopInput
             }
             else if (game.MapOpen)
             {
-                // the map zooms with L / R (L2 / R2)
-                game.Pad.Set(e.OffsetY > 0 ? PadButton.L1 : PadButton.R1, true);
+                // the map zooms with the wheel (CampaignRenderer.MapWheel: up as L, down as R, its own call)
+                game.MapWheel(e.OffsetY > 0 ? -1 : 1);
                 _wheelFrames = 4;
             }
             break;
@@ -770,6 +792,8 @@ internal sealed class DesktopInput
     {
         if (!ReadGamepad()) return;
         bool[] now = _now;
+        MenuHold.Pad(now[(int)GamepadButton.A]); // (HUD editor DRAW: held A draws)
+        MenuHold.Shoulders(now[(int)GamepadButton.LeftBumper], now[(int)GamepadButton.RightBumper]); // (and L / R held: shape width / height)
         bool Btn(GamepadButton b) => now[(int)b];
         float Axis(GamepadAxis a) => _axes[(int)a];
         bool Pressed(GamepadButton b) => now[(int)b] && !_padPrev[(int)b];
@@ -778,6 +802,7 @@ internal sealed class DesktopInput
         int hx = (Btn(GamepadButton.DPadRight) ? 1 : 0) - (Btn(GamepadButton.DPadLeft) ? 1 : 0);
         int hy = (Btn(GamepadButton.DPadDown) ? 1 : 0) - (Btn(GamepadButton.DPadUp) ? 1 : 0); // +1 = down
         int sx = Step(lx, 0.6f), sy = Step(ly, 0.6f);
+        MenuHold.Dir(hx != 0 ? hx : sx, -(hy != 0 ? hy : sy)); // (HUD editor DRAW: a held direction repeats the cursor)
         if (CaptureDevice() is string device)
         {
             // the customizer waits: on the controller page every press (a trigger past half way; Back = Select, a

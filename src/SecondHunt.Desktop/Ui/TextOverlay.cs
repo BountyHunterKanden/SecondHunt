@@ -40,7 +40,8 @@ internal sealed class TextOverlay
 
     // area: x, y, width, height of the region to place it in (window pixels); s: the window's scale against 720p;
     // maxWidth (a note): wider lines wrap at their gaps so the picture stays that narrow (0 = as wide as its lines)
-    public void Draw(OverlayDrawer drawer, float x, float y, int width, int height, float s, bool center, float maxWidth = 0)
+    public void Draw(OverlayDrawer drawer, float x, float y, int width, int height, float s, bool center, float maxWidth = 0,
+        bool right = false, bool bottom = false)
     {
         string text;
         int version;
@@ -66,11 +67,29 @@ internal sealed class TextOverlay
             up = (tex, stamp);
         }
         float w = _image.Width, h = _image.Height;
-        float px = center ? x + (width - x - w) / 2 : x, py = center ? (height - h) / 2 : y;
-        if (!center) py = Math.Min(py, height - h - 8 * s); // a taller (several-line) note grows upwards, never off the window
+        float px = center ? x + (width - x - w) / 2 : right ? x - w : x, py = center ? (height - h) / 2 : bottom ? y - h : y;
+        if (!center && !bottom) py = Math.Min(py, height - h - 8 * s); // a taller (several-line) note grows upwards, never off the window
         drawer.Draw(up.Texture, px, py, w, h, width, height);
         _drawn = (px, py, w, h, s);
     }
+
+    // a line in a corner of the window (FPS COUNTER). box: the opacity in percent of a dark box behind it, 0 = none;
+    // up: how far above the bottom edge it stays
+    public void DrawCorner(OverlayDrawer drawer, int width, int height, float s, bool right, bool bottom, int box, float up = 0)
+    {
+        lock (_gate)
+        {
+            if (_boxPct != box) _version++;
+            _boxPct = box;
+        }
+        // (the box keeps clear of the window's edges; without one the text's own margins do that)
+        float gap = box > 0 ? 8 * s : 0;
+        Draw(drawer, right ? width - gap : gap, bottom ? height - gap - up : gap, width, height, s, center: false, right: right, bottom: bottom);
+        CornerHeight = box > 0 ? gap + _drawn.H : _drawn.H - (int)(12 * s) * 2;
+    }
+
+    int _boxPct;
+    public float CornerHeight { get; private set; } // what a line under it at the top left leaves free
 
     (float X, float Y, float W, float H, float S) _drawn; // where the last Draw put the picture (window pixels)
 
@@ -100,6 +119,8 @@ internal sealed class TextOverlay
                 (int)(36 * s), (int)(27 * s), shadow: false);
         }
         using var small = new Font("Segoe UI", 16 * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        if (_boxPct > 0)
+            return Gdi.Text(text, small, Color.White, Color.FromArgb(_boxPct * 255 / 100, 0, 0, 0), (int)(10 * s), (int)(5 * s), shadow: true);
         if (maxWidth > 0) _shown = text = Wrap(text, small, maxWidth - (int)(18 * s) * 2 - 8);
         return Gdi.Text(text, small, Color.White, null, (int)(18 * s), (int)(12 * s), shadow: true);
     }

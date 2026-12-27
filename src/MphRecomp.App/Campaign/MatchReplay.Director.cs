@@ -147,6 +147,9 @@ internal sealed partial class CampaignRenderer
         ResetFreeCamTouch();
         if (_replayCam == ReplayCamKind.Free && _host != null && was != ReplayCamKind.Director) EnterFreeCamSound(_host.Scene);
         if (_replayCam == ReplayCamKind.Free && was == ReplayCamKind.Director) FreeCamFromDirector();
+        // the PC's keys for it (FlyFreeCam; a player 12-08 couldn't find any: "the free cam is fixed in place")
+        if (_replayCam == ReplayCamKind.Free && KeyboardHints && !OperatingSystem.IsAndroid())
+            ClipNote("FREE CAM: W A S D MOVE, R AND F UP AND DOWN, SHIFT FASTER, HOLD THE RIGHT MOUSE BUTTON TO LOOK", 6000);
     }
 
     // free cam carries on from where the director's camera is (to place the next key from there)

@@ -2,7 +2,7 @@
   "Room": "PRIME MONITOR STATION",
   "RoomId": 1009,
   "Arena": "Monitor Station",
-  "Saved": "2026-12-04 22:39:54",
+  "Saved": "2026-12-27 01:16:15",
   "Pickups": [
     {
       "Item": "Imperialist",
@@ -203,29 +203,11 @@
       "RespawnSeconds": 10
     },
     {
-      "Item": "HealthSmall",
-      "Pos": [
-        119.059,
-        14.674,
-        177.266
-      ],
-      "RespawnSeconds": 15
-    },
-    {
       "Item": "HealthMedium",
       "Pos": [
         148.363,
         23.271,
         179.383
-      ],
-      "RespawnSeconds": 15
-    },
-    {
-      "Item": "UASmall",
-      "Pos": [
-        134.364,
-        25.031,
-        192.448
       ],
       "RespawnSeconds": 15
     },
@@ -253,6 +235,33 @@
         123.609,
         22.503,
         158.152
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "HealthSmall",
+      "Pos": [
+        118.606,
+        14.596,
+        178.025
+      ],
+      "RespawnSeconds": 15
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        134.435,
+        24.966,
+        189.268
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        132.956,
+        24.888,
+        189.627
       ],
       "RespawnSeconds": 10
     }

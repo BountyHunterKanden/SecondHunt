@@ -546,7 +546,7 @@ namespace MphRecomp.Frontend
                 ("single-card play", license),
                 ("multi-card play", "local play"),
                 ("nintendo wi-fi connection", "online play"),
-                ("allow up to 3 other players to download", "view your hunter license and your roster of friends and rivals."),
+                ("allow up to 3 other players to download", "view your hunter license and your roster of friends."),
                 ("hunt anyone in the world with nintendo wi-fi connection", "hunt anyone in the world online."),
             };
             foreach ((string rom, string ours) in texts)
@@ -967,13 +967,30 @@ namespace MphRecomp.Frontend
         // vanilla. The hold now ends where vanilla's does (page 17 at tap + 38 ticks); the exits still play in full
         private const int VanillaLoadingAt = 4;
         private int _intoExitTicks;
-        // A local match's START (no LAN, not online): its setup line (FrontendRequestKind.StartMatch's Arg) is known at the
-        // tap, so the app builds the match on a worker during the lead-in (App MatchPrebuild.cs); the request at the end of
-        // the fade sends the same line (the same settings: BuildMatch's RANDOM arena is picked once, at the tap). Null: the
-        // start failed, the build goes. LeadInFinish: the fade is over, StartMatch is next (the app waits for the worker)
-        public Action<string?>? LeadInSetup;
+        // A match's setup line (FrontendRequestKind.StartMatch's Arg) and settings are known when its lead-in begins, so the
+        // app builds the match on a worker meanwhile (App MatchPrebuild.cs); the request at the end of the fade sends the
+        // same line (a local match, a LAN host's: BuildMatch's RANDOM arena is picked once, at the tap; a LAN joiner's and an
+        // online match's: the host's START). Null: the start failed, the build goes. LeadInFinish: the fade is over,
+        // StartMatch is next (the app waits for the worker)
+        public Action<string?, MatchSettings?>? LeadInSetup;
         public Action? LeadInFinish;
-        private MatchSettings? _intoSettings;
+        private MatchSettings? _intoSettings; // the tap's (a local match, a LAN host's), and its net role
+        private string? _intoNet;
+
+        // the match a lead-in is about to lead into (BeginLeadIn, BeginIntoGame next): the app gets it ready. Its setup line
+        public string GetMatchReady(MenuEngine menu, MatchSettings settings, string? net)
+        {
+            // (a LAN or online match plays the session's own settings: the one thing its start works out in them, the
+            // palettes of a hunter on two seats, is worked out before the worker reads them, so they stay as they are here)
+            if (net != null) settings.AssignRecolors();
+            string line = MatchSetupText.Write(settings, net);
+            if (LeadInSetup == null) return line;
+            // (the lead-in's pages read now: nothing of MphRead while the worker builds)
+            menu.Preload(LoadingPage);
+            menu.Preload(IntoGamePage);
+            LeadInSetup(line, settings);
+            return line;
+        }
 
         private void BeginLeadIn(MenuEngine menu)
         {
@@ -1076,9 +1093,26 @@ namespace MphRecomp.Frontend
             }
         }
 
+        // a box for the page a GoTo is taking the menus to: entering a page closes any open box (FrontendSession.OnPageEntered),
+        // so one opened before or just after the GoTo was gone the moment the page came in (owner 2026-12-15, a LAN join's
+        // refusal: "the popup goes away really fast"); it opens once the page is in
+        private string? _informAfterGoTo;
+
+        private void GoToThenInform(MenuEngine menu, int page, string text)
+        {
+            _informAfterGoTo = text;
+            menu.GoTo(page);
+        }
+
         public void Tick(MenuEngine menu)
         {
             while (_licensePosted.TryDequeue(out Action? posted)) posted();
+            if (_informAfterGoTo != null && menu.PendingPage == -1 && menu.Page != null)
+            {
+                string text = _informAfterGoTo;
+                _informAfterGoTo = null;
+                Popup?.Inform(text);
+            }
             EnterNext(menu);
             ResultsTick(menu);
             LanTick(menu);
@@ -1722,7 +1756,9 @@ namespace MphRecomp.Frontend
             _addBot = FindItem(p, it => Calls(it).Contains(173));
             _addBotIcon = FindItem(p, it => HasWidget(_file!, it, "adbot"));
             _addBotText = FindItem(p, it => it.IsText && _strings![it.States[0].Text!.StringId] == "add bot");
-            _hint = FindItem(p, it => it.IsText && _strings![it.States[0].Text!.StringId].StartsWith("you can wait for more", StringComparison.Ordinal));
+            // (or the text HostHint put there on an earlier visit)
+            _hint = FindItem(p, it => it.IsText && _strings![it.States[0].Text!.StringId] is string hint
+                && (hint.StartsWith("you can wait for more", StringComparison.Ordinal) || _hintShown != null && hint == _hintShown));
             _illegal = FindItem(p, it => it.IsText && _strings![it.States[0].Text!.StringId] == "illegal teams");
             _start = new[]
             {
@@ -1750,8 +1786,25 @@ namespace MphRecomp.Frontend
             return _setup.Seats.Where(s => s.Used).Select(s => s.Team).Distinct().Count() >= 2;
         }
 
-        // the lobby's teams: four (0 orange, 1 green, 2 blue, 3 purple), Capture two (its arenas' two bases)
-        private static int LobbyTeams => MatchSettings.TeamsFor(CurrentMode.Solo == GameMode.Capture ? GameMode.Capture : GameMode.BattleTeams);
+        // the lobby's teams: four (0 orange, 1 green, 2 blue, 3 pink); Capture any two of them (its arenas' two bases; owner
+        // 2026-12-23), the used seats' in seat order
+        private static bool CapturePicked => CurrentMode.Solo == GameMode.Capture;
+        private static int[] LobbySeatTeams() => _setup.Seats.Where(s => s.Used).Select(s => s.Team).ToArray();
+        internal static string LobbyTeamsText => string.Join(",", LobbySeatTeams()); // (-mpmenu lobby)
+        internal static string LobbySeatsText => string.Join(",", _setup.Seats.Select(s => s.Used ? s.Hunter.ToString() : "-")); // (-mpmenu lobby)
+        private static void SetLobbyTeams(int[] teams)
+        {
+            int k = 0;
+            foreach (Seat s in _setup.Seats.Where(s => s.Used)) s.Team = teams[k++];
+        }
+
+        // the smaller team, for a seat that's new: orange / green, in Capture its two colours
+        private static int SmallerTeam()
+        {
+            int[] teams = LobbySeatTeams();
+            (int low, int high) = CapturePicked ? CaptureTeams.Pair(teams) : (0, 1);
+            return teams.Count(t => t == low) <= teams.Count(t => t == high) ? low : high;
+        }
 
         // a seat's team piece: MPH's orange one (TeamA) for orange, and turned blue / purple for the 3rd / 4th team
         // (MenuEngine.SetItemHue, the hues of HunterColours' team sets), the green one (TeamB) for green
@@ -1770,10 +1823,10 @@ namespace MphRecomp.Frontend
         {
             if (menu.PendingPage != -1) return; // leaving: every piece is on its way out
             if (entering || _seats == null) BindLobby(menu.Page!);
+            if (CapturePicked) SetLobbyTeams(MatchSettings.FillTeams(GameMode.Capture, LobbySeatTeams())); // (two teams)
             for (int s = 0; s < _seats!.Length; s++)
             {
                 Seat seat = _setup.Seats[s];
-                if (seat.Team >= LobbyTeams) seat.Team %= LobbyTeams; // (Capture: two teams; 2026-12-03)
                 SeatItems si = _seats![s];
                 foreach ((Hunter h, int item) in si.Portrait) Show(menu, item, seat.Used && seat.Hunter == h);
                 bool editing = seat.Used && (s == 0 || !seat.Ready); // the hunter arrows (a bot's until it's confirmed)
@@ -1831,9 +1884,15 @@ namespace MphRecomp.Frontend
             else if (b is 147 or 148 or 153 or 154 or 161 or 162 or 169 or 170)
             {
                 int seat = SeatOr(b < 153 ? 0 : b < 161 ? 1 : b < 169 ? 2 : 3);
-                // the shown team button switches to the next team (ours, 2026-12-03: orange, green, blue, purple; Capture
-                // two, as vanilla's other team)
-                _setup.Seats[seat].Team = (_setup.Seats[seat].Team + 1) % LobbyTeams;
+                // the shown team button switches to the next team (ours, 2026-12-03: orange, green, blue, pink; in Capture
+                // a third colour recolours the seat's whole side: MatchSettings.StepTeam)
+                int next = (_setup.Seats[seat].Team + 1) % MatchSettings.MaxTeams;
+                if (CapturePicked && _setup.Seats[seat].Used)
+                {
+                    int k = _setup.Seats.Take(seat).Count(s => s.Used);
+                    SetLobbyTeams(MatchSettings.StepTeam(GameMode.Capture, LobbySeatTeams(), k, next));
+                }
+                else _setup.Seats[seat].Team = next;
             }
             else if (b is 149 or 155 or 157 or 163 or 165 or 171) return true; // no-ops (a portrait's "arrived hidden")
             else if (b == 146)
@@ -1880,8 +1939,7 @@ namespace MphRecomp.Frontend
                 }
             }
             // a team-play bot joins the smaller team
-            int team0 = _setup.Seats.Count(x => x.Used && x.Team == 0), team1 = _setup.Seats.Count(x => x.Used && x.Team == 1);
-            _setup.Seats[seat] = new Seat { Used = true, Bot = true, Hunter = HunterOrder[h], Level = 0, Team = team0 <= team1 ? 0 : 1 };
+            _setup.Seats[seat] = new Seat { Used = true, Bot = true, Hunter = HunterOrder[h], Level = 0, Team = SmallerTeam() };
         }
 
         // ---- RESULTS (page 47, M2) ----
@@ -2451,8 +2509,7 @@ namespace MphRecomp.Frontend
             LanHostInfo? target = _joinTarget;
             if (lan == null || lan.IsHost || target == null)
             {
-                Popup?.Inform("that game is gone.");
-                menu.GoTo(CreateJoinPage);
+                GoToThenInform(menu, CreateJoinPage, "that game is gone.");
                 return;
             }
             _joinState = 1;
@@ -2639,11 +2696,7 @@ namespace MphRecomp.Frontend
         }
 
         // a joiner's team in a team game: the side with fewer players
-        private static int FewerTeam()
-        {
-            int orange = _setup.Seats.Count(s => s.Used && s.Team == 0), green = _setup.Seats.Count(s => s.Used && s.Team == 1);
-            return green < orange ? 1 : 0;
-        }
+        private static int FewerTeam() => SmallerTeam();
 
         // the joiner's lobby: the host's answer, its START, or its BYE
         private void JoinTick(MenuEngine menu)
@@ -2654,8 +2707,7 @@ namespace MphRecomp.Frontend
                 string why = _joinFailure.Length > 0 ? StreamerPrivacy.Scrub(_joinFailure).ToLowerInvariant() : "no answer from that game.";
                 Log?.Invoke("multiplayer: lan: join failed: " + _joinFailure);
                 EndLan();
-                Popup?.Inform(why);
-                menu.GoTo(_joinFromKeypad && _keypad ? AddressPage : CreateJoinPage); // (an address typed: back to the keypad)
+                GoToThenInform(menu, _joinFromKeypad && _keypad ? AddressPage : CreateJoinPage, why); // (an address typed: back to the keypad)
                 return;
             }
             if (_joinState != 2 || lan == null || lan.IsHost) return;
@@ -2670,8 +2722,7 @@ namespace MphRecomp.Frontend
             {
                 Log?.Invoke("multiplayer: lan: the host left");
                 EndLan();
-                Popup?.Inform("the host left.");
-                menu.GoTo(CreateJoinPage);
+                GoToThenInform(menu, CreateJoinPage, "the host left.");
                 return;
             }
             // (the host's map came in: the list gets it, and the lobby shows it again)
@@ -2710,6 +2761,7 @@ namespace MphRecomp.Frontend
             if (lan.Started && _pendingInto == -1)
             {
                 // the host's START GAME: the same way into the match as the host's (loading page, then the fade)
+                if (lan.Settings is MatchSettings starting) GetMatchReady(menu, starting, "client");
                 BeginLeadIn(menu);
             }
         }
@@ -3091,28 +3143,21 @@ namespace MphRecomp.Frontend
                 Popup?.Inform($"{string.Join(", ", lacking).ToLowerInvariant()} {(lacking.Count == 1 ? "doesn't" : "don't")} have {arena}.\n\npick another arena.");
                 return;
             }
-            if (LocalStart)
+            // the match's settings now (RANDOM picks its arena here, once), so the app can get it ready during the lead-in;
+            // StartMatch sends the same ones, unless a LAN joiner came, left or changed its look meanwhile
+            try
             {
-                // a local match: its settings now (RANDOM picks its arena here, once), so the app can get it ready during
-                // the lead-in; StartMatch sends the same ones
-                try
-                {
-                    MatchSettings settings = BuildMatch();
-                    settings.Validate();
-                    _intoSettings = settings;
-                    if (LeadInSetup != null)
-                    {
-                        // (the lead-in's pages read now: nothing of MphRead while the worker builds)
-                        menu.Preload(LoadingPage);
-                        menu.Preload(IntoGamePage);
-                        LeadInSetup(MatchSetupText.Write(settings, null));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _intoSettings = null; // (StartMatch builds it again and shows the popup)
-                    Log?.Invoke("multiplayer: lead-in: " + ex.Message);
-                }
+                bool local = LocalStart;
+                MatchSettings settings = BuildMatch(local);
+                settings.Validate();
+                _intoSettings = settings;
+                _intoNet = local ? null : "host";
+                GetMatchReady(menu, settings, _intoNet);
+            }
+            catch (Exception ex)
+            {
+                _intoSettings = null; // (StartMatch builds it again and shows the popup)
+                Log?.Invoke("multiplayer: lead-in: " + ex.Message);
             }
             BeginLeadIn(menu);
         }
@@ -3136,8 +3181,10 @@ namespace MphRecomp.Frontend
             return Metadata.GetRoomById(rooms[at], noThrow: true) is RoomMetadata room ? ExtraArenas.Refusal(arenas, room.Name) : null;
         }
 
-        // the setup as the match screen takes it
-        public static MatchSettings BuildMatch()
+        // the setup as the match screen takes it (local: START with nobody on LAN, so RANDOM may pick a MapShare.Local map;
+        // the lobby's own LAN game, open meanwhile, never gets one)
+        // keepArena: RANDOM keeps this one (picked at START's tap) while every joiner still has it
+        public static MatchSettings BuildMatch(bool local = false, string? keepArena = null)
         {
             ModeInfo m = CurrentMode;
             int arena = _setup.Arena;
@@ -3146,7 +3193,8 @@ namespace MphRecomp.Frontend
                 // (N27: only arenas every LAN joiner has)
                 int[] allowed = Enumerable.Range(0, ArenaRooms.Length).Where(i => ArenaRooms[i] != RandomArena && ArenaAllowed(i)
                     && (Lan is not { IsHost: true } lan || Metadata.GetRoomById(ArenaRooms[i], noThrow: true) is not RoomMetadata r || lan.AllHave(r.Name))).ToArray();
-                arena = allowed[_random.Next(allowed.Length)];
+                int kept = keepArena == null ? -1 : Array.FindIndex(allowed, i => Metadata.GetRoomById(ArenaRooms[i], noThrow: true)?.Name == keepArena);
+                arena = allowed[kept >= 0 ? kept : _random.Next(allowed.Length)];
             }
             RoomMetadata room = Metadata.GetRoomById(ArenaRooms[arena])!;
             var settings = new MatchSettings
@@ -3214,6 +3262,21 @@ namespace MphRecomp.Frontend
             BeginLeadIn(menu);
         }
 
+        // StartMatch: the tap's own settings while the lobby still means the same match (the one built during the lead-in),
+        // else the lobby's as it is now
+        private MatchSettings SettingsAtFade()
+        {
+            MatchSettings? tap = _intoSettings;
+            _intoSettings = null;
+            bool local = LocalStart;
+            if (tap == null) return BuildMatch();
+            if (_intoNet == null) return local ? tap : BuildMatch();
+            if (local) return BuildMatch(); // (every joiner left)
+            MatchSettings now = BuildMatch(keepArena: tap.Arena);
+            now.AssignRecolors(); // (as the tap's are: GetMatchReady)
+            return LanSession.SameMatch(tap, now) ? tap : now;
+        }
+
         private void StartMatch(MenuEngine menu)
         {
             LeadInFinish?.Invoke();
@@ -3240,8 +3303,7 @@ namespace MphRecomp.Frontend
                     RestoreOwnSeats();
                     return;
                 }
-                MatchSettings settings = LocalStart && _intoSettings != null ? _intoSettings : BuildMatch();
-                _intoSettings = null;
+                MatchSettings settings = SettingsAtFade();
                 settings.Validate();
                 Dictionary<int, int> joiners = JoinerSeats();
                 string? net = null;
@@ -3267,11 +3329,10 @@ namespace MphRecomp.Frontend
             catch (Exception ex)
             {
                 Log?.Invoke("multiplayer: can't start: " + ex.Message);
-                LeadInSetup?.Invoke(null);
+                LeadInSetup?.Invoke(null, null);
                 IntoGameDim = -1;
                 // (2026-10-21 hotfix: this runs on the black fade page; staying there left a softlock behind the popup)
-                menu.GoTo(Lan is { IsHost: false } ? JoinLobbyPage : LobbyPage);
-                Popup?.Inform(ex.Message);
+                GoToThenInform(menu, Lan is { IsHost: false } ? JoinLobbyPage : LobbyPage, ex.Message);
             }
         }
 
@@ -3320,6 +3381,35 @@ namespace MphRecomp.Frontend
         }
 
         public HunterLicense License => _license;
+
+        // RESTORE made this device another hunter: that hunter's license here, the old one's kept aside (HunterLicense.ForHunter)
+        // the license changed under the menus (a profile import, a cloud sync, the online card): its name and rank shown
+        public void LicenseChanged()
+        {
+            _setup.Nickname = _license.Name;
+            _setup.Rank = _license.RankLevel;
+            if (_profileDir != null) _license.Save(_profileDir);
+        }
+
+        public void SwitchHunter(string oldCode, string newCode)
+        {
+            if (_profileDir == null) return;
+            try
+            {
+                HunterLicense next = HunterLicense.ForHunter(_license, _profileDir, oldCode, newCode, out string log);
+                Console.WriteLine(log);
+                _license = next;
+                _license.Save(_profileDir);
+                _setup.Nickname = _license.Name;
+                _setup.Rank = _license.RankLevel;
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // (the old license couldn't be kept aside: nothing changes, and the cloud save's merge is refused by its
+                // own check only if the hunter differs, so say it loudly)
+                Console.Error.WriteLine($"hunter license: not switched to hunter {newCode} ({ex.Message})");
+            }
+        }
 
         // page 62's pieces, found by text and widget: the new-name text and prompt, the three US layouts, every US key's call
         private void BindKeyboard(MenuFile file, MenuStrings strings)
@@ -4192,7 +4282,7 @@ namespace MphRecomp.Frontend
         {
             if (_unsavedSeconds == 0) return;
             _unsavedSeconds = 0;
-            _license.Save(_profileDir);
+            _license.Save(_profileDir, timeOnly: true);
         }
 
         // ---- UNLOCKS (M6, decision 11): vanilla's locked hunters and arenas, or everything (RECOMP SETTINGS > UNLOCKS) ----
@@ -4526,15 +4616,25 @@ namespace MphRecomp.Frontend
             return true;
         }
 
-        // server 0.13.1 keeps the online rank: its card's online numbers taken at a fresh login, plus this device's changes it
-        // hasn't got yet (HunterLicense.ServerRank.cs)
-        public void TakeServerRank(HunterLicense card, IReadOnlyCollection<MphRecomp.Online.RankChange>? sent)
+        // server 0.13.6 keeps the online rank: the license upload's answer (its numbers, which changes it took, refused or still
+        // waits on) taken (HunterLicense.ServerRank.cs)
+        public void TakeHubRank(MphRecomp.Online.LicenseRankMsg answer)
         {
             int points = _license.RankPoints, matches = _license.OnlineMatches;
-            bool changed = _license.TakeServerRank(card, sent);
+            bool changed = _license.TakeHubRank(answer.Rank, answer.Taken ?? new(), answer.Refused ?? new());
             _setup.Rank = _license.RankLevel;
             _license.Save(_profileDir);
-            if (changed) Log?.Invoke($"multiplayer: the server's online rank taken: rank points {points} -> {_license.RankPoints}, online matches {matches} -> {_license.OnlineMatches}");
+            Log?.Invoke($"multiplayer: the hub's online rank taken ({answer.Taken?.Count ?? 0} taken, {answer.Refused?.Count ?? 0} refused, "
+                + $"{answer.Waiting?.Count ?? 0} waiting): rank points {points} -> {_license.RankPoints}, online matches {matches} -> {_license.OnlineMatches}"
+                + (changed ? "" : " (no change)"));
+        }
+
+        // the match just counted: a served match's change (the hub counts it itself) or its signed result's key (ResultSwap)
+        public bool MarkMatchChange(string? kind, string? match)
+        {
+            if (!_license.MarkMatchChange(kind, match)) return false;
+            _license.Save(_profileDir);
+            return true;
         }
 
         // these rank changes reached the server (or nobody needs them: no server keeps this player's rank)
@@ -4596,10 +4696,14 @@ namespace MphRecomp.Frontend
                 local.Team, others, local.Character, _lastSkin);
             int points = _license.RankPoints;
             string opened = _license.AfterMatch(match, kills);
+            // (0.13.6) the hub's verdict on this match's rank change: a served match's hub counted it itself; a LAN or
+            // player-hosted one counts with its signed result's key (ResultSwap; usually still under way here, and marked
+            // when it ends: OnlineMenus.Records.cs); no key: the hub refuses it and the rank goes back to the hub's
+            if (OnlineResults && OnlineMatch.Current?.Served == true) _license.MarkMatchChange(MphRecomp.Online.RankChange.Served);
+            else if (MphRecomp.Replay.ResultSwap.PeekSignedKey() is string signedKey && _license.MarkMatchChange(match: signedKey)) MphRecomp.Replay.ResultSwap.TakeSignedKey();
             _setup.Rank = _license.RankLevel;
             _license.Save(_profileDir);
             _unsavedSeconds = 0;
-            MphRecomp.Profile.CloudSync.Current?.Push("match"); // (CLOUD SAVE: a match's end is a sync point)
             Log?.Invoke($"multiplayer: match counted ({(_lastWifi ? "wi-fi" : "wireless")}, {seconds:0} s; {(local.Place == 0 ? "win" : "loss")}, "
                 + $"{_license.LocalMatches} wireless, {_license.OnlineMatches} wi-fi; kills {kills?.Biped ?? 0} biped + {kills?.AltForm ?? 0} alt-form, "
                 + $"{kills?.Headshots ?? 0} headshots, beams {String.Join(",", kills?.Weapons ?? new int[9])}, streak {String.Concat(kills?.Streak.Select(k => k ? '+' : '|') ?? "")}; "

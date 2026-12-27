@@ -2300,9 +2300,12 @@ namespace MphRead
                     if (crate.Breaks == 0) continue;
                     Check(!crate.Up, "hidden once broken");
                     string[] pool = EchoesArena.CratePools[d.Key].Concat(EchoesCrates.Blaster ? new[] { ItemType.PirateBlaster } : Array.Empty<ItemType>())
+                        .Concat(EchoesCrates.Hyper ? new[] { ItemType.HyperBeam } : Array.Empty<ItemType>())
                         .Select(t => t.ToString()).ToArray();
                     Check(crate.Pool.Contains(ItemType.PirateBlaster) == EchoesCrates.Blaster,
                         $"Pirate Blaster in the pool: {crate.Pool.Contains(ItemType.PirateBlaster)} (EXTRA PICKUPS: {EchoesCrates.Blaster})");
+                    Check(crate.Pool.Contains(ItemType.HyperBeam) == EchoesCrates.Hyper,
+                        $"Hyper Beam in the pool: {crate.Pool.Contains(ItemType.HyperBeam)} (dev build: {EchoesCrates.Hyper})");
                     Check(pool.Contains(crate.LastDrop.ToString()), $"dropped {crate.LastDrop} (pool {string.Join(", ", pool)})");
                     ItemInstanceEntity? drop = null;
                     foreach (ItemInstanceEntity it in host.Scene.GetItemInstanceEntities()) if (it.ItemType == crate.LastDrop) drop = it;

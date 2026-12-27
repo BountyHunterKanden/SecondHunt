@@ -72,7 +72,7 @@ internal static class SuitIce
         "}\n";
 
     static readonly float[] _view16 = new float[16];
-    static readonly Dictionary<(int, string), int> _u = new();
+    static readonly UniformNames _u = new(); // (Gl/UniformNames.cs)
     static readonly HashSet<string> _logged = new();
     static int _prog;
 
@@ -122,7 +122,7 @@ internal static class SuitIce
 
     static int U(string name)
     {
-        if (!_u.TryGetValue((_prog, name), out int loc)) _u[(_prog, name)] = loc = GLES30.GlGetUniformLocation(_prog, name);
+        int loc = _u.Get(_prog, name);
         return loc;
     }
 

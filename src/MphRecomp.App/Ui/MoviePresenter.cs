@@ -20,6 +20,24 @@ internal sealed class MoviePresenter : IDisposable
     public enum Layout { SideBySide, TopOnly, Stacked }
 
     public Layout DualLayout { get; set; } = Layout.SideBySide;
+
+    // Y's next one (the cutscenes, the ship's films, the menus' movies)
+    public static Layout Next(Layout layout) => (Layout)(((int)layout + 1) % 3);
+
+    // RecompSettings.CutsceneLayout's names for them (anything else: side by side, the default)
+    public static Layout LayoutOf(string? name) => name switch
+    {
+        "top" => Layout.TopOnly,
+        "stacked" => Layout.Stacked,
+        _ => Layout.SideBySide,
+    };
+
+    public static string NameOf(Layout layout) => layout switch
+    {
+        Layout.TopOnly => "top",
+        Layout.Stacked => "stacked",
+        _ => "sidebyside",
+    };
     // linear filtering when scaling the 256x192 frames up (false: DS-sharp nearest)
     public bool Smooth { get; set; } = true;
     public int TopTexture => _texTop;

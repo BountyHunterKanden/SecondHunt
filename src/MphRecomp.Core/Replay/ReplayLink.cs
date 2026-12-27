@@ -34,8 +34,14 @@ namespace MphRecomp.Replay
         public const int ChunkBytes = 1100;
         private const byte TypeChunk = 1, TypeAck = 2;
         private const byte KindIdentity = 1, KindReplay = 2, KindRequest = 3, KindLive = 4;
+        // (server 0.13.6, ResultSwap: the host's result to sign, a guest's signature, the signed set back; an older build drops
+        // these unacked and the sender gives up after StallMs)
+        private const byte KindResult = 5, KindSign = 6, KindSigs = 7;
         // (the identity's trailing flags)
         private const byte FlagLive = 1;
+        // (0.13.6: a hunter who has never been online sends its LAN-only code after the flags, for the result it signs: an
+        // older host stops reading before it, and the seat's identity keeps no code, so old reports stay as they were)
+        private const byte FlagLanCode = 2;
         private const int Window = 128, PumpMs = 40, StallMs = 8000, MaxChunks = 8192;
         private const int MinResendMs = 250, FirstResendMs = 400, MaxResendMs = 3000;
         private const double PiecesPerSecond = 150, Burst = 24;
@@ -45,6 +51,7 @@ namespace MphRecomp.Replay
         private readonly List<Outgoing> _out = new();
         private readonly Dictionary<(int Seat, uint Id), Incoming> _in = new();
         private readonly Dictionary<int, ReplaySeatIdentity> _identities = new();
+        private readonly Dictionary<int, string> _lanCodes = new();
         private readonly HashSet<int> _wantReplay = new();
         // (seat -> its live stream's generation: a new one each time its identity comes in, e.g. it joined again)
         private readonly Dictionary<int, int> _wantLive = new();
@@ -68,6 +75,12 @@ namespace MphRecomp.Replay
         public event Action<byte[]>? LiveReceived;
         // the link is closing (Dispose): a guest's live mirror ends its feed
         public event Action? Closing;
+        // guest: the host's result to sign (ResultSwap)
+        public event Action<byte[]>? ResultReceived;
+        // host: a guest's signature on it (its seat)
+        public event Action<int, byte[]>? SignReceived;
+        // guest: the result signed by every row
+        public event Action<byte[]>? SigsReceived;
         // host: a recording that didn't get to a seat (stalled out, or still going when the link closed): the seat and the file
         public event Action<int, byte[]>? SendFailed;
 
@@ -80,18 +93,28 @@ namespace MphRecomp.Replay
         // the newest network match's link (T3: the host's RESULTS reads its seats' friend codes for the head-to-head report)
         public static ReplayLink? Latest { get; private set; }
 
+        // signing this match's result at RESULTS (server 0.13.6)
+        public ResultSwap Swap { get; }
+
         public ReplayLink(IMatchNet net)
         {
             Latest = this;
             _net = net;
             _net.SideReceived += OnReceived;
             _timer = new Timer(_ => Pump(), null, PumpMs, PumpMs);
+            Swap = new ResultSwap(this);
         }
 
         // host: the identities the guests sent so far, by seat
         public IReadOnlyList<ReplaySeatIdentity> Identities
         {
             get { lock (_lock) return _identities.Values.ToList(); }
+        }
+
+        // host: the codes of guests who have never been online (their LAN-only key signs the result: ResultSwap), by seat
+        public IReadOnlyDictionary<int, string> LanCodes
+        {
+            get { lock (_lock) return new Dictionary<int, string>(_lanCodes); }
         }
 
         // host: the guests that keep replays (asked for the recording)
@@ -125,7 +148,7 @@ namespace MphRecomp.Replay
         }
 
         // guest: this player's identity (and whether to send the recording back) to the host
-        public void SendIdentity(ReplaySeatIdentity id, bool wantReplay, bool wantLive = false)
+        public void SendIdentity(ReplaySeatIdentity id, bool wantReplay, bool wantLive = false, string? lanCode = null)
         {
             var ms = new MemoryStream();
             using (var w = new BinaryWriter(ms))
@@ -133,7 +156,8 @@ namespace MphRecomp.Replay
                 w.Write((byte)1); // (version)
                 w.Write(wantReplay);
                 WriteIdentity(w, id);
-                w.Write(wantLive ? FlagLive : (byte)0); // (an older host stops reading before this)
+                w.Write((byte)((wantLive ? FlagLive : 0) | (lanCode != null ? FlagLanCode : 0))); // (an older host stops reading before this)
+                if (lanCode != null) w.Write(lanCode);
             }
             Queue(0, KindIdentity, ms.ToArray());
         }
@@ -147,15 +171,19 @@ namespace MphRecomp.Replay
         // host: a blob of the live recording to a guest's seat (ReplayLiveSender)
         public void SendLive(int seat, byte[] blob) => Queue(seat, KindLive, blob);
 
+        // ResultSwap: host -> guest the result, guest -> host its signature, host -> guest the signed set
+        public void SendResult(int seat, byte[] blob) => Queue(seat, KindResult, blob);
+        public void SendSign(byte[] blob) => Queue(0, KindSign, blob);
+        public void SendSigs(int seat, byte[] blob) => Queue(seat, KindSigs, blob);
+
         private void Queue(int seat, byte kind, byte[] blob)
         {
             int count = Math.Max(1, (blob.Length + ChunkBytes - 1) / ChunkBytes);
             if (count > MaxChunks) throw new InvalidOperationException($"replay link: {blob.Length} bytes is too big to send");
-            var o = new Outgoing(seat, _nextId++, kind, blob, count);
             lock (_lock)
             {
                 if (_disposed) return;
-                _out.Add(o);
+                _out.Add(new Outgoing(seat, _nextId++, kind, blob, count)); // (numbered under the lock: a match's end sends from its save thread)
             }
             Pump();
         }
@@ -277,7 +305,8 @@ namespace MphRecomp.Replay
                 int at = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6));
                 int count = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(8));
                 // what each side may receive: the host identities, a guest the host's recording
-                bool expected = _net.IsHost ? kind is KindIdentity or KindRequest : kind is KindReplay or KindLive && fromSeat == 0;
+                bool expected = _net.IsHost ? kind is KindIdentity or KindRequest or KindSign
+                    : kind is KindReplay or KindLive or KindResult or KindSigs && fromSeat == 0;
                 if (!expected || count == 0 || count > MaxChunks || at >= count || data.Length - 10 > ChunkBytes) return;
                 byte[] ack = new byte[7];
                 ack[0] = TypeAck;
@@ -313,9 +342,13 @@ namespace MphRecomp.Replay
                     bool want = r.ReadBoolean();
                     ReplaySeatIdentity id = ReadIdentity(r) with { Seat = fromSeat };
                     byte flags = r.BaseStream.Position < r.BaseStream.Length ? r.ReadByte() : (byte)0;
+                    string? lanCode = (flags & FlagLanCode) != 0 && r.BaseStream.Position < r.BaseStream.Length
+                        ? FriendCodes.Parse(r.ReadString()) : null;
                     lock (_lock)
                     {
                         _identities[fromSeat] = id;
+                        if (lanCode != null && id.FriendCode == null) _lanCodes[fromSeat] = lanCode;
+                        else _lanCodes.Remove(fromSeat);
                         if (want) _wantReplay.Add(fromSeat);
                         // (a new stream: what still goes of an older one to this seat is dropped)
                         _out.RemoveAll(o => o.Kind == KindLive && o.Seat == fromSeat);
@@ -335,6 +368,18 @@ namespace MphRecomp.Replay
                 else if (kind == KindLive)
                 {
                     LiveReceived?.Invoke(whole);
+                }
+                else if (kind == KindResult)
+                {
+                    ResultReceived?.Invoke(whole);
+                }
+                else if (kind == KindSign)
+                {
+                    SignReceived?.Invoke(fromSeat, whole);
+                }
+                else if (kind == KindSigs)
+                {
+                    SigsReceived?.Invoke(whole);
                 }
                 else
                 {

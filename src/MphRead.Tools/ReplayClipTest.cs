@@ -61,6 +61,9 @@ namespace MphRead
             string dir = Path.Combine(Path.GetTempPath(), "mph-clip");
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
             Directory.CreateDirectory(dir);
+            // (a clip plays only if its match was proven on this build; the goldens are, by -replaygolden)
+            ReplayData.ReplaysRoot = dir;
+            ReplayVerdict.MarkPlayable(path, file, "test: a golden replay");
 
             string clipPath = ReplayLibrary.SaveClip(dir, path, file, from, to, new DateTime(2026, 12, 3, 12, 0, 0));
             if (!ReplayLibrary.IsPinned(dir, clipPath)) return "the clip isn't among the favorites (pinned/)";

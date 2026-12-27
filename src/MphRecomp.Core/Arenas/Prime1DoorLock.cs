@@ -5,7 +5,7 @@ using MphRecomp.Import.Retro;
 
 namespace MphRecomp.Arenas
 {
-    // Prime 1's own door lock on every sealed door of a Prime room arena (owner 2026-12-01 [19160b76]: "all prime maps with
+    // Prime 1's own door lock on every sealed door of a Prime room arena (owner 2026-12-01: "all prime maps with
     // doors that dont currently have locks need in-game locks from the game imported from like how we did in mining plaza").
     // As Mining Plaza puts Echoes' Door Lock actor at each locked door's transform, a Prime room puts Prime's "Actor Door
     // Lock" (model 6e5d6796, a still actor) where Prime places it on its own locked doors: the door's position and scale, its
@@ -29,7 +29,17 @@ namespace MphRecomp.Arenas
         // lend the lock's model and textures to a pak that lacks them
         public static void Borrow(Pak pak, Pak? from, List<string> notes, string room)
         {
-            if (pak.Contains(Cmdl)) return;
+            if (pak.Contains(Cmdl))
+            {
+                // USA Rev 2 already has the lock in Monitor Station's own pak: the same note as the USA disc's import, so
+                // every disc writes the same arena.json (owner 2026-12-11: one output per item whatever the disc)
+                if (from != null && from.Contains(Cmdl))
+                {
+                    int n = Import.Retro.Cmdl.Load(from.Get, Cmdl).Materials.SelectMany(m => m.TexIds).Distinct().Count();
+                    notes.Add($"{room}: door lock model {Cmdl:x8} and {n} textures borrowed from {from.Name}");
+                }
+                return;
+            }
             if (from == null || !from.Contains(Cmdl))
             {
                 notes.Add($"{room}: Prime's door lock model {Cmdl:x8} is not in the pak and no lockPak has it; doors drawn without locks");

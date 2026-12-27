@@ -2,7 +2,7 @@
   "Room": "MP4 HIGHGROUND - EXPANDED",
   "RoomId": 96,
   "Arena": "Elder Passage",
-  "Saved": "2026-10-11 10:42:59",
+  "Saved": "2026-12-27 02:00:53",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -12,9 +12,30 @@
         -16.764
       ],
       "RespawnSeconds": 5
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        10.596,
+        11.595,
+        0.549
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        10.589,
+        11.595,
+        -1.065
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

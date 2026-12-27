@@ -31,6 +31,7 @@ namespace MphRead
         public static Action<Scene>? HostCosmeticAfter { get; set; }
 
         public IReadOnlyList<EffectElementEntry> HostCosmeticElements => _cosmeticActive;
+        public IReadOnlyList<EffectElementEntry> HostActiveElements => _activeElements; // (tests)
         public int HostCosmeticFreeParticles => _cosmeticAllocated ? _cosmeticParticles.Count : _cosmeticParticleMax;
 
         private void BeginCosmetic()

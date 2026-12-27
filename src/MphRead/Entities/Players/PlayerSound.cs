@@ -110,11 +110,18 @@ namespace MphRead.Entities
                 HostParalyzerLastCharged = charged;
                 return;
             }
-            if (beam == BeamType.HyperBeam && HostOwnHyperBeamSfx)
+            if (beam == BeamType.HyperBeam && OwnHyperBeamSfx)
             {
                 // recomp: the app plays Corruption's shot (CampaignRenderer.HyperBeamFx.cs)
                 HostHyperBeamShots++;
                 HostHyperBeamLastCharged = charged;
+                return;
+            }
+            if (beam == BeamType.PowerBeam && HostOwnPowerBeamSfx)
+            {
+                // recomp: the app plays the cannon's own game's shot (CampaignRenderer.PrimeShotFx.cs)
+                HostPowerBeamShots++;
+                HostPowerBeamLastCharged = charged;
                 return;
             }
             if (continuous)
@@ -126,7 +133,7 @@ namespace MphRead.Entities
             BeamSfx sfx;
             if (charged)
             {
-                sfx = beam == (HostAffinityBeam ?? Weapons.AffinityWeapons[(int)Hunter]) ? BeamSfx.AffinityChargeShot : BeamSfx.ChargeShot;
+                sfx = HoldsAffinity(beam) ? BeamSfx.AffinityChargeShot : BeamSfx.ChargeShot;
             }
             else
             {
@@ -158,9 +165,13 @@ namespace MphRead.Entities
             {
                 return; // recomp: the app plays Brawl's charge hum (CampaignRenderer.ParalyzerFx.cs)
             }
-            if (beam == BeamType.HyperBeam && HostOwnHyperBeamSfx)
+            if (beam == BeamType.HyperBeam && OwnHyperBeamSfx)
             {
                 return; // recomp: the app plays Corruption's charge (CampaignRenderer.HyperBeamFx.cs)
+            }
+            if (beam == BeamType.PowerBeam && HostOwnPowerBeamSfx)
+            {
+                return; // recomp: the app plays the cannon's own game's charge (CampaignRenderer.PrimeShotFx.cs)
             }
 
             int sfx = GetBeamChargeSfx(beam);

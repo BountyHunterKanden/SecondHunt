@@ -11,6 +11,8 @@ namespace MphRead.Entities
 {
     public class BombEntity : EntityBase
     {
+        [ThreadStatic] private static CollisionResult[]? _moveResults; // recomp: Process' own, kept
+
         public BombFlags Flags { get; private set; }
         public PlayerEntity Owner { get; private set; } = null!;
         public BombType BombType { get; private set; }
@@ -545,7 +547,8 @@ namespace MphRead.Entities
             }
             _speed += (newSpeed - _speed) / 2; // todo: FPS stuff
             Position += _speed / 2; // todo: FPS stuff
-            var results = new CollisionResult[8];
+            CollisionResult[] results = _moveResults ??= new CollisionResult[8]; // recomp: kept (every step a bomb rolls)
+            Array.Clear(results);
             int count = CollisionDetection.CheckSphereBetweenPoints(prevPos, Position, 0.4f, limit: 8,
                 includeOffset: false, TestFlags.None, _scene, results);
             for (int i = 0; i < count; i++)
@@ -569,8 +572,16 @@ namespace MphRead.Entities
             }
         }
 
+        // recomp: true = the host draws this bomb its own way and MphRead's model isn't drawn (the HD trophy Kanden's tail bomb,
+        // App MatchHdBomb.cs); draw only, the bomb runs the same
+        public static Func<BombEntity, bool>? HostOwnLook { get; set; }
+
         public override void GetDrawInfo()
         {
+            if (BombType == BombType.Stinglarva && HostOwnLook?.Invoke(this) == true)
+            {
+                return; // recomp: HostOwnLook
+            }
             if (BombType == BombType.Lockjaw)
             {
                 if (BombIndex == 1)

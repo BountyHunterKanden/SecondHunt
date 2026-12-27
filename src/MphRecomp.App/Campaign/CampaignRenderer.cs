@@ -76,7 +76,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         if (PauseMenu?.IsOpen == true) PauseMenu.Press(MenuKeys.B);
         else if (PhotoOpen) ClosePhoto(reopenMenu: true); // back to the pause menu (CampaignRenderer.PhotoMode.cs)
         else if (_paused) _paused = false;
-        else if (ShipOpen) _shipBackTap = true; // ShipInput reads it as one B press (CampaignShip.cs)
+        else if (ShipOpen && _landing == null) _shipBackTap = true; // ShipInput reads it as one B press (CampaignShip.cs)
         else if (MapOpen) CloseMap();
         else if (PauseMenu != null) _openPauseMenu = true;
     }
@@ -115,10 +115,11 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _aimScale = 0.5f + Math.Clamp(s.GameSensitivity, 1, 15) / 16f;
         _aimLevel = Math.Clamp(s.GameSensitivity, 1, 15);
         MphRead.Entities.PlayerEntity.HostRagdollShown = s.DeathAnimation == "ragdoll"; // DEATH's RAGDOLL look, live (PlayerRagdoll.cs)
+        _primeBeamsOff = s.SuitBeams == "vanilla"; // SUIT BEAM VISUALS, live (CampaignRenderer.PrimeShotFx.cs)
         MphRead.Entities.PlayerEntity.HostVisLog ??= msg => Log.Info("MPHVis", msg); // another player in view not drawn (PlayerVisLog.cs)
         PlayLog.Muted ??= () => ReplayPlaying; // gameplay lines in the log, tagged (PlayLog.cs, docs/LOGS.md)
         PlayLog.Start();
-        MphRecomp.Holiday.HolidaySnow.Apply(s.HolidayMode); // HOLIDAY MODE's snow, live (Core Holiday/HolidaySnow.cs)
+        MphRecomp.Holiday.HolidaySnow.Apply(PerfOff.Holiday ? s.HolidayMode : "off"); // HOLIDAY MODE's snow, live (Core Holiday/HolidaySnow.cs; perfoff holiday = dev, CampaignRenderer.ItemUniforms.cs)
         MphRecomp.Holiday.HolidayBells.Apply(); // its sleigh bells' outdoor check, after the snow's frame (Core Music/HolidayBells.cs)
         MphRecomp.Holiday.HolidaySteps.Apply(); // its snow footsteps on the ground snow (Core Holiday/HolidaySteps.cs)
         try { MphRecomp.Holiday.HolidayGround.CacheRoot = AppPlatform.CacheDir; } catch (Exception) { } // the ground snow's saved copies, and every arena's built ahead in the background (HolidayGround.Prebuild)
@@ -136,10 +137,10 @@ internal sealed partial class CampaignRenderer : IGlScreen
         // a PC mouse has its own sensitivity (OPTIONS > CONTROLS, KEYBOARD & MOUSE) on the Source engine's scale
         _mouseScale = MphRecomp.Config.MouseScale.UnitsPerCount(s.MouseSens);
         MphRecomp.Input.ZoomAim.Load(s); // the zoom's own sensitivity and its eased look (Core Input/ZoomAim.cs)
-        MphRead.Entities.PlayerEntity.HostDroneDialsSwapped = s.DroneDialsSwapped; // the drone's wait dials' sides
         bool statusText = s.DeveloperMode && s.StatusText;
         if (statusText != _statusText) _statusMode = statusText ? 0 : 2;
         _statusText = statusText;
+        if (!_menuBackdrop) FpsCounter.Settings = s; // (Platform/FpsCounter.cs)
         ApplyCameraSetting(s);
         // SETTINGS > LOOK > DISPLAY (CampaignSmoothFrames.cs); off in a public build (owner 2026-10-18: not in the next release)
         _smoothFrames = s.SmoothFrames && !MphRecomp.Config.RecompSettings.PublicBuild;
@@ -257,7 +258,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
     public void PlayAs(string? character, string? skin)
     {
         _character = character;
-        _characterSkin = TrooperSkinFromSettings() ?? SyluxFileSkin(skin);
+        _characterSkin = TrooperSkinFromSettings() ?? DarkSamusSkinFromSettings() ?? SyluxFileSkin(skin);
     }
 
     // the file's colour (CampaignSaveFile.Colour, the file select's colour box; launch arg colour): the lobby's 0-7.
@@ -293,6 +294,26 @@ internal sealed partial class CampaignRenderer : IGlScreen
         StartSkinLoads();
     }
 
+    // the adventure (no match) plays Dark Samus (owner 2026-12-27): on Samus's hunter, but never in Samus's own suit, ball or
+    // arm cannon (SuitShown, ReloadGunFromSettings, CampaignLaunch)
+    bool CampaignDarkSamus => _matchSettings == null && _hunter == MphRecomp.Multiplayer.Characters.DarkSamus.Base
+        && string.Equals(_character, MphRecomp.Multiplayer.Characters.DarkSamus.Id, StringComparison.OrdinalIgnoreCase);
+
+    // her look is SECOND HUNT SETTINGS' CAMPAIGN DARK SAMUS TYPE, as the Trooper's; null = not her file
+    string? DarkSamusSkinFromSettings() => !CampaignDarkSamus || _gunSettingsPath == null || HdRoot is not string hd ? null
+        : MphRecomp.Multiplayer.Characters.CampaignDarkSamusSkin(MphRecomp.Config.RecompSettings.Load(_gunSettingsPath).DarkSamusSkin, hd);
+
+    // called on the GL thread when the pause menu resumes (PauseOverlay.Resumed): a changed CAMPAIGN DARK SAMUS TYPE swaps her
+    // body, ball and arm cannon (MatchSkins loads the new ones; Limoki's stand-in until they're in)
+    public void ReloadDarkSamusFromSettings()
+    {
+        if (DarkSamusSkinFromSettings() is not string skin || skin.Equals(_characterSkin, StringComparison.OrdinalIgnoreCase)) return;
+        _characterSkin = skin;
+        _seatSkin[0] = MphRecomp.Multiplayer.Characters.Normalize(_hunter, skin);
+        Log.Info("MPHCampaign", $"skins: seat 0 ({_hunter}) now wears {_seatSkin[0] ?? "the stand-in"} (CAMPAIGN DARK SAMUS TYPE)");
+        StartSkinLoads();
+    }
+
     // a Sylux campaign file (a plain hunter file, no character) plays his look from SECOND HUNT SETTINGS' CAMPAIGN SYLUX
     // TYPE (owner 2026-11-08: the same as the Trooper's): "original", or an imported Sylux skin (Beyond's); null = not a
     // Sylux file, or the setting isn't imported here (the file's own look stays)
@@ -311,11 +332,12 @@ internal sealed partial class CampaignRenderer : IGlScreen
     // the adventure (no match) plays Sylux himself
     bool CampaignSylux => _matchSettings == null && _hunter == Hunter.Sylux && _character == null;
 
-    // the pause's CAMPAIGN TROOPER/SYLUX TYPE (RecompMenus.CampaignPlays): the Trooper's or Sylux's id when this
-    // adventure plays him, null for any other hunter or a match
+    // the pause's CAMPAIGN TROOPER/SYLUX/DARK SAMUS TYPE (RecompMenus.CampaignPlays): that character's id when this
+    // adventure plays them, null for any other hunter or a match
     public string? PlayingCharacter()
     {
         if (CampaignSylux) return MphRecomp.Multiplayer.Characters.Sylux.Id;
+        if (CampaignDarkSamus) return MphRecomp.Multiplayer.Characters.DarkSamus.Id;
         bool trooper = _matchSettings == null && _hunter == MphRecomp.Multiplayer.Characters.Trooper.Base
             && string.Equals(_character, MphRecomp.Multiplayer.Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase);
         return trooper ? MphRecomp.Multiplayer.Characters.Trooper.Id : null;
@@ -394,6 +416,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
     public void ReloadGunFromSettings()
     {
         if (_gunSettingsPath == null || _gunsRoot == null || _hunter != Hunter.Samus) return;
+        if (CampaignDarkSamus) return; // (her own body and cannon, never Samus's suit)
         if (_fhLevel != null) return; // First Hunt levels keep the cart's own gun, body and ball (FirstHuntSession.cs)
         if (_matchSettings != null) return; // matches wear the seats' picked skins (MatchSkins.cs), not this setting
         string suit =MphRecomp.Config.RecompSettings.Load(_gunSettingsPath).SamusSuit;
@@ -422,6 +445,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
     // name as its gun; null for MPH's own Samus, another hunter, or a suit with neither
     CampaignSuit? _suit;
     string? _suitId;
+    string? _wornSuit; // the model last loaded for it (WornSuit, MatchSkins.cs: some of the Fusion Suit's colours are their own)
+    int _wornColour = -1; // ... in this file colour; -1 = nothing loaded yet
 
     // The suit's gun and body/ball load on a worker thread, then make their GL objects a few steps per frame (Warm)
     // while the old ones stay on screen, and are swapped in once they draw without a stall -- at the start and when
@@ -439,9 +464,13 @@ internal sealed partial class CampaignRenderer : IGlScreen
     void StartGearLoad(bool gun)
     {
         DropGearLoad();
-        // a public build holds the Prime arm cannons (owner 2026-10-07): the suit's body and ball, MPH's own gun -- but not a
-        // skin's own gun (Beyond Sylux's Shock Coil, owner 2026-10-17; MatchSkinGun.cs loads only an imported one)
-        string? gunDir = gun && (!MphRecomp.Config.RecompSettings.PublicBuild || _skinGunOn) ? _gunDir : null, suitId = _suitId;
+        string? gunDir = gun ? _gunDir : null, suitId = _wornSuit = WornSuit(_suitId);
+        _wornColour = _colour;
+        // (the Fusion Suit's palettes and the beta Phazon Suit hold another suit's cannon, as in a match: SeatGunSkin)
+        if (gunDir != null)
+            gunDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(gunDir) ?? "", MphRecomp.Multiplayer.SuitColours.GunOf(System.IO.Path.GetFileName(gunDir)));
+        // (a public build: only a gun the import made, as in a match: PickSkinGun)
+        if (gunDir != null && !MphRecomp.Import.ImportedContent.Usable(System.IO.Path.GetDirectoryName(gunDir), System.IO.Path.GetFileName(gunDir), anyRecipe: true)) gunDir = null;
         string? hdRoot = _gunsRoot != null ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_gunsRoot) ?? "", "hd") : null;
         Model? samus = null;
         if (suitId != null && hdRoot != null)
@@ -525,6 +554,12 @@ internal sealed partial class CampaignRenderer : IGlScreen
             _gun?.Warm(WarmBudgetMs);
             _suit?.Warm(WarmBudgetMs);
             UpdateSkins(); // MatchSkins.cs
+            // the file's colour changed (HUNTER COLOUR, a save read) and its look is another model: load that one
+            if (_wornColour >= 0 && _wornColour != _colour)
+            {
+                _wornColour = _colour;
+                if (WornSuit(_suitId) != _wornSuit) StartGearLoad(gun: _gearLoad?.Gun == true);
+            }
             GearLoad? load = _gearLoad;
             if (load != null && load.Task.IsCompleted)
             {
@@ -563,10 +598,12 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _perfGearMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
     }
 
-    bool SuitShown => _suit != null && _host != null && !ShipOpen && _host.Player.Hunter == Hunter.Samus;
+    bool SuitShown => _suit != null && _host != null && !ShipOpen && _host.Player.Hunter == Hunter.Samus && !CampaignDarkSamus;
 
     // MphRead's hooks for the main player's body (PlayerDraw.cs), on only while the campaign's own step runs: MphRead
     // leaves the body / ball the suit has to CampaignSuit, and draws the body in first person for the third-person view
+    bool MatchRadarOn => MphRead.GameState.RadarPlayers || _radarPickups; // a match's radar (SetPlayerHooks, FirstFrameAhead)
+
     void SetPlayerHooks(bool on)
     {
         PlayerEntity.HostOwnMainBiped = on && SuitShown && _suit!.HasBody;
@@ -586,17 +623,20 @@ internal sealed partial class CampaignRenderer : IGlScreen
         PlayerEntity.HostPrimeRadar = !MphRead.GameState.SinglePlayer || _campaignRadar;
         PlayerEntity.HostPrimeMiniMap = campaignMiniMap;
         PlayerEntity.HostPrimeRadarPickups = _radarPickups;
-        PlayerEntity.HostPrimeHud = on && (MphRead.GameState.SinglePlayer ? _campaignRadar || campaignMiniMap : MphRead.GameState.RadarPlayers || _radarPickups);
+        PlayerEntity.HostPrimeHud = on && (MphRead.GameState.SinglePlayer ? _campaignRadar || campaignMiniMap : MatchRadarOn);
         PlayerEntity.HostNoHelmet = on && MainHasNoHelmet(); // Zero Suit: no helmet frame round the screen (ZeroSuitGunTip.cs)
         if (on && !RecompSettings.PublicBuild) MphRecomp.Frontend.HudMiniMap.Install(Paths.FileSystem); // the mini map's 3D room (the pause map's model; none in a public build)
         SetSkinHooks(on); // every seat's multiplayer skin (MatchSkins.cs)
     }
 
-    void DrawSuit(Scene scene, SuitPass pass)
+    // across: as DrawSkinSeats (MatchSkins.cs)
+    void DrawSuit(Scene scene, SuitPass pass, bool across = false)
     {
         if (!SuitShown || scene != _host!.Scene) return;
+        if (pass is SuitPass.Translucent or SuitPass.Additive && AcrossWater(scene, _host.Player) != across) return;
         PlayerEntity p = _host.Player;
         TintCampaignSuit(_suit!); // the file's colour (MatchSkins.cs)
+        BodyRoomLight.Set(scene, p.HostLights);
         if (p.IsAltForm)
         {
             if (_suit!.HasBall && p.Flags2.TestFlag(PlayerFlags2.DrawnThirdPerson)) _suit.DrawBall(p, SmoothView(p, scene), scene.PerspectiveMatrix, pass, alpha: p.CurAlpha);
@@ -609,6 +649,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             try { _suit.DrawBody(p, SmoothView(p, scene), scene.PerspectiveMatrix, pass, PlayerEntity.HostMainBipedAlpha); }
             finally { _suit.Ice = null; }
         }
+        BodyRoomLight.Clear();
         GLES30.GlUseProgram(_program);
         GLES30.GlBindVertexArray(0);
         GLES30.GlActiveTexture(GLES30.GlTexture0);
@@ -742,7 +783,10 @@ internal sealed partial class CampaignRenderer : IGlScreen
 
     // LineVao/LineVbo/LineCount: the polygons' outlines, built the first time the mesh is drawn as a wireframe (-1 = not yet)
     sealed class GpuMesh { public int Vao, Vbo, Count, LineVao, LineVbo, LineCount = -1; public long LastUsed; }
-    sealed class GpuTexture { public int Tex, Version; public long LastUsed; public bool Ramp; } // Ramp: TEXTURE FILTER keeps it pixel (CampaignRenderer.TextureFilter.cs)
+    sealed class GpuTexture // Ramp: TEXTURE FILTER keeps it pixel (CampaignRenderer.TextureFilter.cs)
+    {
+        public int Tex, Version; public long LastUsed; public bool Ramp;
+    }
     readonly Dictionary<int, GpuMesh> _meshes = new();
     readonly Dictionary<int, GpuTexture> _textures = new();
     readonly int[] _samplers = new int[9]; // [xRepeat * 3 + yRepeat]
@@ -769,6 +813,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         CampaignGlCache.Program(FxVert, FxFrag, "Prime effects (drone)");
         CampaignGlCache.Program(FxVert, HyperGradeFrag, "Hyper Beam grade");
         CampaignGlCache.Program(ParaVert, ParaFrag, "Brawl effects (Paralyzer)");
+        SnowGpuGl(); // the falling snow's program and flake buffer (CampaignRenderer.SnowGpu.cs)
         Log.Info("MPHPerf", $"late effect programs warmed at load in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms");
     }
 
@@ -787,6 +832,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _gun?.ResetGl();
         _suit?.ResetGl();
         ResetSkinsGl(); // MatchSkins.cs
+        _cannonWarmed = null; // MatchArmCannon.cs
         if (_gearLoad?.Task.IsCompletedSuccessfully == true)
         {
             var (g, s) = _gearLoad.Task.Result;
@@ -914,8 +960,13 @@ internal sealed partial class CampaignRenderer : IGlScreen
                 Log.Info("MPHCampaign", $"started {_room} in {sw.ElapsedMilliseconds} ms ({width}x{height})"
                     + (_host?.Match != null ? $": {CampaignHost.MatchLoadTimes}" : ""));
                 long finishStart = sw.ElapsedMilliseconds;
-                FinishGearLoad();
-                FinishSkinLoads();
+                // (the star map shows no suit, gun or skin: they go in over its frames, UpdateGear, and LAND waits for any
+                // still loading, LandShip; waiting here kept the map off the screen 0.2 s longer, Odin 2026-12-24)
+                if (_shipPage != ShipPage.PlanetSelect)
+                {
+                    FinishGearLoad();
+                    FinishSkinLoads();
+                }
                 FinishArenaHdNow(); // an Echoes arena opens finished, no stand-in first (CampaignArena.cs)
                 Log.Info("MPHCampaign", $"gear, skins and arena finished in {sw.ElapsedMilliseconds - finishStart} ms");
             }
@@ -936,17 +987,23 @@ internal sealed partial class CampaignRenderer : IGlScreen
 
     double _accum;
     readonly Stopwatch _clock = Stopwatch.StartNew();
+    readonly Stopwatch _simWatch = new(), _drawWatch = new(); // OnDrawFrame's own, restarted every frame
     double _lastTime;
     double _simMs, _drawMs;
     int _statusCountdown;
-    int _fpsFrames;
-    double _fpsStart;
-    float _fps;
+    static float _fps => FpsCounter.Fps; // the app's one count (Platform/FpsCounter.cs)
+
+    MphRecomp.Diagnostics.CrashCrumb.Scope _firstFrames; // (12-10) frames 1-3 as a crash breadcrumb
 
     public void OnDrawFrame()
     {
         _frame++;
+        // the game screen's first frames (a new room's first draws make its textures, buffers and programs) say so in the
+        // crash breadcrumbs (Core Diagnostics/CrashCrumb), for a driver crash's report at the next start
+        if (_frame == 1) _firstFrames = MphRecomp.Diagnostics.CrashCrumb.Step($"the game screen's first frames ({_host?.Scene.Room?.Meta.Name ?? "?"})");
+        else if (_frame == 4) _firstFrames.Dispose();
         if (LeaveFrame()) return; // QUIT's YES pressed: handing over to the menus (CampaignRenderer.LeaveForMenus.cs)
+        PerfHold(); // dev perfoff hold<ms> only, untimed (CampaignRenderer.SkipDraw.cs)
         CpuMark(0); // dev cpusplit (CampaignRenderer.CpuSplit.cs)
         // the in-ship menu's OPTIONS may have changed the aim settings: reload them when it closes
         if (_aimShipWasOpen && !ShipOpen) ReloadAimFromSettings();
@@ -958,8 +1015,10 @@ internal sealed partial class CampaignRenderer : IGlScreen
         _perfSimMs = 0; _perfSteps = 0;
         _perfMeshN = 0; _perfMeshMs = 0; _perfTexN = 0; _perfTexMs = 0;
         BackFrame();
-        PollMods(); // mods: mod_data.json flush, PC hot reload, errors on screen (ModToasts.cs)
-        if (_openPauseMenu)
+        // mods: mod_data.json flush, PC hot reload, errors on screen (ModToasts.cs); not while a room loads on a worker under
+        // its landing film, whose events run the mods there
+        if (_landing == null && _cockpitPreload == null) PollMods();
+        if (_openPauseMenu && _landing == null) // (a landing's film, its room still loading: the menu opens once it's in)
         {
             _openPauseMenu = false;
             if (_host != null && !ShipOpen)
@@ -1018,8 +1077,10 @@ internal sealed partial class CampaignRenderer : IGlScreen
             double rate = ReplayRate(); // first: a replay seek resets _accum (MatchReplay.cs)
             _accum = ExportAccum(_accum, rate, dt); // real time, or a replay's video export's fixed clock (MatchReplay.Export.cs)
             int steps = 0;
-            var sim = Stopwatch.StartNew();
+            Stopwatch sim = _simWatch;
+            sim.Restart();
             long simAlloc = GC.GetAllocatedBytesForCurrentThread();
+            SkipDrawPlan(); // the frame's earlier steps build no draw list (CampaignRenderer.SkipDraw.cs)
             while (_accum >= 1 / 60.0 && steps < ReplayStepCap && !_host.Ended && !MovieHoldsSim)
             {
                 _accum -= 1 / 60.0;
@@ -1028,6 +1089,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
                 try
                 {
                     SetPlayerHooks(true);
+                    SkipDrawBefore(steps);
                     try
                     {
                         DevStartAtStep(); // dev startat (CampaignDevStartAt.cs)
@@ -1040,11 +1102,17 @@ internal sealed partial class CampaignRenderer : IGlScreen
                     }
                     finally
                     {
+                        SkipDrawAfter();
                         SetPlayerHooks(false);
                     }
+                    // a replay whose restart was refused (an old recording that no longer plays exactly: MatchReplay.RestartReplay ->
+                    // StartMatchReplayed) has no match any more; _error holds its REPLAY REFUSED text, shown as a refused start is
+                    // (public 0.6.1 / 0.6.2 crashed here, Odin 2026-12-08)
+                    if (_host == null) break;
                     CpuMark(CpuSegSimLooks);
                     bool seen = !ReplayStepUnseen; // a replay seek's steps nobody sees skip the looks (MatchReplay.cs)
                     if (seen) _gun?.Viewmodel.Update(_host.Player, 1 / 60f);
+                    if (seen) _gun?.Effects?.Update(_host.Player);
                     if (seen) SmoothRecordStep(); // smooth frames: this step's camera and entities (CampaignSmoothFrames.cs)
                     StepBossSkip(); // CampaignBossSkip.cs: dev "Escape tests" start, a no-op otherwise
                     if (!_host.Ended && seen)
@@ -1062,51 +1130,61 @@ internal sealed partial class CampaignRenderer : IGlScreen
                     break;
                 }
             }
-            ExportAfterSteps(); // MatchReplay.Export.cs
-            if (_host.Ended) StopPillarFx(); // TickSkins stops at the match's end, so the gate's loops stop here
-            if (steps == 0 && ReplayFreeCam && !_host.Ended && _error == null)
+            if (_host == null)
             {
-                // a replay's free cam flies every picture (MatchReplay.cs), not only on the steps: between steps and paused
-                // its view and draw list are worked out again with nothing stepped (owner 2026-10-27: free cam felt bumpy)
-                SetPlayerHooks(true);
-                try
+                _error ??= "REPLAY REFUSED: it no longer plays exactly as recorded"; // (the refused restart above)
+            }
+            else
+            {
+                ExportAfterSteps(); // MatchReplay.Export.cs
+                SkipDrawRefresh(); // (only when the loop stopped on a skipped step: CampaignRenderer.SkipDraw.cs)
+                if (_host.Ended) StopPillarFx(); // TickSkins stops at the match's end, so the gate's loops stop here
+                if (steps == 0 && ReplayFreeCam && !_host.Ended && _error == null)
                 {
-                    _host.Scene.HostRefreshView();
+                    // a replay's free cam flies every picture (MatchReplay.cs), not only on the steps: between steps and paused
+                    // its view and draw list are worked out again with nothing stepped (owner 2026-10-27: free cam felt bumpy)
+                    SetPlayerHooks(true);
+                    try
+                    {
+                        _host.Scene.HostRefreshView();
+                    }
+                    finally
+                    {
+                        SetPlayerHooks(false);
+                    }
                 }
-                finally
+                _paceSimAlloc += GC.GetAllocatedBytesForCurrentThread() - simAlloc;
+                _paceFrameSim = sim.Elapsed.TotalMilliseconds;
+                if (steps > 0)
                 {
-                    SetPlayerHooks(false);
+                    _simMs = sim.Elapsed.TotalMilliseconds / steps;
+                    _perfSimMs = sim.Elapsed.TotalMilliseconds;
+                    _perfSteps = steps;
                 }
-            }
-            _paceSimAlloc += GC.GetAllocatedBytesForCurrentThread() - simAlloc;
-            _paceFrameSim = sim.Elapsed.TotalMilliseconds;
-            if (rate == 1) CadenceCount(steps); // how evenly the steps were shown (CampaignSmoothFrames.cs, MPHSmooth)
-            if (steps > 0)
-            {
-                _simMs = sim.Elapsed.TotalMilliseconds / steps;
-                _perfSimMs = sim.Elapsed.TotalMilliseconds;
-                _perfSteps = steps;
-            }
-            // a shot door loads the next room on a worker thread; if that throws, the door never opens -- say why
-            if (MphRead.Entities.RoomEntity.TransitionFailure is Exception roomLoad)
-            {
-                MphRead.Entities.RoomEntity.TransitionFailure = null;
-                _error = $"room load failed: {roomLoad.GetType().Name}: {roomLoad.Message}";
-                Log.Error("MPHCampaign", "room load failed: " + roomLoad);
-            }
-            if (_host.Ended && _error == null)
-            {
-                StopTurretSfx(); // its loops (CampaignRenderer.TurretSfx.cs)
-                if (!TryEndMatch()) // a match holds its results (MatchSession.cs)
-                    OnHostEnded(); // boarded the ship, an ending, or quit at game over
+                // a shot door loads the next room on a worker thread; if that throws, the door never opens -- say why
+                if (MphRead.Entities.RoomEntity.TransitionFailure is Exception roomLoad)
+                {
+                    MphRead.Entities.RoomEntity.TransitionFailure = null;
+                    _error = $"room load failed: {roomLoad.GetType().Name}: {roomLoad.Message}";
+                    Log.Error("MPHCampaign", "room load failed: " + roomLoad);
+                }
+                MatchEndAhead(); // a match's last fade to black: the menus' next arena read ahead (CampaignRenderer.LeaveForMenus.cs)
+                if (_host.Ended && _error == null)
+                {
+                    StopTurretSfx(); // its loops (CampaignRenderer.TurretSfx.cs)
+                    if (!TryEndMatch()) // a match holds its results (MatchSession.cs)
+                        OnHostEnded(); // boarded the ship, an ending, or quit at game over
+                }
             }
         }
+        if (LeaveFrame()) return; // a match just ended and its game is gone: black until the menus (LeaveAtMatchEnd)
         CpuMark(2);
         TalkWithoutSteps();
         UpdateGear(); // the suit / gun GL objects, a few per frame, and a suit change's swap
         MovieUpdate(_paused || menuOpen || PhotoOpen ? 0 : dt); // in-game cutscenes (CampaignMovie.cs)
         SpeedrunFrame(frameInterval, dt, menuOpen); // the speedrun timer's real time + ship/movie time (SpeedrunTimer.cs)
-        var draw = Stopwatch.StartNew();
+        Stopwatch draw = _drawWatch;
+        draw.Restart();
         long drawAlloc = GC.GetAllocatedBytesForCurrentThread();
         GpuTimerBegin();
         ExportBeginPicture(); // a video export draws at the video's size into its own target (MatchReplay.Export.cs)
@@ -1140,24 +1218,25 @@ internal sealed partial class CampaignRenderer : IGlScreen
         PhotoHudDraw(_width, _height); // photo mode's help, a screenshot's saved note (CampaignRenderer.PhotoMode.cs)
         if (PauseMenu?.IsOpen == true)
         {
+            StepColourPictures(); // HUNTER COLOUR's pictures (CampaignRenderer.ColourPictures.cs)
             PauseMenu.Draw(_width, _height);
         }
         // new rooms' meshes/textures up ahead of their first draw, after this frame's (CampaignRenderer.RoomWarm.cs)
         if (!MovieShowing && ViewScene is Scene warmScene) RoomWarmGl(warmScene);
         GcPointFrame(PauseMenu?.IsOpen == true); // the nursery emptied where nobody sees it (CampaignRenderer.GcPoints.cs)
+        // a match on screen, paused or in photo mode too: the ground snow's background build waits (HolidayGround.Prebuild).
+        // TickHolidaySnow only says so on sim steps, so 3 s into the pause it began a map maker map's sky maps (~1.4 s and
+        // ~400 MB of garbage a layer) and finished after the pause closed: a nursery GC every ~25 frames, 26-38 ms each
+        // (Odin 2026-12-20 18:50:09 and 18:50:37, spirit1dm1)
+        if (_host != null && !_host.IsMenuBackdrop && !_host.Ended) MphRecomp.Holiday.HolidayGround.MatchPlaying();
         GpuTimerEnd();
         _drawMs = draw.Elapsed.TotalMilliseconds;
         _paceDrawAlloc += GC.GetAllocatedBytesForCurrentThread() - drawAlloc;
         CpuMark(CpuSegTail);
-        if (++_fpsFrames >= 60)
-        {
-            _fps = (float)(_fpsFrames / (now - _fpsStart));
-            _fpsStart = now;
-            _fpsFrames = 0;
-        }
+        if (PauseMenu?.IsOpen == true) FpsCounter.Settings = PauseMenu.Settings; // (its rows show as they're changed)
         if (--_statusCountdown <= 0)
         {
-            _statusCountdown = 30;
+            _statusCountdown = Math.Clamp((int)(_fps / 2), 1, 30); // half a second, also at a low frame rate
             StatusSink?.Invoke(WithReplayNotice(WithModToast(Status())));
         }
         int room = _host?.RoomId ?? -1;
@@ -1195,7 +1274,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
         {
             _perfTypical += (Math.Min(interval, 33) - _perfTypical) * 0.01; // (a 60 Hz screen settles at 16.7 in ~5 s)
         }
-        if (_frame > 2 && (work > 16 || slow) && !ShipOpen && !_paused && PauseMenu?.IsOpen != true)
+        // (frames 1-2, the match's very first pictures, always: their uploads are the first-frame cost, 12-20)
+        if ((_frame <= 2 || work > 16 || slow) && !ShipOpen && !_paused && PauseMenu?.IsOpen != true)
         {
             int second = (int)frameStart;
             if (second != _perfSecond)
@@ -1342,8 +1422,10 @@ internal sealed partial class CampaignRenderer : IGlScreen
         PadState pad = Pad;
         PlayerEntity p = _host!.Player;
         bool a = pad[PadButton.A], b = pad[PadButton.B], r1 = pad[PadButton.R1];
-        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp], down = pad.HatY >= 0.5f || pad[PadButton.DpadDown];
-        bool left = pad.HatX <= -0.5f || pad[PadButton.DpadLeft], right = pad.HatX >= 0.5f || pad[PadButton.DpadRight];
+        // (the arrow keys too, for the dev placers and the solo zoom; in play they are keyboard binds of their own,
+        // KeyboardMouseInput.FixedArrow, and the pad's binds below never see them)
+        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp] || KeyUp, down = pad.HatY >= 0.5f || pad[PadButton.DpadDown] || KeyDown;
+        bool left = pad.HatX <= -0.5f || pad[PadButton.DpadLeft] || KeyLeft, right = pad.HatX >= 0.5f || pad[PadButton.DpadRight] || KeyRight;
         bool pressA = a && !_prevA, pressB = b && !_prevB, pressR1 = r1 && !_prevR1;
         // ZOOM STEP zoomed: zoom in / out's buttons and keys do only that (PadBindings / KeyboardMouseInput.ZoomStepping)
         _padBinds.ZoomStepping = MphRecomp.Input.ZoomAim.Step && AimZoomed;
@@ -1366,6 +1448,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             _gunComboUsed = false;
         }
         _prevL3 = l3;
+        if (TakeStatusKeyCycle() && _statusText) _statusMode = (_statusMode + 1) % 3; // a PC's F3 let go (CampaignRenderer.PcKeys.cs)
         bool pressUp = up && !_prevUp, pressDown = down && !_prevDown, pressLeft = left && !_prevLeft, pressRight = right && !_prevRight;
         _prevA = a; _prevB = b; _prevR1 = r1; _prevUp = up; _prevDown = down; _prevLeft = left; _prevRight = right;
         // a dev solo run's pickup placement editor has the D-pad and Select (PickupPlacer.cs)
@@ -1572,7 +1655,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         // while it is still
         if (km == null) _lookMouse = true;
         else if (pointer != System.Numerics.Vector2.Zero) _lookMouse = mouseAim == pointer;
-        input.AimDelta += stylusAim;
+        if (!SoloOrbitDrag(stylusAim)) input.AimDelta += stylusAim; // (TOUCH AIM: STYLUS turns the solo orbit camera instead)
         System.Numerics.Vector2 gyro = GyroAimDelta(); // gyro aim, added to the stick's (CampaignGyro.cs)
         TraceInput(pad, input.AimDelta, gyro);
         input.AimDelta += gyro;
@@ -1679,7 +1762,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         }
         if (ShipOpen || MovieShowing || MapOpen)
         {
-            return ShipOpen || MapOpen ? "" : MovieStatus();
+            return ShipOpen && _landing == null || MapOpen ? "" : MovieStatus();
         }
         if (_host == null)
         {
@@ -1719,6 +1802,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
     {
         CpuMark(CpuSegClear);
         Scene? view = ViewScene; // the session's scene, or the planet select's deep space (CampaignShip.cs)
+        WarmArmCannon(view); // (wiped by the clear: MatchArmCannon.cs)
+        WarmHudDraw(); // (as is this: CampaignRenderer.HudStyle.cs)
         Color4 clear = view?.ClearColor ?? new Color4(0, 0, 0, 1);
         GLES30.GlClearColor(clear.R, clear.G, clear.B, 1);
         GLES30.GlClearStencil(0);
@@ -1733,8 +1818,17 @@ internal sealed partial class CampaignRenderer : IGlScreen
         if (MovieShowing)
         {
             MovieDraw();
-            WarmSceneGl(view); // the scene's meshes/textures go up while the movie hides it (#37b)
-            PlayerEntity.WarmPrimeHud(); // the radar + mini map made ahead, a step a frame (PlayerPrimeHud.cs)
+            bool sceneUp = WarmSceneGl(view, firstFree: true); // the scene's meshes/textures go up while the movie hides it (#37b)
+            // the radar + mini map made ahead, a step a frame (PlayerPrimeHud.cs). Their switch (HostPrimeHud) is on only
+            // inside the game's own step, and none runs here: without it nothing was made until the movie's end
+            SetPlayerHooks(true);
+            try { PlayerEntity.WarmPrimeHud(); }
+            finally { SetPlayerHooks(false); }
+            if (sceneUp && !PlayerEntity.HostFirstHunt)
+            {
+                HudLayoutLoad(); // (which parts are styled, for this hunter)
+                HudStyleWarm(); // the styled HUD parts, a piece a frame (CampaignRenderer.HudStyle.cs)
+            }
             return;
         }
         // First Hunt has no landing movie: its level goes up during play, a little a frame, so a room's first sight
@@ -1746,6 +1840,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         Scene scene = view;
         bool viewWarp = BeginViewWarp(scene); // view framing test toggle (CampaignView.cs)
         GLES30.GlUseProgram(_program);
+        ItemUniformsReset(); // DrawItem's uniform copies start over each frame (CampaignRenderer.ItemUniforms.cs)
         GLES30.GlEnable(GLES30.GlDepthTest);
         GLES30.GlEnable(GLES30.GlBlend);
         GLES30.GlBlendFunc(GLES30.GlSrcAlpha, GLES30.GlOneMinusSrcAlpha);
@@ -1770,8 +1865,12 @@ internal sealed partial class CampaignRenderer : IGlScreen
         // the Pirate Blaster: MPH's gun shows the Power Beam's colour for it (PirateBlaster.BaseIndex), so the Prime gun's lights
         // take the blaster's own red-orange instead (its bolts' core, RGB555 31,12,4; owner 10-18)
         if (_host?.Player is PlayerEntity gunner && gunner.CurrentWeapon == BeamType.PirateBlaster) _gunTint = BlasterGunTint;
+        CpuSub("quads, uniforms");
         if (UpdateArmCannon(scene)) _gunActive = false; // a native body's own arm cannon instead (MatchArmCannon.cs)
+        PlayerEntity.HostOwnPowerBeamGlow = _gunActive && _gun?.Effects != null && !_primeBeamsOff; // (hides MPH's own flash and glow)
+        PrimeGunFx(scene); // MPH's muzzle effects on the Prime muzzle (CampaignRenderer.PrimeGunPlace.cs)
 
+        CpuSub("arm cannon update");
         UpdateBodyCut(scene);
         GpuNoteDrawn(opaque, decal, trans);
         bool waterPickups = SplitWaterPickups(scene, ref opaque, ref decal, ref trans); // after Echoes water (CampaignArena.cs)
@@ -1809,6 +1908,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         GLES30.GlDepthFunc(GLES30.GlLequal);
         GpuMark(GpuSegBehind);
         layers.BeginBackLayer();
+        DrawSeatsAcrossWater(scene); // see-through suit parts under the water's surface, before it (CampaignArena.cs)
         // the Echoes arena's blended surfaces (glass, fluids) before the room's translucent effects, so a charge glow or
         // a beam's impact in front of Dark Water or glass isn't blended over by it (CampaignArena.cs)
         DrawArena(scene, 1, GLES30.GlLequal);
@@ -1820,18 +1920,37 @@ internal sealed partial class CampaignRenderer : IGlScreen
         DrawFadingGun(scene, opaque, decal); // Trace's cloaked gun, as one piece (CampaignRenderer.FadingGun.cs)
         GLES30.GlDisable(CullFaceCap);
         GpuMark(GpuSegSuit);
-        DrawArenaUnderwater(scene); // the view's tint inside Echoes water (CampaignArena.cs)
+        // with the camera under water its tint goes over the suits' and skins' see-through and glowing parts below too, as
+        // over their solid ones (owner 12-23: Dark Samus's shoulders in Pipeline kept their dry colours), and the pickups
+        // over it; Prime draws its camera filters after the whole world as well. Out of the water: the order as it was
+        bool underwater = ArenaUnderwater(scene); // CampaignArena.cs
         DrawQuarryFlash(); // Main Quarry's exploding crate's flash (CampaignRenderer.QuarryFx.cs)
-        if (waterPickups) DrawWaterPickups(scene); // item pickups over the water and its tint (CampaignArena.cs)
+        if (waterPickups && !underwater) DrawWaterPickups(scene); // item pickups over the water (CampaignArena.cs)
+        CpuSub("water");
         // the HD suit's see-through and glowing parts, over everything else in the room
         DrawSuit(scene, SuitPass.Translucent);
         DrawSuit(scene, SuitPass.Additive);
+        CpuSub("suit");
         DrawSkins(scene, SuitPass.Translucent);
         DrawSkins(scene, SuitPass.Additive);
+        CpuSub("skins");
+        // a Prime cannon's own flash and charge glow, and its light beams (CampaignRenderer.PrimeGunFx.cs): over every effect
+        // in the room, as Prime draws its gun last (owner 12-26: shots' wall marks showed over the held orb)
+        DrawPrimeGunFx(scene);
+        DrawPrimeGunBeams(scene);
+        DrawPrimeBloom(); // Corruption's glow on its flash, shots and hits (CampaignRenderer.PrimeBloom.cs)
+        CpuSub("gunfx");
+        if (underwater)
+        {
+            DrawArenaUnderwater(); // the view's tint inside Echoes water (CampaignArena.cs)
+            if (waterPickups) DrawWaterPickups(scene); // ... and the item pickups over it
+        }
         DrawArenaGlass(scene); // the imported arena props' see-through parts (the lenses), last (CampaignArena.cs)
+        CpuSub("glass");
         GLES30.GlDepthMask(true);
         GLES30.GlDepthFunc(GLES30.GlLess);
         if (viewWarp) EndViewWarp(scene); // the Panini warp onto the screen, under the HUD (CampaignView.cs)
+        CpuSub("warp");
         GpuMark(GpuSegHud);
         if (!ShipOpen && !PhotoOpen && (!_menuBackdrop || HudPreview)) DrawDisruption(scene); // a disrupting hit's wobble, under the HUD (CampaignRenderer.Disruption.cs)
         if (!ShipOpen && !PhotoOpen && (!_menuBackdrop || HudPreview)) DrawHud(scene); // (the menus' HUD preview: its HUD) the cockpit view under the in-ship menu has no HUD (CampaignShip.cs)
@@ -1860,6 +1979,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         int hudItems = ExportNoHud ? 0 : scene.HudItemCount; // (a replay's HIDE hides only its own bar, owner 2026-10-27; free cam records none)
         bool reticleMoves = LookReticleShift(scene, out float reticleDx, out float reticleDy); // the aim view (CampaignLookAhead.cs)
         bool hudLayout = HudLayoutPrepare(scene); // the custom HUD (CampaignRenderer.HudLayout.cs; dev only)
+        CpuSub("hud layout");
         HudReticlePrepare(scene, reticleMoves, reticleDx, reticleDy); // a custom reticle (CampaignRenderer.HudReticle.cs; dev only)
         for (int i = 0; i < hudItems; i++)
         {
@@ -1897,7 +2017,9 @@ internal sealed partial class CampaignRenderer : IGlScreen
             }
             DrawHudQuad(l, r, t, b);
         }
+        CpuSub("hud items");
         HudReticleDraw();
+        CpuSub("hud styled parts, reticle");
         float fade = PlayerEntity.HostNoViewer ? 0 : scene.HostFadeAmount; // a replay's free cam: not the main player's eyes
         if (fade > 0)
         {
@@ -1979,7 +2101,9 @@ internal sealed partial class CampaignRenderer : IGlScreen
 
     static void UploadPixels(ColorRgba[] pixels, int width, int height)
     {
-        byte[] bytes = MemoryMarshal.AsBytes(pixels.AsSpan(0, width * height)).ToArray();
+        // the pixels in place: a byte[] copy of each made ~26 MB of garbage in a match's first second (1190 textures,
+        // spirit1dm1 on the Odin 2026-12-20), and the nursery collection that follows it
+        System.ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(pixels.AsSpan(0, width * height));
         GLES30.GlTexImage2D(GLES30.GlTexture2d, 0, GLES30.GlRgba, width, height, 0, GLES30.GlRgba, GLES30.GlUnsignedByte, bytes);
     }
 
@@ -1989,24 +2113,35 @@ internal sealed partial class CampaignRenderer : IGlScreen
     {
         if (GunWaitsForWarp) return; // Panini: drawn after the warp instead, unwarped (CampaignView.cs)
         if (_host!.Player.HostSeated) return; // the turret's seat: no gun (Echoes stops it there)
-        Matrix4 model = _gun!.Viewmodel.ModelMatrix(_host!.Player, _gun.Scale, _gun.RestMuzzle);
-        // GunProjection: the gun's own projection, so no view mode resizes it (CampaignView.cs)
-        Matrix4 proj = GunProjection(scene);
+        // a gun imported with its own game's rules sits where that game draws it (CampaignRenderer.PrimeGunPlace.cs)
+        if (!PrimeGunPlacement(scene, out Matrix4 model, out Matrix4 proj))
+        {
+            model = _gun!.Viewmodel.ModelMatrix(_host!.Player, _gun.Scale, _gun.RestMuzzle);
+            // GunProjection: the gun's own projection, so no view mode resizes it (CampaignView.cs)
+            proj = GunProjection(scene);
+        }
         double seconds = _clock.Elapsed.TotalSeconds;
-        if (pass == CampaignGun.GunPass.Full && _gun.HasDepthPass)
+        CampaignGun? arm = PrimeArmPlacement(scene, out Matrix4 armModel) ? _gun!.Arm : null;
+        PrimeGunLights(scene, arm); // the room's light and the charge's (CampaignRenderer.PrimeGunFx.cs)
+        void Draw(CampaignGun.GunPass p)
+        {
+            _gun!.Draw(model, GunView(scene), proj, _gunTint, seconds, p);
+            arm?.Draw(armModel, GunView(scene), proj, _gunTint, seconds, p);
+        }
+        if (pass == CampaignGun.GunPass.Full && _gun!.HasDepthPass)
         {
             GLES30.GlColorMask(false, false, false, false);
-            _gun.Draw(model, GunView(scene), proj, _gunTint, seconds, CampaignGun.GunPass.Prepass);
+            Draw(CampaignGun.GunPass.Prepass);
             GLES30.GlColorMask(true, true, true, true);
             pass = CampaignGun.GunPass.AfterPrepass;
         }
         if (pass == CampaignGun.GunPass.Prepass)
         {
             GLES30.GlColorMask(false, false, false, false);
-            _gun.Draw(model, GunView(scene), proj, _gunTint, seconds, pass);
+            Draw(pass);
             GLES30.GlColorMask(true, true, true, true);
         }
-        else _gun.Draw(model, GunView(scene), proj, _gunTint, seconds, pass);
+        else Draw(pass);
         GLES30.GlUseProgram(_program);
         GLES30.GlBlendFunc(GLES30.GlSrcAlpha, GLES30.GlOneMinusSrcAlpha);
         GLES30.GlDepthFunc(restoreDepthFunc);
@@ -2017,8 +2152,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
     void PausedInput()
     {
         PadState pad = Pad;
-        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp], down = pad.HatY >= 0.5f || pad[PadButton.DpadDown];
-        bool left = pad.HatX <= -0.5f || pad[PadButton.DpadLeft], right = pad.HatX >= 0.5f || pad[PadButton.DpadRight];
+        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp] || KeyUp, down = pad.HatY >= 0.5f || pad[PadButton.DpadDown] || KeyDown;
+        bool left = pad.HatX <= -0.5f || pad[PadButton.DpadLeft] || KeyLeft, right = pad.HatX >= 0.5f || pad[PadButton.DpadRight] || KeyRight;
         bool flourishRight = right && !_pPrevRight;
         bool cannon = ArmCannonInput(up && !_pPrevUp, down && !_pPrevDown, left && !_pPrevLeft); // MatchArmCannon.cs
         if (_gun != null && !cannon)
@@ -2030,12 +2165,14 @@ internal sealed partial class CampaignRenderer : IGlScreen
             }
             if (up && !_pPrevUp)
             {
-                _gun.Scale *= 1.05f;
+                if (_gun.Viewmodel.Driver != null) _gun.Fit *= 1.05f; // CampaignRenderer.PrimeGunPlace.cs
+                else _gun.Scale *= 1.05f;
                 _statusCountdown = 0;
             }
             if (down && !_pPrevDown)
             {
-                _gun.Scale /= 1.05f;
+                if (_gun.Viewmodel.Driver != null) _gun.Fit /= 1.05f;
+                else _gun.Scale /= 1.05f;
                 _statusCountdown = 0;
             }
         }
@@ -2053,7 +2190,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         string text = "PAUSED (Start to resume)";
         if (_gun != null)
         {
-            text += $"\nFirst-person gun: {(_primeGun ? $"Prime ({System.IO.Path.GetFileName(_gunDir)}), size {_gun.Scale:0.000}" : "MPH")}"
+            text += $"\nFirst-person gun: {(_primeGun ? $"Prime ({System.IO.Path.GetFileName(_gunDir)}), size {(_gun.Viewmodel.Driver != null ? _gun.Fit : _gun.Scale):0.000}" : "MPH")}"
                 + "  -- D-pad left: MPH / Prime gun, up/down: size";
         }
         text += ArmCannonPauseText(); // MatchArmCannon.cs
@@ -2082,59 +2219,69 @@ internal sealed partial class CampaignRenderer : IGlScreen
             return; // debug volumes: not drawn
         }
         // per-draw GL calls go through GlNative (straight to the driver), not GLES30's JNI -- see GlNative.cs
+        // each uniform is sent only when it differs from what the program holds (CampaignRenderer.ItemUniforms.cs;
+        // perfoff itemcache: every one sent for every item, as before 12-11)
+        if (!PerfOff.ItemCache || _icProgram != _program) ItemUniformsReset();
         LightInfo light = item.LightInfo;
-        GlNative.Uniform3f(U("u_light0Dir"), light.Light1Vector.X, light.Light1Vector.Y, light.Light1Vector.Z);
-        GlNative.Uniform3f(U("u_light0Color"), light.Light1Color.X, light.Light1Color.Y, light.Light1Color.Z);
-        GlNative.Uniform3f(U("u_light1Dir"), light.Light2Vector.X, light.Light2Vector.Y, light.Light2Vector.Z);
-        GlNative.Uniform3f(U("u_light1Color"), light.Light2Color.X, light.Light2Color.Y, light.Light2Color.Z);
+        Ic3(_icLight0Dir, ref _cLight0Dir, light.Light1Vector);
+        Ic3(_icLight0Color, ref _cLight0Color, light.Light1Color);
+        Ic3(_icLight1Dir, ref _cLight1Dir, light.Light2Vector);
+        Ic3(_icLight1Color, ref _cLight1Color, light.Light2Color);
         if (item.MatrixStackCount > 0)
         {
-            GlNative.UniformMatrix4(U("u_bones"), item.MatrixStackCount, item.MatrixStack);
+            GlNative.UniformMatrix4(_icBones, item.MatrixStackCount, item.MatrixStack);
+            _cBonesSet = false;
         }
         else
         {
-            SetMatrix(U("u_bones"), item.Transform);
+            IcMatrix(_icBones, ref _cBones, ref _cBonesSet, item.Transform);
         }
         SmoothItemView(item, scene); // its entity carried on (CampaignSmoothFrames.cs)
         bool viewmodel = _vmProjOn && item.HostViewmodel;
         if (viewmodel) SetMatrix(U("u_projection"), _vmProj); // MPH's gun at the default FOV's framing (CampaignView.cs)
-        SetMatrix(U("u_billboard"), item.BillboardMode == BillboardMode.Sphere ? scene.ViewInvRotMatrix
+        IcMatrix(_icBillboard, ref _cBillboard, ref _cBillboardSet, item.BillboardMode == BillboardMode.Sphere ? scene.ViewInvRotMatrix
             : item.BillboardMode == BillboardMode.Cylinder ? scene.ViewInvRotYMatrix : Matrix4.Identity);
         // DoMaterial
-        GlNative.Uniform1i(U("u_lit"), scene.RoomLighting && item.Lighting ? 1 : 0);
-        GlNative.Uniform3f(U("u_matDiffuse"), item.Diffuse.X, item.Diffuse.Y, item.Diffuse.Z);
-        GlNative.Uniform3f(U("u_matAmbient"), item.Ambient.X, item.Ambient.Y, item.Ambient.Z);
-        GlNative.Uniform3f(U("u_matSpecular"), item.Specular.X, item.Specular.Y, item.Specular.Z);
-        GlNative.Uniform3f(U("u_matEmission"), item.Emission.X, item.Emission.Y, item.Emission.Z);
+        Ic1i(_icLit, ref _cLit, scene.RoomLighting && item.Lighting ? 1 : 0);
+        Ic3(_icDiffuse, ref _cDiffuse, item.Diffuse);
+        Ic3(_icAmbient, ref _cAmbient, item.Ambient);
+        Ic3(_icSpecular, ref _cSpecular, item.Specular);
+        Ic3(_icEmission, ref _cEmission, item.Emission);
         // a wireframe polygon (DS polygon alpha 0) draws its edges solid, whatever the material's alpha
-        GlNative.Uniform1f(U("u_matAlpha"), _fadeGunAlpha >= 0 ? _fadeGunAlpha : item.Wireframe ? 1f : item.Alpha);
-        GlNative.Uniform1i(U("u_polyMode"), (int)item.PolygonMode);
+        float matAlpha = _fadeGunAlpha >= 0 ? _fadeGunAlpha : item.Wireframe ? 1f : item.Alpha;
+        if (_cAlpha != matAlpha)
+        {
+            _cAlpha = matAlpha;
+            GlNative.Uniform1f(_icAlpha, matAlpha);
+        }
+        Ic1i(_icPolyMode, ref _cPolyMode, (int)item.PolygonMode);
         // DoTexture
         bool textured = item.HasTexture && BindTexture(item.TextureBindingId, scene);
         if (textured)
         {
-            GlNative.BindSampler(0, ItemSampler((int)item.XRepeat * 3 + (int)item.YRepeat, _boundRamp)); // TEXTURE FILTER (CampaignRenderer.TextureFilter.cs)
-            GlNative.Uniform1i(U("u_texgen"), (int)item.TexgenMode);
-            SetMatrix(U("u_texMatrix"), item.TexcoordMatrix);
+            int sampler = ItemSampler((int)item.XRepeat * 3 + (int)item.YRepeat, _boundRamp); // TEXTURE FILTER (CampaignRenderer.TextureFilter.cs)
+            GlNative.BindSampler(0, sampler);
+            Ic1i(_icTexgen, ref _cTexgen, (int)item.TexgenMode);
+            IcMatrix(_icTexMatrix, ref _cTexMatrix, ref _cTexMatrixSet, item.TexcoordMatrix);
         }
-        GlNative.Uniform1i(U("u_textured"), textured ? 1 : 0);
+        Ic1i(_icTextured, ref _cTextured, textured ? 1 : 0);
         if (item.OverrideColor is Vector4 oc)
         {
-            GlNative.Uniform1i(U("u_colorOverrideOn"), 1);
-            GlNative.Uniform4f(U("u_colorOverride"), oc.X, oc.Y, oc.Z, oc.W);
+            Ic1i(_icColorOn, ref _cColorOn, 1);
+            Ic4(_icColor, ref _cColor, oc);
         }
         else
         {
-            GlNative.Uniform1i(U("u_colorOverrideOn"), 0);
+            Ic1i(_icColorOn, ref _cColorOn, 0);
         }
         if (item.PaletteOverride is Vector4 po)
         {
-            GlNative.Uniform1i(U("u_paletteOverrideOn"), 1);
-            GlNative.Uniform4f(U("u_paletteOverride"), po.X, po.Y, po.Z, po.W);
+            Ic1i(_icPaletteOn, ref _cPaletteOn, 1);
+            Ic4(_icPalette, ref _cPalette, po);
         }
         else
         {
-            GlNative.Uniform1i(U("u_paletteOverrideOn"), 0);
+            Ic1i(_icPaletteOn, ref _cPaletteOn, 0);
         }
         if (item.CullingMode == CullingMode.Neither)
         {
@@ -2634,7 +2781,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
         }
         long upload = Stopwatch.GetTimestamp();
         (Model model, Mesh m, bool isRoom) = scene.HostMeshes[listId - 1];
-        float[] verts = TakePredecoded(model, m, isRoom) ?? DsDisplayList.Decode(model, m, isRoom); // decoded ahead on a worker (CampaignRenderer.RoomWarm.cs)
+        float[] verts = TakeAhead(listId, scene) ?? TakePredecoded(model, m, isRoom) ?? DsDisplayList.Decode(model, m, isRoom); // decoded ahead on a worker (CampaignRenderer.RoomWarm.cs)
         gpu = new GpuMesh { Count = verts.Length / DsDisplayList.Stride, LastUsed = _frame };
         if (gpu.Count > 0)
         {
@@ -2662,8 +2809,9 @@ internal sealed partial class CampaignRenderer : IGlScreen
     int _warmPhase, _warmIndex, _warmMeshesDone, _warmTexCount = -1, _warmMeshN, _warmTexN, _warmFrames;
     double _warmMs;
 
-    // true once everything registered is up
-    bool WarmSceneGl(Scene scene, double budgetMs = MovieWarmMs)
+    // true once everything registered is up. firstFree: the budget starts after the first item, as RoomWarmGl's: a frame's
+    // first upload can absorb the driver's frames-in-flight wait (16 ms on the PC), which then left one texture a frame
+    bool WarmSceneGl(Scene scene, double budgetMs = MovieWarmMs, bool firstFree = false)
     {
         if (scene != _warmScene)
         {
@@ -2677,7 +2825,8 @@ internal sealed partial class CampaignRenderer : IGlScreen
             return true; // all up, nothing registered since
         }
         long start = Stopwatch.GetTimestamp();
-        bool Spent() => Stopwatch.GetElapsedTime(start).TotalMilliseconds >= budgetMs;
+        long budgetStart = firstFree ? 0 : start;
+        bool Spent() => budgetStart != 0 && Stopwatch.GetElapsedTime(budgetStart).TotalMilliseconds >= budgetMs;
         try
         {
             if (_warmPhase == 2 && _warmMeshesDone != meshes.Count)
@@ -2700,6 +2849,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
                 {
                     GetMesh(id, scene);
                     _warmMeshN++;
+                    if (budgetStart == 0) budgetStart = Stopwatch.GetTimestamp();
                 }
             }
             if (_warmPhase == 2 && !Spent())
@@ -2716,6 +2866,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
                         }
                         BindTexture(kv.Key, scene);
                         _warmTexN++;
+                        if (budgetStart == 0) budgetStart = Stopwatch.GetTimestamp();
                     }
                 }
                 _warmTexCount = done ? scene.HostTextures.Count : -1;
@@ -2771,7 +2922,7 @@ internal sealed partial class CampaignRenderer : IGlScreen
             _perfTexN++;
             _perfTexMs += Stopwatch.GetElapsedTime(upload).TotalMilliseconds;
         }
-        GlNative.ActiveTexture(GLES30.GlTexture0);
+        if (unit != 0) GlNative.ActiveTexture(GLES30.GlTexture0); // (unit 0 is already the active one)
         tex.LastUsed = _frame;
         if (unit == 0) _boundRamp = tex.Ramp;
         return true;
@@ -2865,9 +3016,12 @@ internal sealed partial class CampaignRenderer : IGlScreen
     {
         ExportAbort("left"); // MatchReplay.Export.cs
         EndReplay(complete: false); // MatchReplay.cs: a match left early keeps its recording, marked incomplete
+        WaitForWorkerRoom(); // (a room still loading sends the mods its events: it ends before they go)
         MphRecomp.Mods.LiveMods.Detach(); // the game's mods stop and keep their saved values (CampaignLaunch.Create)
         StopMovie();
+        DropLanding(); // a landing's room nobody took over (CampaignRenderer.Landing.cs)
         ResetViewHooks(); // CampaignView.cs
+        KeepBodiesForNextMatch(); // RetroBodyKeep.cs: the native bodies back for the next match (owner 12-19)
         try
         {
             _host?.Dispose();

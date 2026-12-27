@@ -98,7 +98,8 @@ namespace MphRecomp.Campaign
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string tmp = path + ".tmp";
             File.WriteAllText(tmp, ToJson());
-            File.Move(tmp, path, overwrite: true);
+            MphRecomp.Profile.ProfilePack.MoveOver(tmp, path);
+            MphRecomp.Profile.CloudSync.Changed("speedrun splits saved"); // (CLOUD SAVE: they go up now)
         }
 
         public string ToJson() => JsonSerializer.Serialize(this, Options);

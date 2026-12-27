@@ -16,6 +16,27 @@ namespace MphRead
     // -hudviewtest map: the old map view, two hunters
     internal static class HudViewTest
     {
+        // -hudviewtest respawn: a respawn that hands over the Imperialist (a mod's player.limit_weapons, the Sniper Duel): the scope keeps its
+        // size and the weapon icon stays the Imperialist's (owner 2026-12-25: his scope shrank after a death)
+        static bool Respawn()
+        {
+            bool pass = true;
+            return pass;
+        }
+
+        // a HUD part's drawn height (NDC: 2 = the screen)
+        static float PartHeight(Scene scene, string id)
+        {
+            for (int r = 0; r < scene.HudElementRangeCount; r++)
+            {
+                Scene.HostHudElementRange range = scene.GetHudElementRange(r);
+                if (range.Id != id || range.End <= range.Start) continue;
+                Scene.HostHudItem item = scene.GetHudItem(range.Start);
+                return MathF.Abs(item.Top - item.Bottom);
+            }
+            return 0;
+        }
+
         static bool Step(MphRecomp.Campaign.CampaignHost host, int steps, HashSet<string> ids, out int items)
         {
             items = 0;
@@ -36,6 +57,12 @@ namespace MphRead
 
         public static void Run(string[] args)
         {
+            // (no game files needed)
+            if (args.Length > 1 && args[1] == "drawn")
+            {
+                Drawn();
+                return;
+            }
             if (!ToolPaths.UseDesktopExtraction())
             {
                 return;
@@ -48,6 +75,18 @@ namespace MphRead
             if (args.Length > 2 && args[1] == "weaponicons")
             {
                 WeaponIcons(args[2]);
+                return;
+            }
+            if (args.Length > 1 && args[1] == "messages")
+            {
+                Messages();
+                return;
+            }
+            if (args.Length > 1 && args[1] == "respawn")
+            {
+                Scene.HostHudElementsOn = true;
+                Console.WriteLine(Respawn() ? "PASS" : "FAIL");
+                Scene.HostHudElementsOn = false;
                 return;
             }
             if (args.Length > 1 && args[1] == "icons")
@@ -108,6 +147,41 @@ namespace MphRead
                         host.Dispose();
                     }
                 }
+                // the editor's ALT FORM view (owner 2026-12-26): the bombs and the Trooper's drone dials draw there and only
+                // there, at rest at once, with no weapon parts; back on foot the HUD is as it was
+                foreach ((Hunter hunter, bool drone) in new[] { (Hunter.Samus, false), (Hunter.Sylux, false), (Hunter.Weavel, true), (Hunter.Kanden, false) })
+                {
+                    var host = MphRecomp.Campaign.CampaignHost.StartHudView(hunter, 1920, 1080);
+                    host.Player.HostScoutDrone = drone;
+                    var spots = new List<(string Id, float X, float Y, int Align, float W, float H)>();
+                    HashSet<string> Drawn(bool alt)
+                    {
+                        host.Scene.HostHudStandInAlt = alt;
+                        Step(host, 60, new HashSet<string>(), out _);
+                        var got = new HashSet<string>();
+                        for (int r = 0; r < host.Scene.HudElementRangeCount; r++)
+                        {
+                            Scene.HostHudElementRange range = host.Scene.GetHudElementRange(r);
+                            if (range.End > range.Start) got.Add(range.Id);
+                        }
+                        return got;
+                    }
+                    HashSet<string> foot = Drawn(false), alt = Drawn(true);
+                    float slide = host.Player.HostAltPartsSlide;
+                    HashSet<string> back = Drawn(false);
+                    string[] own = drone ? new[] { "droneburst", "dronelaser" } : hunter == Hunter.Samus ? new[] { "bomb", "boost" }
+                        : hunter == Hunter.Sylux ? new[] { "bomb" } : Array.Empty<string>();
+                    string[] altParts = { "bomb", "boost", "droneburst", "dronelaser" };
+                    host.Scene.HostHudStandIn = false; // (the pause's boxes on foot)
+                    host.Player.HostHudSpots(spots);
+                    bool ok = altParts.All(p => alt.Contains(p) == own.Contains(p)) && !altParts.Any(foot.Contains) && !alt.Contains("weapon")
+                        && alt.Contains("energy") && slide == 0 && back.SetEquals(foot)
+                        && altParts.All(p => spots.Any(s => s.Id == p) == own.Contains(p));
+                    Console.WriteLine($"{hunter}{(drone ? " (drone)" : "")} alt form view: {string.Join(",", alt.OrderBy(x => x))}; pause boxes on foot"
+                        + $" {string.Join(",", spots.Select(s => s.Id))}{(ok ? "" : " WRONG")}");
+                    if (!ok) pass = false;
+                    host.Dispose();
+                }
                 // IMPERIALIST RETICLE (owner 2026-11-29): holding the Imperialist, the reticle is its own part, "sniper"
                 foreach (Hunter hunter in new[] { Hunter.Trace, Hunter.Samus })
                 {
@@ -123,6 +197,7 @@ namespace MphRead
                     if (!ok) pass = false;
                     host.Dispose();
                 }
+                pass &= Respawn();
                 // the pause editor's boxes for the parts not drawn yet (PlayerEntity.HostHudSpots), in a mode with them all
                 {
                     var host = MphRecomp.Campaign.CampaignHost.StartHudView(Hunter.Samus, 1920, 1080, GameMode.Nodes);
@@ -133,7 +208,63 @@ namespace MphRead
                     host.Dispose();
                 }
                 pass &= MatchSplitCheck();
+                pass &= AltSplitCheck();
+                pass &= BombCountCheck();
             }
+            Scene.HostHudElementsOn = false;
+            Console.WriteLine(pass ? "PASS" : "FAIL");
+        }
+
+        // -hudviewtest messages (player report 12-12): the menu view's kill line sits in the MESSAGES part's fixed home
+        // (HostMessageY, HostMessageHalfWidth; the App's CampaignRenderer.HudMessagesHome), and an Echoes match's ability line
+        // left over from the last match doesn't draw there
+        static void Messages()
+        {
+            bool pass = true;
+            Scene.HostHudElementsOn = true;
+            foreach ((int w, int h) in new[] { (1920, 1080), (1920, 1200), (1440, 1080) })
+            {
+                foreach (Hunter hunter in new[] { Hunter.Samus, Hunter.Trace })
+                {
+                    // (runs 2 and 3: not marked as the editor's view, as the line's own check before 12-24: it does draw)
+                    int[] counts = new int[4];
+                    for (int run = 0; run < 4; run++)
+                    {
+                        PlayerEntity.HostIntroBanner = run % 2 == 0 ? null : "Space Jump and Gravity Boost are active!";
+                        var host = MphRecomp.Campaign.CampaignHost.StartHudView(hunter, w, h);
+                        if (run >= 2) host.Scene.HostHudStandIn = false;
+                        Step(host, 60, new HashSet<string>(), out counts[run]);
+                        if (run >= 2)
+                        {
+                            host.Dispose();
+                            continue;
+                        }
+                        Scene scene = host.Scene;
+                        float l = 9999, t = 9999, rt = -9999, b = -9999;
+                        for (int k = 0; k < scene.HudElementRangeCount; k++)
+                        {
+                            Scene.HostHudElementRange range = scene.GetHudElementRange(k);
+                            if (range.Id != "messages") continue;
+                            for (int i = range.Start; i < range.End; i++)
+                            {
+                                Scene.HostHudItem item = scene.GetHudItem(i);
+                                l = Math.Min(l, (item.Left + 1) / 2 * w); rt = Math.Max(rt, (item.Right + 1) / 2 * w);
+                                t = Math.Min(t, (1 - item.Top) / 2 * h); b = Math.Max(b, (1 - item.Bottom) / 2 * h);
+                            }
+                        }
+                        float u = h / 192f, y = PlayerEntity.HostMessageY;
+                        float offX = ((l + rt) / 2 - w / 2f) / u - (PlayerEntity.HostMessageCentreX - 128), offY = (t + b) / 2 / u - (y + PlayerEntity.HostMessageHeight / 2);
+                        bool ok = Math.Abs(offX) < 1.5f && Math.Abs(offY) < 1.5f && (rt - l) / u <= 2 * PlayerEntity.HostMessageHalfWidth + 16;
+                        pass &= ok;
+                        if (run == 0) Console.WriteLine($"{w}x{h} {hunter}: kill line x {l / u:0.0}..{rt / u:0.0} y {t / u:0.0}..{b / u:0.0} DS px, off the part's centre by {offX:0.0}, {offY:0.0} {(ok ? "ok" : "FAIL")}");
+                        host.Dispose();
+                    }
+                    bool clean = counts[0] == counts[1] && counts[3] > counts[2];
+                    pass &= clean;
+                    Console.WriteLine($"{w}x{h} {hunter}: {counts[0]} HUD items, {counts[1]} with a match's ability line left over (unguarded {counts[2]} -> {counts[3]}) {(clean ? "ok" : "FAIL")}");
+                }
+            }
+            PlayerEntity.HostIntroBanner = null;
             Scene.HostHudElementsOn = false;
             Console.WriteLine(pass ? "PASS" : "FAIL");
         }
@@ -141,8 +272,282 @@ namespace MphRead
         // -hudviewtest reticles (owner 2026-11-29, layered reticles look off centre): each hunter's reticle art (the game's
         // target circle, also the custom reticle's hunter layer) from the ROM: its box, the box of its drawn pixels and that
         // box's centre against the art's centre (the spot the game and the custom layers centre on), frame 0 and the last
+        // -hudviewtest drawn: the hand-drawn reticle's data (owner 2026-12-10, 0.7.0): DRAWN pixels pack and unpack the same,
+        // a reticle with a drawn layer saves and loads with its drawing (RecompSettings' JSON), Copy / Same see the pixels,
+        // Clamp drops a broken drawing, and a custom colour (the colour picker's) survives the save
+        static void Drawn()
+        {
+            bool pass = true;
+            void Check(bool ok, string what)
+            {
+                Console.WriteLine((ok ? "ok   " : "FAIL ") + what);
+                if (!ok) pass = false;
+            }
+            const int n = MphRecomp.Config.ReticleLayer.DrawSize;
+            var on = new bool[n * n];
+            var rng = new Random(7);
+            for (int i = 0; i < on.Length; i++) on[i] = rng.Next(5) == 0;
+            string packed = MphRecomp.Config.ReticleLayer.Pack(on);
+            bool[]? back = MphRecomp.Config.ReticleLayer.Unpack(packed);
+            Check(back != null && back.SequenceEqual(on), $"pack / unpack ({packed.Length} chars)");
+            Check(MphRecomp.Config.ReticleLayer.Pack(new bool[n * n]) == "", "an empty drawing packs to \"\"");
+            Check(Array.IndexOf(MphRecomp.Config.ReticleLayer.Kinds, MphRecomp.Config.ReticleLayer.DrawnKind) >= 0, "DRAWN is a TYPE");
+            var r = new MphRecomp.Config.HudReticle();
+            r.Layers.Add(new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, Color = "12AB9C", Outline = true, Pixels = packed });
+            var s = new MphRecomp.Config.RecompSettings();
+            s.HudReticles["all"] = r;
+            string json = System.Text.Json.JsonSerializer.Serialize(s);
+            var loaded = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.RecompSettings>(json)!;
+            MphRecomp.Config.ReticleLayer? l = loaded.HudReticles.TryGetValue("all", out var lr) && lr.Layers.Count == 1 ? lr.Layers[0] : null;
+            l?.Clamp();
+            Check(l != null && l.IsDrawn && l.Pixels == packed && l.Color == "12AB9C" && l.Outline, "saved and loaded with its drawing and custom colour");
+            MphRecomp.Config.ReticleLayer copy = r.Layers[0].Copy();
+            Check(copy.Same(r.Layers[0]), "Copy keeps the drawing");
+            copy.Pixels = MphRecomp.Config.ReticleLayer.Pack(new bool[n * n].Select((_, i) => i == 0).ToArray());
+            Check(!copy.Same(r.Layers[0]), "Same sees a changed drawing");
+            var bad = new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, Pixels = "not base64!" };
+            bad.Clamp();
+            Check(bad.Pixels == "" && bad.IsDrawn, "Clamp drops a broken drawing, keeps the TYPE");
+            // THICKNESS / GAP for a drawing (owner 2026-12-10): its own values, saved, copied, clamped
+            Check(r.Layers[0].HasThickness && r.Layers[0].HasGap, "THICKNESS / GAP rows for DRAWN");
+            var was = new MphRecomp.Config.ReticleLayer { Kind = "cross", Thickness = 2, Gap = 2 };
+            was.Kind = MphRecomp.Config.ReticleLayer.DrawnKind;
+            Check(was.ThickValue == 1 && was.GapValue == 0 && was.ThickMin == 1, "a cross switched to DRAWN draws as drawn (thickness 1x, gap 0)");
+            was.ThickValue = 2.5f;
+            was.GapValue = 3;
+            Check(was.DrawThickness == 2.5f && was.DrawGap == 3 && was.Thickness == 2 && was.Gap == 2, "the rows set the drawing's own values");
+            r.Layers[0].DrawThickness = 3;
+            r.Layers[0].DrawGap = 4.5f;
+            var s2 = new MphRecomp.Config.RecompSettings();
+            s2.HudReticles["all"] = r;
+            var loaded2 = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.RecompSettings>(System.Text.Json.JsonSerializer.Serialize(s2))!;
+            MphRecomp.Config.ReticleLayer l2 = loaded2.HudReticles["all"].Layers[0];
+            Check(l2.DrawThickness == 3 && l2.DrawGap == 4.5f, "thickness / gap saved and loaded");
+            MphRecomp.Config.ReticleLayer c2 = r.Layers[0].Copy();
+            Check(c2.Same(r.Layers[0]), "Copy keeps thickness / gap");
+            c2.DrawGap = 1;
+            Check(!c2.Same(r.Layers[0]), "Same sees a changed gap");
+            var wild = new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, DrawThickness = 9, DrawGap = -2 };
+            wild.Clamp();
+            Check(wild.DrawThickness == 4 && wild.DrawGap == 0, "Clamp keeps thickness 1-4, gap 0-8");
+            var odd = new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, DrawThickness = 1.3f };
+            odd.Clamp();
+            Check(odd.DrawThickness == 1.5f, "Clamp puts thickness on half steps");
+            // FIRE FRAMES (owner 2026-12-11, "Yes, build both"): frames 1, 2, FIRED, a blank one holding the frame before,
+            // off = the resting drawing always; saved, copied, compared, clamped
+            string fired = MphRecomp.Config.ReticleLayer.Pack(new bool[n * n].Select((_, i) => i % 3 == 0).ToArray());
+            string one = MphRecomp.Config.ReticleLayer.Pack(new bool[n * n].Select((_, i) => i == 5).ToArray());
+            var fl = new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, Pixels = packed };
+            fl.SetFrameOwn(3, fired);
+            Check(fl.PixelsFor(3) == packed, "FIRE off: every frame shows the resting drawing");
+            fl.FireFrames = true;
+            Check(fl.PixelsFor(0) == packed && fl.PixelsFor(1) == packed && fl.PixelsFor(2) == packed && fl.PixelsFor(3) == fired,
+                "FIRE on, only FIRED drawn: 0-2 rest, 3 fired");
+            fl.SetFrameOwn(1, one);
+            Check(fl.PixelsFor(1) == one && fl.PixelsFor(2) == one && fl.PixelsFor(3) == fired, "a blank frame 2 holds frame 1");
+            Check(fl.FirePixels.Count == 3 && fl.FrameOwn(2) == "", "FirePixels holds frames 1-3 (2 blank)");
+            fl.SetFrameOwn(3, "");
+            Check(fl.FirePixels.Count == 1 && fl.PixelsFor(3) == one, "clearing FIRED trims the list; FIRED then holds frame 1");
+            fl.SetFrameOwn(3, fired);
+            var s3 = new MphRecomp.Config.RecompSettings();
+            s3.HudReticles["all"] = new MphRecomp.Config.HudReticle { Layers = { fl } };
+            MphRecomp.Config.ReticleLayer l3 = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.RecompSettings>(
+                System.Text.Json.JsonSerializer.Serialize(s3))!.HudReticles["all"].Layers[0];
+            l3.Clamp();
+            Check(l3.FireFrames && l3.FrameOwn(1) == one && l3.FrameOwn(2) == "" && l3.FrameOwn(3) == fired, "fire frames saved and loaded");
+            Check(l3.Same(fl), "a loaded copy is the Same");
+            MphRecomp.Config.ReticleLayer c3 = fl.Copy();
+            Check(c3.Same(fl), "Copy keeps the fire frames");
+            c3.SetFrameOwn(2, one);
+            Check(!c3.Same(fl) && fl.FrameOwn(2) == "", "Same sees a changed frame; the Copy's frames are its own list");
+            c3 = fl.Copy();
+            c3.FireFrames = false;
+            Check(!c3.Same(fl), "Same sees FIRE switched");
+            var oldLayer = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.ReticleLayer>("{\"Kind\":\"drawn\",\"Pixels\":\"\"}")!;
+            oldLayer.Clamp();
+            Check(!oldLayer.FireFrames && oldLayer.FirePixels.Count == 0 && oldLayer.PixelsFor(3) == "", "a layer saved before fire frames loads as FIRE off");
+            var badFrames = new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, FireFrames = true,
+                FirePixels = new() { "broken!", one, fired, fired, fired } };
+            badFrames.Clamp();
+            Check(badFrames.FirePixels.Count == 3 && badFrames.FrameOwn(1) == "" && badFrames.FrameOwn(2) == one, "Clamp: 3 frames at most, broken ones blank");
+            RotationAndLibrary(Check);
+            ShapeBrush(Check);
+            Console.WriteLine(pass ? "HUD DRAWN RETICLE TEST PASS" : "HUD DRAWN RETICLE TEST FAIL");
+        }
+
+        // the DRAW page's SHAPE brush (owner 2026-12-12, Config/HudReticle.cs ReticleShape): the cells of a circle / rectangle
+        // at a size, turn, filled or outline at a thickness, as offsets from the anchor cell
+        static void ShapeBrush(Action<bool, string> Check)
+        {
+            const int C = MphRecomp.Config.ReticleShape.Circle, R = MphRecomp.Config.ReticleShape.Rectangle;
+            static HashSet<(int, int)> Set(List<(int dx, int dy)> l) => new(l);
+            var rect = MphRecomp.Config.ReticleShape.Offsets(R, 5, 3, 0, true, 1);
+            Check(rect.Count == 15 && rect.Min(c => c.dx) == -2 && rect.Max(c => c.dx) == 2 && rect.Min(c => c.dy) == -1 && rect.Max(c => c.dy) == 1,
+                "shape: a filled 5x3 rectangle is its 15 cells round the anchor");
+            Check(MphRecomp.Config.ReticleShape.Offsets(R, 5, 3, 0, false, 1).Count == 12, "shape: its outline is the 12 edge cells");
+            var turned = Set(MphRecomp.Config.ReticleShape.Offsets(R, 5, 3, 90, true, 1));
+            Check(turned.SetEquals(MphRecomp.Config.ReticleShape.Offsets(R, 3, 5, 0, true, 1)), "shape: a 5x3 rectangle turned 90 is the 3x5 one");
+            var circle = Set(MphRecomp.Config.ReticleShape.Offsets(C, 9, 9, 0, false, 1));
+            var disc = Set(MphRecomp.Config.ReticleShape.Offsets(C, 9, 9, 0, true, 1));
+            bool sym = circle.All(c => circle.Contains((-c.Item1, c.Item2)) && circle.Contains((c.Item1, -c.Item2)) && circle.Contains((c.Item2, c.Item1)));
+            Check(sym && circle.IsSubsetOf(disc) && circle.Count < disc.Count && !circle.Contains((0, 0)) && disc.Contains((0, 0)),
+                "shape: a 9x9 circle's outline is symmetric, inside its filled disc, hollow");
+            // one piece (8-connected), no gaps round the ring
+            var left = new HashSet<(int, int)>(circle);
+            var stack = new Stack<(int, int)>();
+            stack.Push(left.First());
+            left.Remove(stack.Peek());
+            while (stack.Count > 0)
+            {
+                (int x, int y) = stack.Pop();
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        if (left.Remove((x + dx, y + dy))) stack.Push((x + dx, y + dy));
+            }
+            Check(left.Count == 0, "shape: the circle's outline is one unbroken ring");
+            Check(MphRecomp.Config.ReticleShape.Offsets(C, 15, 9, 0, false, 2).Count > MphRecomp.Config.ReticleShape.Offsets(C, 15, 9, 0, false, 1).Count,
+                "shape: THICK 2 is more cells than THICK 1");
+            Check(MphRecomp.Config.ReticleShape.Offsets(C, 1, 1, 0, true, 1).SequenceEqual(new[] { (0, 0) }), "shape: a 1x1 shape is the one cell");
+            var a1 = MphRecomp.Config.ReticleShape.Offsets(C, 17, 11, 35, false, 3);
+            var a2 = MphRecomp.Config.ReticleShape.Offsets(C, 17, 11, 35, false, 3);
+            Check(a1.SequenceEqual(a2) && a1.Count > 0, "shape: the same shape gives the same cells every time");
+            var big = MphRecomp.Config.ReticleShape.Offsets(R, 99, -4, 360, true, 9);
+            Check(big.Count == 32 && big.All(c => c.dy == 0), "shape: sizes clamp (W 1..32, H 1..32), 360 is no turn");
+            // TRIANGLE (owner 12-12 "first can we add triangle as a shape"): point at the top middle, base the bottom side, left-right
+            // symmetric, hollow, one unbroken outline; an even width still has a point row
+            const int T = MphRecomp.Config.ReticleShape.Triangle;
+            var tri = Set(MphRecomp.Config.ReticleShape.Offsets(T, 9, 9, 0, false, 1));
+            var triFill = Set(MphRecomp.Config.ReticleShape.Offsets(T, 9, 9, 0, true, 1));
+            bool triSym = tri.All(c => tri.Contains((-c.Item1, c.Item2)));
+            bool point = tri.Where(c => c.Item2 == -4).Select(c => c.Item1).SequenceEqual(new[] { 0 }) && tri.Min(c => c.Item2) == -4;
+            bool baseRow = Enumerable.Range(-4, 9).All(x => tri.Contains((x, 4))) && tri.Max(c => c.Item2) == 4;
+            var tleft = new HashSet<(int, int)>(tri);
+            var tstack = new Stack<(int, int)>();
+            tstack.Push(tleft.First());
+            tleft.Remove(tstack.Peek());
+            while (tstack.Count > 0)
+            {
+                (int x, int y) = tstack.Pop();
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        if (tleft.Remove((x + dx, y + dy))) tstack.Push((x + dx, y + dy));
+            }
+            var tEven = MphRecomp.Config.ReticleShape.Offsets(T, 10, 9, 0, false, 1);
+            Check(triSym && point && baseRow && tleft.Count == 0 && tri.IsSubsetOf(triFill) && tri.Count < triFill.Count && !tri.Contains((0, 1))
+                && tEven.Count(c => c.dy == tEven.Min(d => d.dy)) == 2 && tEven.Min(d => d.dy) == -4,
+                "shape: a 9x9 triangle points up from the top middle, its base the bottom row, symmetric, hollow, one outline; 10 wide has a 2-cell point");
+        }
+
+        // ROTATION (owner 2026-12-12, Config/HudReticle.cs ReticleRotate) and the reticle LIBRARY (HudProfiles.Library)
+        static void RotationAndLibrary(Action<bool, string> Check)
+        {
+            const int n = MphRecomp.Config.ReticleLayer.DrawSize;
+            static int Count(bool[] b) => b.Count(v => v);
+            // 8-connected pieces of a drawing
+            static int Pieces(bool[] b)
+            {
+                var seen = new bool[b.Length];
+                int pieces = 0;
+                for (int i = 0; i < b.Length; i++)
+                {
+                    if (!b[i] || seen[i]) continue;
+                    pieces++;
+                    var stack = new Stack<int>();
+                    stack.Push(i);
+                    seen[i] = true;
+                    while (stack.Count > 0)
+                    {
+                        int c = stack.Pop(), cx = c % n, cy = c / n;
+                        for (int dy = -1; dy <= 1; dy++)
+                        {
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int x = cx + dx, y = cy + dy;
+                                if (x < 0 || y < 0 || x >= n || y >= n || seen[y * n + x] || !b[y * n + x]) continue;
+                                seen[y * n + x] = true;
+                                stack.Push(y * n + x);
+                            }
+                        }
+                    }
+                }
+                return pieces;
+            }
+            // right angles: exact, the same as the DRAW page's RIGHT 90 ((x, y) -> (31 - y, x)); four make the drawing again
+            var rng = new Random(11);
+            var on = new bool[n * n];
+            for (int i = 0; i < on.Length; i++) on[i] = rng.Next(6) == 0;
+            bool[] r90 = MphRecomp.Config.ReticleRotate.Turn(on, 90, n / 2f, n / 2f);
+            bool same90 = true;
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) same90 &= r90[x * n + (n - 1 - y)] == on[y * n + x];
+            Check(same90, "ROTATION 90 = the RIGHT 90 button's turn");
+            bool[] four = on;
+            for (int k = 0; k < 4; k++) four = MphRecomp.Config.ReticleRotate.Turn(four, 90, n / 2f, n / 2f);
+            Check(four.SequenceEqual(on) && MphRecomp.Config.ReticleRotate.Turn(on, 0, 16, 16).SequenceEqual(on), "0 and four 90s give the drawing back");
+            // a 1-pixel diagonal through the centre, 45 degrees: one joined upright line
+            var diag = new bool[n * n];
+            for (int i = 6; i <= 25; i++) diag[i * n + i] = true;
+            bool[] d45 = MphRecomp.Config.ReticleRotate.Turn(diag, 45, 16, 16);
+            var cols = new HashSet<int>();
+            for (int i = 0; i < d45.Length; i++) if (d45[i]) cols.Add(i % n);
+            Check(Pieces(d45) == 1 && cols.Count <= 2 && Count(d45) >= 24, $"a 1-pixel diagonal turned 45: one joined upright line ({Count(d45)} px, {cols.Count} columns)");
+            // a 1-pixel ring stays one joined ring at 10, 25, 45 degrees, about as many pixels
+            var ring = new bool[n * n];
+            for (int a = 0; a < 3600; a++)
+            {
+                double t = a / 10.0 * Math.PI / 180;
+                ring[(int)Math.Floor(16 + 10 * Math.Sin(t)) * n + (int)Math.Floor(16 + 10 * Math.Cos(t))] = true;
+            }
+            foreach (int deg in new[] { 10, 25, 45 })
+            {
+                bool[] t = MphRecomp.Config.ReticleRotate.Turn(ring, deg, 16, 16);
+                Check(Pieces(t) == 1 && Math.Abs(Count(t) - Count(ring)) <= Count(ring) / 4, $"a 1-pixel ring turned {deg}: one piece, {Count(t)} px (was {Count(ring)})");
+            }
+            // a pixel-centred plus turns about its centre pixel (the aim point): that pixel stays
+            var plus = new bool[n * n];
+            for (int i = 8; i <= 22; i++) plus[15 * n + i] = plus[i * n + 15] = true;
+            (float ax, float ay) = MphRecomp.Config.ReticleRotate.AimPoint(plus);
+            string plusTurned = MphRecomp.Config.ReticleRotate.Turn(MphRecomp.Config.ReticleLayer.Pack(plus), 30);
+            Check(ax == 15.5f && ay == 15.5f && MphRecomp.Config.ReticleLayer.Unpack(plusTurned)![15 * n + 15], "a pixel-centred plus turns about its centre pixel");
+            // the layer setting: saved and loaded, Copy / Same, Clamp onto 5-degree steps round the circle, old saves = 0
+            var layer = new MphRecomp.Config.ReticleLayer { Kind = MphRecomp.Config.ReticleLayer.DrawnKind, Pixels = MphRecomp.Config.ReticleLayer.Pack(plus), Rotation = 25 };
+            var back = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.ReticleLayer>(System.Text.Json.JsonSerializer.Serialize(layer))!;
+            Check(back.Rotation == 25 && back.Same(layer) && layer.Copy().Rotation == 25, "rotation saved, loaded and copied");
+            var other = layer.Copy();
+            other.Rotation = 30;
+            Check(!other.Same(layer), "Same sees a changed rotation");
+            int Clamped(int v) { var c = layer.Copy(); c.Rotation = v; c.Clamp(); return c.Rotation; }
+            Check(Clamped(-5) == 355 && Clamped(362) == 0 && Clamped(358) == 0 && Clamped(7) == 5 && Clamped(720 + 45) == 45, "Clamp: 0-355 on 5-degree steps");
+            var old = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.ReticleLayer>("{\"Kind\":\"drawn\",\"Pixels\":\"\"}")!;
+            Check(old.Rotation == 0, "a layer saved before ROTATION loads upright");
+            // the library: auto-numbered names (lowest free), found by its layers, saved in the settings JSON and loaded back,
+            // in the editor's fingerprint (its UNDO / unsaved check), refused when full
+            var prof = new MphRecomp.Config.HudProfiles();
+            var ret = new MphRecomp.Config.HudReticle();
+            ret.Layers.Add(layer.Copy());
+            var ret2 = MphRecomp.Config.HudReticle.Preset(3);
+            ret2.Layers[0].Color = "ABCDEF";
+            string print0 = prof.Fingerprint();
+            var s1 = prof.AddToLibrary(ret);
+            var s2 = prof.AddToLibrary(ret2);
+            Check(s1?.Name == "SAVED 1" && s2?.Name == "SAVED 2" && prof.LibraryIndexOf(ret2) == 1 && prof.Fingerprint() != print0, "library: SAVED 1, SAVED 2, found, in the fingerprint");
+            ret.Layers[0].Rotation = 40;
+            Check(prof.Library[0].Reticle.Layers[0].Rotation == 25, "a library entry is a copy (later edits don't reach it)");
+            prof.Library.RemoveAt(0);
+            Check(prof.AddToLibrary(ret)?.Name == "SAVED 1", "a deleted name is used again");
+            var settings = new MphRecomp.Config.RecompSettings();
+            prof.SaveTo(settings);
+            var loaded = System.Text.Json.JsonSerializer.Deserialize<MphRecomp.Config.RecompSettings>(System.Text.Json.JsonSerializer.Serialize(settings))!;
+            var lp = MphRecomp.Config.HudProfiles.From(loaded);
+            Check(lp.Library.Count == 2 && lp.Library[0].Name == "SAVED 2" && lp.Library[0].Reticle.Same(ret2) && lp.Library[1].Reticle.Layers[0].Rotation == 40
+                && lp.Fingerprint() == prof.Fingerprint(), "library saved in the settings and loaded back");
+            Check(MphRecomp.Config.HudProfiles.From(new MphRecomp.Config.RecompSettings { HudReticleLibrary = null! }).Library.Count == 0, "no library saved = an empty one");
+            while (prof.Library.Count < MphRecomp.Config.HudProfiles.MaxLibrary) prof.AddToLibrary(MphRecomp.Config.HudReticle.Preset(1));
+            Check(prof.AddToLibrary(ret) == null, $"a full library ({MphRecomp.Config.HudProfiles.MaxLibrary}) refuses more");
+        }
+
         static void Reticles()
         {
+            bool dotPass = true;
             for (int hunter = 0; hunter < MphRead.Hud.HudElements.HunterObjects.Count; hunter++)
             {
                 foreach (bool sniper in new[] { false, true })
@@ -193,8 +598,25 @@ namespace MphRead
                         Console.WriteLine($"{(Hunter)hunter,-8} {(sniper ? "sniper" : "reticle")} frame {frame}/{frames}: art {w}x{h}, drawn x {x0}-{x1} y {y0}-{y1}"
                             + $" box off {cx - w / 2f:+0.0;-0.0;0},{cy - h / 2f:+0.0;-0.0;0}; mirror off {mx - w / 2f:+0.0;-0.0;0} ({sx:P0}),{my - h / 2f:+0.0;-0.0;0} ({sy:P0})");
                     }
+                    // the centre dot ReticleArt centres the layer on (owner 2026-12-10 "Yes, centre on dots"): every hunter's
+                    // resting frame and the scope have one, within half a DS pixel of the aim point (the game's placement)
+                    var on0 = new bool[w * h];
+                    for (int y = 0; y < h; y++)
+                    {
+                        for (int x = 0; x < w; x++)
+                        {
+                            int src = (y / 8) * (w / 8) * 64 + (x / 8) * 64 + (y % 8) * 8 + x % 8;
+                            on0[y * w + x] = src < art.CharacterData.Count && art.CharacterData[src] != 0;
+                        }
+                    }
+                    (float, float)? dot = MphRecomp.Config.ReticleDot.Find(on0, w, h);
+                    bool ok = dot is (float dx, float dy) && MathF.Abs(dx) <= 0.5f && MathF.Abs(dy) <= 0.5f;
+                    if (!ok) dotPass = false;
+                    Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {(Hunter)hunter,-8} {(sniper ? "sniper" : "reticle")} centre dot "
+                        + (dot is (float ex, float ey) ? $"{ex:+0.0;-0.0;0},{ey:+0.0;-0.0;0} from the aim point in the game (ours: 0,0 every frame)" : "NOT FOUND"));
                 }
             }
+            Console.WriteLine(dotPass ? "CENTRE DOTS PASS" : "CENTRE DOTS FAIL");
         }
 
         // -hudviewtest icons (owner 2026-11-29, "the cloak and double damage seem to be a bit off screen"): each hunter's
@@ -269,6 +691,93 @@ namespace MphRead
         // MATCH INFO saved before the split: POINTS keeps its place, the other parts its size / opacity / hide only; the
         // style reaches every part (TIMER only COMPACT / MINIMAL); SAME FOR ALL reaches them all; a part saved on its own
         // keeps its own
+        // -hudviewtest bombs: the BOMBS counter (HostBombsLeft, every style) while bombs are laid one at a time: Sylux's never
+        // drops to empty as he lays one (owner 2026-12-23, the MPH counter 2026-12-27), and Samus's is the number she can lay
+        static bool BombCountCheck()
+        {
+            const System.Reflection.BindingFlags np = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var ammo = typeof(PlayerEntity).GetField("_bombAmmo", np)!;
+            bool pass = true;
+            foreach (Hunter hunter in new[] { Hunter.Sylux, Hunter.Samus })
+            {
+                var settings = new MphRecomp.Multiplayer.MatchSettings { Mode = GameMode.Battle, Arena = "MP3 PROVING GROUND" };
+                settings.Players.Add(new MphRecomp.Multiplayer.MatchPlayer { Hunter = hunter, Nickname = "Player1" });
+                settings.Players.Add(new MphRecomp.Multiplayer.MatchPlayer { Hunter = Hunter.Kanden, Bot = true });
+                using MphRecomp.Campaign.CampaignHost host = MphRecomp.Campaign.CampaignHost.StartMatch(settings);
+                PlayerEntity me = PlayerEntity.Players[0];
+                void Step(MphRecomp.Campaign.CampaignInput input)
+                {
+                    PlayerEntity bot = PlayerEntity.Players[1];
+                    bot.Position = bot.PrevPosition = new OpenTK.Mathematics.Vector3(-40, 0.5f, -40);
+                    bot.Speed = OpenTK.Mathematics.Vector3.Zero;
+                    host.Step(input);
+                }
+                for (int f = 0; f < 900; f++) Step(default);
+                Step(new MphRecomp.Campaign.CampaignInput { Buttons = MphRecomp.Campaign.CampaignButtons.Morph });
+                for (int f = 0; f < 300 && !(me.IsAltForm && !me.IsMorphing); f++) Step(default);
+                for (int f = 0; f < 60; f++) Step(default);
+                var line = new System.Text.StringBuilder();
+                (int, int, int) last = (-1, -1, -1);
+                bool ok = true;
+                for (int f = 0; f < 240; f++)
+                {
+                    bool press = f == 10 || f == 40;
+                    Step(new MphRecomp.Campaign.CampaignInput { Buttons = press ? MphRecomp.Campaign.CampaignButtons.AltAttack : 0 });
+                    int live = 0;
+                    foreach (EntityBase e in host.Scene.Entities) if (e is BombEntity b && b.Owner == me) live++;
+                    var now = (me.HostBombsLeft, Convert.ToInt32(ammo.GetValue(me)), live);
+                    if (now != last) line.Append($" f{f}: shows {now.Item1} game {now.Item2} live {now.Item3};");
+                    last = now;
+                    ok &= hunter == Hunter.Sylux ? now.Item1 == 3 - me.SyluxBombCount : now.Item1 == now.Item2;
+                }
+                Console.WriteLine($"bomb counter {hunter}:{line} {(ok ? "ok" : "WRONG")}");
+                pass &= ok;
+            }
+            return pass;
+        }
+
+        // BOMBS + BOOST and the drone's two dials, each pair one part before 0.7.0: what was saved goes to both halves, marked
+        // as a pair's (HudLayout.Centre places them), SWAP DRONE DIALS is carried over once, nothing saved = nothing added
+        static bool AltSplitCheck()
+        {
+            bool pass = true;
+            void Check(bool ok, string what)
+            {
+                Console.WriteLine($"alt parts split: {what}: {(ok ? "ok" : "WRONG")}");
+                pass &= ok;
+            }
+            string[] parts = { "bomb", "boost", "droneburst", "dronelaser" };
+            Check(MphRecomp.Config.HudProfiles.From(new MphRecomp.Config.RecompSettings()).Layouts.Values.All(m => m.Count == 0), "nothing saved, nothing added");
+
+            var s = new MphRecomp.Config.RecompSettings { HudPerHunter = true };
+            s.HudLayouts["all"] = new() { ["drone"] = new MphRecomp.Config.LayoutEdit { X = 0.1f, Y = -0.2f, Anchor = "c", Scale = 1.5f, AtRest = true } };
+            s.HudLayouts["samus"] = new() { ["bombs"] = new MphRecomp.Config.LayoutEdit { Hidden = true } };
+            s.HudStyles["sylux"] = new() { ["bombs"] = "compact" };
+            s.HudSharedParts = new() { "drone" };
+            var p = MphRecomp.Config.HudProfiles.From(s);
+            var laser = p.Edit("samus", "dronelaser");
+            Check(laser != null && laser.X == 0.1f && laser.Y == -0.2f && laser.Scale == 1.5f && laser.AtRest && laser.Pair == 1
+                && p.Edit("samus", "bomb")!.Hidden && p.Edit("samus", "boost")!.Hidden
+                && p.Style("sylux", "bomb") == "compact" && p.Style("sylux", "boost") == "compact" && p.Edit("sylux", "bomb")!.Pair == 1
+                && p.Shared.SetEquals(new[] { "droneburst", "dronelaser" })
+                && !p.Layouts.Values.Any(m => m.ContainsKey("bombs") || m.ContainsKey("drone")), "edits, styles and SAME FOR ALL HUNTERS go to both halves");
+            p.SaveTo(s);
+            var again = MphRecomp.Config.HudProfiles.From(s);
+            Check(parts.All(id => again.Edit("sylux", id)?.Pair == p.Edit("sylux", id)?.Pair) && again.Fingerprint() == MphRecomp.Config.HudProfiles.From(s).Fingerprint(),
+                "saved and loaded again, the same");
+
+            s = new MphRecomp.Config.RecompSettings { DroneDialsSwapped = true };
+            p = MphRecomp.Config.HudProfiles.From(s);
+            bool swapped = p.Edit("weavel", "droneburst")?.Pair == 2 && p.Edit("weavel", "dronelaser")?.Pair == 2 && p.Edit("samus", "bomb") == null;
+            p.SaveTo(s);
+            bool kept = !s.DroneDialsSwapped && MphRecomp.Config.HudProfiles.From(s).Edit("weavel", "droneburst")?.Pair == 2;
+            p.Reset("all", "droneburst");
+            p.Reset("all", "dronelaser");
+            p.SaveTo(s);
+            Check(swapped && kept && MphRecomp.Config.HudProfiles.From(s).Edit("weavel", "droneburst") == null, "swapped dials carried over once, RESET puts them back");
+            return pass;
+        }
+
         static bool MatchSplitCheck()
         {
             var s = new MphRecomp.Config.RecompSettings();

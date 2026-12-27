@@ -12,11 +12,11 @@ namespace MphRecomp.App;
 // E toggles the scan visor, the wheel steps weapons, the middle
 // button holds the weapon menu (the mouse picks), 1-9 pick weapons. The host keeps the keys and buttons current
 // (KeyDown / MouseDown, AddScroll; mouse movement goes through PadState.AddAim) and BuildInput adds this to the pad's
-// input once per sim step. The host itself handles Esc (the pause menu) and the map key; Tab is the scoreboard (owner
+// input once per sim step. The host itself handles Esc (the pause menu) and asks MapPress for the map key; Tab is the scoreboard (owner
 // 2026-10-11: no longer MphRead's pause key here).
 // The control customizer moves these (OPTIONS > CONTROLS > KEYBOARD & MOUSE; Config/ControlBinds.cs, LoadBinds); the
 // 1-9 weapon keys and the dialog keys stay MphRead's.
-public sealed class KeyboardMouseInput
+public sealed partial class KeyboardMouseInput
 {
     readonly PlayerControls _binds = PlayerControls.GetDefault();
     static readonly ControlBinds.Function[] Functions = ControlBinds.KeyFunctions;
@@ -113,9 +113,26 @@ public sealed class KeyboardMouseInput
             string[] names = settings == null ? Functions[i].Defaults : ControlBinds.Get(settings, true, Functions[i].Id);
             all[i] = names.Select(n => ControlBinds.Parts(n).Select(Parse).ToArray())
                 .Where(parts => parts.Length > 0 && parts.All(p => p is not null)).Select(parts => parts.Select(p => p!).ToArray()).ToArray();
+            Keys? arrow = FixedArrow(Functions[i].Id);
+            if (arrow != null) all[i] = all[i].Append(new[] { new Keybind(arrow.Value) }).ToArray();
         }
         return all;
     }
+
+    // the arrow keys: fixed keyboard keys of their own (ControlBinds.ReservedKeys: no player can give them out), on top of
+    // each function's binds -- up the scan visor, down missiles, left / right the previous / next weapon, and with ZOOM
+    // STEP while zoomed up / down zoom in / out: the D-pad's defaults (ControlBinds.PadFunctions). They used to arrive as the controller's D-pad (DesktopInput PadKey; owner 2026-12-18: keys never fake a
+    // controller's buttons)
+    static Keys? FixedArrow(string id) => id switch
+    {
+        ControlBinds.ScanVisor => Keys.Up,
+        ControlBinds.Missiles => Keys.Down,
+        ControlBinds.PrevWeapon => Keys.Left,
+        ControlBinds.NextWeapon => Keys.Right,
+        ControlBinds.ZoomIn => Keys.Up,
+        ControlBinds.ZoomOut => Keys.Down,
+        _ => null,
+    };
 
     // a ControlBinds button name: an OpenTK Keys name, Mouse.<button> or Wheel.Up / Wheel.Down
     static Keybind? Parse(string name)
@@ -134,6 +151,26 @@ public sealed class KeyboardMouseInput
 
     // a match's live scoreboard, held (Tab by default; MatchChat.MatchScoreboardHeld, with the pad's)
     public bool ScoreboardHeld => Held(ControlBinds.Scoreboard, false, false);
+
+    // is this key, mouse button or wheel notch going down the MAP function's press (M by default)? The host asks on the event
+    // itself, not a sim step: the map also closes by it, when no step runs and the mouse isn't captured (KeyDown / MouseDown
+    // are false then, so it says what's held). A combo counts when its last key goes down, and a key that completes another
+    // function's combo doesn't also open the map
+    public bool MapPress(Keys key, Func<Keys, bool> keyHeld, Func<MouseButton, bool> mouseHeld) => MapPress(new Keybind(key), keyHeld, mouseHeld);
+
+    public bool MapPress(MouseButton button, Func<Keys, bool> keyHeld, Func<MouseButton, bool> mouseHeld) => MapPress(new Keybind(button), keyHeld, mouseHeld);
+
+    public bool MapPressWheel(bool up) => MapPress(new Keybind(up ? ButtonType.ScrollUp : ButtonType.ScrollDown), _ => false, _ => false);
+
+    bool MapPress(Keybind pressed, Func<Keys, bool> keyHeld, Func<MouseButton, bool> mouseHeld)
+    {
+        bool Completes(Keybind[] combo) => Array.Exists(combo, k => Same(k, pressed)) && Array.TrueForAll(combo, k => Same(k, pressed)
+            || k.Type == ButtonType.Key && keyHeld(k.Key) || k.Type == ButtonType.Mouse && mouseHeld(k.MouseButton));
+        Keybind[][] map = _functions[FunctionIndex[ControlBinds.Map]];
+        if (Array.Exists(map, c => c.Length > 1 && Completes(c))) return true;
+        return Array.Exists(map, c => c.Length == 1 && Completes(c))
+            && !Array.Exists(_functions, f => Array.Exists(f, c => c.Length > 1 && Completes(c)));
+    }
 
     // a combo is held while all its keys are; while it is, its keys don't do their own single-key functions
     bool Held(string function, bool scrollUp, bool scrollDown)
@@ -356,17 +393,18 @@ public sealed class KeyboardMouseInput
         }
     }
 
-    // the cycling order: the weapon keys' (1-9), with the Pirate Blaster after the Shock Coil as in MphRead's own
+    // the cycling order: the weapon keys' (1-9), with the Pirate Blaster and Hyper Beam after the Shock Coil as in MphRead's own
     // _weaponOrder (T4 N22: D-pad left / right never reached it)
     static readonly BeamType[] WeaponOrder =
     {
         BeamType.PowerBeam, BeamType.Missile, BeamType.VoltDriver, BeamType.Battlehammer, BeamType.Imperialist,
-        BeamType.Judicator, BeamType.Magmaul, BeamType.ShockCoil, BeamType.PirateBlaster, BeamType.OmegaCannon,
+        BeamType.Judicator, BeamType.Magmaul, BeamType.ShockCoil, BeamType.PirateBlaster, BeamType.HyperBeam,
+        BeamType.OmegaCannon,
     };
 
     // the next (+1) / previous (-1) weapon after the current one that the player has and can fire; also the pad's D-pad
     // left / right (CampaignRenderer.BuildInput). With the Omega Cannon in the third slot (T4 N15) only the Power Beam,
-    // missiles, the Omega Cannon and the Pirate Blaster (its own slot: PlayerEntity.UpdateAffinityWeaponSlot): as on the
+    // missiles, the Omega Cannon, the Pirate Blaster and the Hyper Beam (their own slots: PlayerEntity.UpdateAffinityWeaponSlot): as on the
     // DS's touch screen, where those are the weapons you hold, and stepping onto another special weapon would take the
     // Omega Cannon's slot and throw it away
     internal static BeamType CycleWeapon(PlayerEntity player, int step)
@@ -378,7 +416,7 @@ public sealed class KeyboardMouseInput
         {
             BeamType beam = WeaponOrder[((at + step * i) % n + n) % n];
             if (omega && beam != BeamType.PowerBeam && beam != BeamType.Missile && beam != BeamType.OmegaCannon
-                && beam != BeamType.PirateBlaster) continue;
+                && beam != BeamType.PirateBlaster && beam != BeamType.HyperBeam) continue;
             if (player.CanEquipWeapon(beam)) return beam;
         }
         return BeamType.None;

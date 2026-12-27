@@ -99,7 +99,7 @@ internal sealed class MenuArenaBackdrop : IDisposable
 
     public static bool EarlyPending => s_early != null;
 
-    // ---- read ahead: the game's pause menu opened (CampaignRenderer.LeaveAhead) ----
+    // ---- read ahead: the game's pause menu opened (CampaignRenderer.LeaveAhead), or a match's last fade began (MatchEndAhead) ----
     // YES gives the early build only ~0.3 s of flash, and its slowest parts need no MphRead scene: a big snow room's
     // cached snow (HolidayGround.ReadAhead, 160+ ms on the Odin) and an imported arena's HD bundle (ReadArenaHdAhead,
     // ~80 ms). So the next backdrop is picked when the pause opens and those two read on workers while the menu is up (the
@@ -109,12 +109,18 @@ internal sealed class MenuArenaBackdrop : IDisposable
     // the game's GL thread: false when the setting is off or there's no arena
     public static bool ReadAhead(string settingsPath)
     {
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!MphRecomp.Config.RecompSettings.Load(settingsPath).MenuArenaBackdrop) return false;
         s_ahead ??= PickArena(Path.GetDirectoryName(settingsPath), s_earlyRng);
         if (s_ahead == null) return false;
-        if (MphRead.Metadata.GetRoomByName(s_ahead).Item1 is MphRead.RoomMetadata meta) MphRecomp.Holiday.HolidayGround.ReadAhead(meta);
+        if (MphRead.Metadata.GetRoomByName(s_ahead).Item1 is MphRead.RoomMetadata meta)
+        {
+            MphRecomp.Holiday.HolidayGround.ReadAhead(meta);
+            MphRecomp.Holiday.HolidaySnow.PrepareAhead(meta); // and its sky map made meanwhile (the slowest part of a big snowy room)
+        }
         CampaignRenderer.ReadArenaHdAhead(s_ahead);
-        Log.Info("MPHMenu", $"arena background {s_ahead} picked as the pause opened, read ahead");
+        Log.Info("MPHMenu", $"arena background {s_ahead} picked before leaving, read ahead "
+            + $"({System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds:0.0} ms here, the rest on workers)");
         return true;
     }
 
@@ -123,6 +129,7 @@ internal sealed class MenuArenaBackdrop : IDisposable
     public static void DropAhead()
     {
         MphRecomp.Holiday.HolidayGround.DropAhead();
+        MphRecomp.Holiday.HolidaySnow.DropAhead();
         CampaignRenderer.DropArenaHdAhead();
     }
 

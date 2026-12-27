@@ -46,7 +46,7 @@ namespace MphRead
             var formats = brres != null ? Mdl0Gx.TextureFormats(brres) : new Dictionary<string, int>();
             double seconds = double.Parse(Arg("--time", "0"), System.Globalization.CultureInfo.InvariantCulture);   // where scrolling layers are
 
-            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "hdlook" };
+            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, StartFocused = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "hdlook" };
             using var win = new NativeWindow(nws);
             win.MakeCurrent();
 

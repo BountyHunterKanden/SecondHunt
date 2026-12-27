@@ -152,6 +152,19 @@ namespace MphRecomp.Frontend
             }
         }
 
+        // the license file read and checked once with nothing kept: the first time costs ~50 ms on the Odin, and Load pays it
+        // while the menus wait. On a worker as the app starts (MenuHeadStart); changes nothing
+        public static void WarmUp(string? dir)
+        {
+            if (dir == null) return;
+            string json;
+            lock (FileLock)
+            {
+                if (!TryReadText(Path.Combine(dir, FileName), out json)) return;
+            }
+            Check(json);
+        }
+
         // the folder's license, checked; save = write it back now (signed on migration, or the good copy restored)
         static HunterLicense LoadFile(string dir, out bool save)
         {
@@ -277,7 +290,7 @@ namespace MphRecomp.Frontend
                 try
                 {
                     File.WriteAllText(tmp, text);
-                    File.Move(tmp, file, overwrite: true);
+                    File.Move(tmp, file, overwrite: true); // (under FileLock, which CLOUD SAVE's worker reads under too: ReadForSync)
                 }
                 finally
                 {

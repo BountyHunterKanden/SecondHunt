@@ -179,7 +179,8 @@ namespace MphRecomp.Arenas
                     {
                         int m = MusyX.Translate(lookup, id);
                         // (AudioGrp.pak's groups, then the room's own: Main Quarry's crane is in metroid5.pak's)
-                        Agsc.Rendered? got = m < 0 ? null : FindSound(audio, (ushort)m) ?? FindSound(area, (ushort)m);
+                        UsaPins.TryGetValue(id, out UsaPin pin);
+                        Agsc.Rendered? got = m < 0 ? null : FindSound(audio, (ushort)m, pin) ?? FindSound(area, (ushort)m, pin);
                         if (got == null) { notes.Add($"prime1 fx: {role} sound (sfx {id}, MusyX {m}) not found"); continue; }
                         // a pure loop (Main Quarry's crane_turn: start the sample, wait forever) is written as one turn of it, played looped
                         short[] pcm = got.Pcm.Length > 0 ? got.Pcm : got.Loop;
@@ -199,7 +200,18 @@ namespace MphRecomp.Arenas
             return look;
         }
 
-        static Agsc.Rendered? FindSound(Pak audio, ushort m)
+        // The USA disc's values for the few sounds later Prime discs (USA Rev 1/2 aside: Japan, Europe, Trilogy) changed, so
+        // every disc makes the USA sound (owner 2026-12-11: one output per item whatever the disc, USA 1.0 canonical). Main
+        // Quarry's crane loop: the same samples, the later discs loop 21 samples sooner; the crate break: the same sample,
+        // the later discs' macro scales it to 90 of 127, USA 100. Tuning values only (docs/IMPORT_PIPELINE.md section 3).
+        record struct UsaPin(int LoopStart, int LoopLength, byte VolumeScale);
+        static readonly Dictionary<uint, UsaPin> UsaPins = new()
+        {
+            [3548] = new UsaPin(6212, 27570, 0),   // crane_turn (MainQuarryCrane.Sfx)
+            [3617] = new UsaPin(0, 0, 100),        // crate_dead
+        };
+
+        static Agsc.Rendered? FindSound(Pak audio, ushort m, UsaPin pin = default)
         {
             foreach (uint gid in audio.Order)
             {
@@ -214,15 +226,39 @@ namespace MphRecomp.Arenas
                     continue;
                 }
                 if (!g.Sounds.ContainsKey(m)) continue;
+                if (pin != default) Pin(g, m, pin);
                 if (g.Render(m) is Agsc.Rendered x && (x.Pcm.Length > 0 || x.Loop.Length > 0)) return x;
             }
             return null;
         }
 
-        static bool Png(Pak pak, uint t, string dir, List<string> notes)
+        // the sound's macro: its first StartSample's loop and its ScaleVolume set to the USA values (a no-op on the USA disc)
+        static void Pin(Agsc g, ushort m, UsaPin pin)
         {
-            if (!pak.Contains(t)) return false;
-            byte[] tb = pak.Get(t);
+            if (!g.Macros.TryGetValue(g.Sounds[m].Macro, out byte[]? cmds)) return;
+            bool sample = false;
+            for (int c = 0; c + 8 <= cmds.Length; c += 8)
+            {
+                byte op = cmds[c + 3];
+                if (op == 0x00 || op == 0x01) break;
+                if (op == 0x0D && pin.VolumeScale != 0) cmds[c + 2] = pin.VolumeScale;   // ScaleVolume [scale, ...]
+                if (op == 0x10 && !sample && pin.LoopLength > 0)
+                {
+                    sample = true;
+                    ushort id = (ushort)((cmds[c + 1] << 8) | cmds[c + 2]);
+                    if (g.Samples.TryGetValue(id, out Agsc.Sample? s) && s.LoopLength > 0 && s.LoopStart == pin.LoopStart)
+                    {
+                        g.Samples[id] = s with { LoopLength = pin.LoopLength };
+                    }
+                }
+            }
+        }
+
+        internal static bool Png(Pak pak, uint t, string dir, List<string> notes) => Png(pak.Contains(t) ? pak.Get(t) : null, t, dir, notes);
+
+        internal static bool Png(byte[]? tb, uint t, string dir, List<string> notes)
+        {
+            if (tb == null) return false;
             byte[]? rgba = Txtr.Header(tb).Format == Txtr.RGBA8 ? MphRecomp.Import.Effects.HyperFx.Rgba8(tb, out int w, out int h) : Txtr.Decode(tb, out _, out w, out h);
             if (rgba == null)
             {

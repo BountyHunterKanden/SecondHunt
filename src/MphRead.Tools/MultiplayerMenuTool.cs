@@ -29,7 +29,7 @@ using SixLabors.ImageSharp;
 // stepped and removed; empty seats show nothing (owner report R9). MP_TRIS=<item>: that item's triangles in the page dump.
 namespace MphRead
 {
-    public static class MultiplayerMenuTool
+    public static partial class MultiplayerMenuTool
     {
         public static void Run(string[] args)
         {
@@ -388,6 +388,10 @@ namespace MphRead
                 if (hd != null) PickerTest.FillPictures(hd, pictures);
                 MultiplayerMenu.CharacterHdRoot = Environment.GetEnvironmentVariable("CARD_HD") ?? hd;
                 MultiplayerMenu.CharacterPicturesDir = Environment.GetEnvironmentVariable("CARD_PICTURES") ?? pictures;
+            }
+            else if (Environment.GetEnvironmentVariable("CARD_HD") is string cardHd) // (each hunter in the license's SkinChoice)
+            {
+                (MultiplayerMenu.CharacterHdRoot, MultiplayerMenu.CharacterPicturesDir) = (cardHd, Environment.GetEnvironmentVariable("CARD_PICTURES"));
             }
             for (int h = 0; h < 7; h++)
             {
@@ -1211,7 +1215,10 @@ namespace MphRead
             Run(30);
             // MP_TEAMS=1: battle with TEAM PLAY on (the rules page's last row), for the team buttons' pictures (T8)
             bool teamPlay = Environment.GetEnvironmentVariable("MP_TEAMS") == "1";
-            if (teamPlay) Go((172, 72), LocalDoor, (48, 72), (44, 68), (223, 126), (212, 173), (26, 134), (70, 77));
+            // MP_CAPTURE=1: Capture, any two of the four team colours (owner 2026-12-23)
+            bool capture = Environment.GetEnvironmentVariable("MP_CAPTURE") == "1";
+            if (capture) Go((172, 72), LocalDoor, (48, 72), (167, 113), (212, 173), (26, 134), (70, 77));
+            else if (teamPlay) Go((172, 72), LocalDoor, (48, 72), (44, 68), (223, 126), (212, 173), (26, 134), (70, 77));
             else Go((172, 72), LocalDoor, (48, 72), (44, 68), (212, 173), (26, 134), (70, 77));
             Check(s.Menu.Page?.Index == MultiplayerMenu.LobbyPage, $"the lobby (page {s.Menu.Page?.Index})");
             Seats("no bots", false, false, false);
@@ -1233,6 +1240,29 @@ namespace MphRead
                 if (Environment.GetEnvironmentVariable("MP_DUMP") == "1") DumpPage(s);
                 LanShot(s, "lobby_teams4");
                 Go((156, 146), (156, 146), (212, 62), (212, 62));
+                Run(30);
+            }
+            if (capture)
+            {
+                void Team(int x, int y, string want, string what)
+                {
+                    if (x > 0) Go((x, y));
+                    Run(20);
+                    Check(MultiplayerMenu.LobbyTeamsText == want, $"capture, {what}: teams {MultiplayerMenu.LobbyTeamsText} (want {want})");
+                }
+                Team(0, 0, "0,1,0,1", "four seats");
+                Team(156, 146, "0,1,1,1", "seat 2 to green");
+                Team(156, 146, "0,2,2,2", "seat 2 to blue: its side");
+                LanShot(s, "lobby_capture_blue");
+                Team(156, 146, "0,3,3,3", "seat 2 to pink: its side");
+                Team(156, 146, "0,3,0,3", "seat 2 to orange");
+                LanShot(s, "lobby_capture_pink");
+                Go(remove[1]);
+                Go(remove[2]);
+                Go(remove[3]);
+                Team(223, 170, "0,1", "a bot beside orange alone");
+                Go(remove[1]);
+                Go(addBot, addBot);
                 Run(30);
             }
             Go(stars[2], stars[2], stars[1]);
@@ -1276,6 +1306,22 @@ namespace MphRead
             Run(30);
             LanShot(s, "lobby_eight_confirmed");
             if (Environment.GetEnvironmentVariable("MP_DUMP") == "2") DumpPage(s);
+            // a gap with two rows up closes: the ones after it move up a seat, in order (owner 2026-12-25)
+            void Gap(int seat, string what)
+            {
+                List<string> want = MultiplayerMenu.LobbySeatsText.Split(',').ToList();
+                want.RemoveAt(seat);
+                want.Add("-");
+                Go(At8(seat, remove[seat < 4 ? seat : 1 + 2 * ((seat - 4) % 2)]));
+                Run(30);
+                Check(MultiplayerMenu.LobbySeatsText == String.Join(",", want), $"{what}: {MultiplayerMenu.LobbySeatsText} (want {String.Join(",", want)})");
+            }
+            Gap(5, "8 seats, seat 6 removed");
+            LanShot(s, "lobby_gap_closed");
+            Gap(2, "7 seats, seat 3 removed");
+            Go(addBot, addBot);
+            Run(30);
+            Check(!MultiplayerMenu.LobbySeatsText.Contains('-'), $"ADD BOT fills the last seats: {MultiplayerMenu.LobbySeatsText}");
             Go(At8(7, remove[3]), At8(6, remove[1]), At8(5, remove[3]));
             Run(30);
             Check(Visible("playergrid") == 8, $"5 seats: still two rows ({Visible("playergrid")} grids)");
@@ -2186,6 +2232,7 @@ namespace MphRead
                 Ok("d-pad down to the row + A: the first mode (Battle, 5 points, 3 min, mm=tagmod:tag)",
                     k.Saw && presses > 0 && k.Setup?.ModMode == "tagmod:tag" && k.Setup.Mode == MphRead.GameMode.Battle
                     && k.Setup.PointGoal == 5 && k.Setup.TimeLimitSeconds == 180, $"{presses} presses, rules page {k.RulesPage}, {k.Raw}");
+
 
                 // a mod mode, B (YES: back to CHOOSE MULTIPLAYER TYPE), LOCAL, CREATE GAME again, BATTLE: a plain match
                 var back = Go(mods, s =>

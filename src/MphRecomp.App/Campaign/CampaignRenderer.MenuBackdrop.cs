@@ -32,6 +32,16 @@ internal sealed partial class CampaignRenderer
     public bool HudPreview => _hudPreviewHunter != null;
     internal HudLayout HudLayoutState => _hudLayout;
 
+    // the HUD editor's VIEW pick: that hunter's alt form parts (Scene.HostHudStandInAlt), as the character of its HUD has them:
+    // the Trooper's drone, Dark Samus's Hyper Ball ammo
+    internal void HudPreviewView(string key, bool alt)
+    {
+        if (_host?.Player is not PlayerEntity player) return;
+        player.HostScoutDrone = key == "trooper" && MphRecomp.Multiplayer.Characters.ScoutDroneOn;
+        player.HostHyperBall = key == "darksamus";
+        _host.Scene.HostHudStandInAlt = alt;
+    }
+
     // (mode: the editor's MODE pick, that match's HUD parts)
     GameMode _hudPreviewMode = GameMode.Battle;
 
@@ -99,7 +109,7 @@ internal sealed partial class CampaignRenderer
         {
             _host = load.Result; // (throws the worker's failure)
             double built = System.Diagnostics.Stopwatch.GetElapsedTime(_backdropLoadStart).TotalMilliseconds;
-            MusicPlayer.Host = null; // silent: the menus keep their own music (FrontendRenderer)
+            MusicPlayer.Host = MphRecomp.Campaign.SilentMusicHost.Instance; // silent: the menus keep their own music (FrontendRenderer; no host isn't silence: SilentMusicHost.cs)
             Music.RoomHost = null;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             // (no shot: always the first spawn's view; a picked or built-in shot, with its FOV and depth of field, wins)
@@ -201,7 +211,7 @@ internal sealed partial class CampaignRenderer
             _host.Scene.Size = new Vector2i(width, height);
         }
         var (music, roomMusic) = (MusicPlayer.Host, Music.RoomHost);
-        MusicPlayer.Host = null;
+        MusicPlayer.Host = MphRecomp.Campaign.SilentMusicHost.Instance; // (silent: no host isn't silence, SilentMusicHost.cs)
         Music.RoomHost = null;
         PlayerEntity.HostNoViewer = !HudPreview; // nobody's eyes: no fade, turret or grapple HUD
         bool spawnAtOnce = PlayerEntity.HostSpawnAtOnce;
@@ -240,12 +250,20 @@ internal sealed partial class CampaignRenderer
                 return;
             }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            (int meshN0, double meshMs0, int texN0, double texMs0) = (_perfMeshN, _perfMeshMs, _perfTexN, _perfTexMs);
             Render();
             if (_backdropFramesTimed < 3)
             {
                 _backdropFramesTimed++;
+                double cpuMs = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
                 GLES30.GlReadPixels(0, 0, 1, 1, GLES30.GlRgba, GLES30.GlUnsignedByte, new byte[4]); // (waits for the draw: timing only, 3 frames)
                 _backdropTimes += $", draw {_backdropFramesTimed} {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms";
+                // (where the first draw's time goes: its uploads, the rest of its CPU side, then the GPU's wait)
+                if (_backdropFramesTimed == 1)
+                {
+                    _backdropTimes += $" (uploads {_perfMeshN - meshN0} meshes {_perfMeshMs - meshMs0:0} ms + {_perfTexN - texN0} textures"
+                        + $" {_perfTexMs - texMs0:0} ms, CPU {cpuMs:0} ms in all)";
+                }
                 if (_backdropFramesTimed == 3) Log.Info("MPHMenu", "menu backdrop load times: " + _backdropTimes);
             }
         }

@@ -47,6 +47,19 @@ namespace MphRecomp.Anim
             // her Brawl costumes 01-05 (-zsbrawl skins: the same body, each costume's model file and textures)
             ["SSBBZeroSuit01"] = Hunter.Samus, ["SSBBZeroSuit02"] = Hunter.Samus, ["SSBBZeroSuit03"] = Hunter.Samus,
             ["SSBBZeroSuit04"] = Hunter.Samus, ["SSBBZeroSuit05"] = Hunter.Samus,
+            // Kanden's Brawl trophy on the credited Garry's Mod pack's skeleton (bodies/SSBBKanden, Core Campaign/KandenBrawlBody.cs):
+            // no HD rig; listed so a seat can wear it
+            ["SSBBKanden"] = Hunter.Kanden,
+            // Noxus the same way (bodies/SSBBNoxus, Core Campaign/HdTrophyBody.cs)
+            ["SSBBNoxus"] = Hunter.Noxus,
+            // and Trace (bodies/SSBBTrace; session)
+            ["SSBBTrace"] = Hunter.Trace,
+            // and Weavel (bodies/SSBBWeavel; session)
+            ["SSBBWeavel"] = Hunter.Weavel,
+            // and Sylux (bodies/SSBBSylux)
+            ["SSBBSylux"] = Hunter.Sylux,
+            // and Spire (bodies/SSBBSpire)
+            ["SSBBSpire"] = Hunter.Spire,
         };
         // the Space Pirates fire one-handed (gun arm only): their off (blade) arm keeps the legs layer's clip while firing
         public static bool OffHandStaysDown(string trophy) =>

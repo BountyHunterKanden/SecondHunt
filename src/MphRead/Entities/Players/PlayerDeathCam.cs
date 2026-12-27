@@ -264,7 +264,7 @@ namespace MphRead.Entities
             float margin = 0.5f;
             IReadOnlyList<CollisionCandidate> candidates = CollisionDetection.GetCandidatesForLimits(from, pos,
                 margin, null, Vector3.Zero, includeEntities: true, _scene);
-            var results = new CollisionResult[8];
+            CollisionResult[] results = CameraResults(); // (every step you're down)
             int count = CollisionDetection.CheckSphereBetweenPoints(candidates, from, pos, margin,
                 limit: 8, includeOffset: false, TestFlags.Players, _scene, results);
             for (int i = 0; i < count; i++)

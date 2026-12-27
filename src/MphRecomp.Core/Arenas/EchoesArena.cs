@@ -379,6 +379,8 @@ namespace MphRecomp.Arenas
 
             // collision
             Mrea.Collision col = area.ReadCollision();
+            // a later disc's re-cut Sidehopper Station / Spires made the USA disc's (CollisionRebuild, owner 12-11)
+            col = CollisionRebuild.ToUsa(def.Key, col, () => area.ReadGeometry().Positions, log) ?? col;
             // Main Gyro Chamber: the two shot-out windows' panes go, collision and look (MainGyroChamber.Panes, owner 12-01)
             MainGyroChamber.Panes? gyroPanes = gyro ? MainGyroChamber.Panes.Find(area.ReadGeometry()) : null;
             var tris = new List<(Vector3 A, Vector3 B, Vector3 C)>();
@@ -1219,6 +1221,40 @@ namespace MphRecomp.Arenas
         static bool HasImported(string importRoot, Def d) =>
             HasArena(ItemDir(importRoot, d), d) && MphRecomp.Import.ImportedContent.Usable(importRoot, ImportKind, d.Key);
 
+        // the imported arenas' arena.json read and parsed on workers as the app starts, one each (Main Quarry's is half a MB),
+        // for the registering, which waits for the import recipes first. Each is used once, and only while its file is the same
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Threading.Tasks.Task<(DateTime Time, Info? Info)>> _ahead = new();
+
+        public static void ReadAhead(string importRoot)
+        {
+            if (Volatile.Read(ref _registeredStamp) != null) return; // (the menus back after a match: registered already)
+            foreach (Def d in All)
+            {
+                string json = Path.Combine(ItemDir(importRoot, d), "arena.json");
+                if (!File.Exists(json)) continue;
+                _ahead[json] = System.Threading.Tasks.Task.Run(() =>
+                {
+                    DateTime time = File.GetLastWriteTimeUtc(json);
+                    return (time, JsonSerializer.Deserialize(File.ReadAllText(json), MphRecomp.Config.StartJson.Default.ArenaInfo));
+                });
+            }
+            if (Volatile.Read(ref _registeredStamp) != null) _ahead.Clear(); // (registered meanwhile)
+        }
+
+        static Info? ReadInfo(string json)
+        {
+            if (_ahead.TryRemove(json, out var ahead))
+            {
+                try
+                {
+                    (DateTime time, Info? info) = ahead.GetAwaiter().GetResult();
+                    if (time == File.GetLastWriteTimeUtc(json)) return info;
+                }
+                catch (Exception) { /* read here instead, which reports it as always */ }
+            }
+            return JsonSerializer.Deserialize(File.ReadAllText(json), MphRecomp.Config.StartJson.Default.ArenaInfo);
+        }
+
         static int RegisterFrom(Func<Def, string> dirOf, bool folder)
         {
             int count = 0;
@@ -1229,7 +1265,7 @@ namespace MphRecomp.Arenas
                 string json = Path.Combine(dir, "arena.json");
                 if (!HasArena(dir, d)) continue;
                 if (folder && !MphRecomp.Import.ImportedContent.Usable(Path.GetDirectoryName(dir), d.Key)) continue;
-                Info? info = JsonSerializer.Deserialize<Info>(File.ReadAllText(json));
+                Info? info = ReadInfo(json);
                 if (info == null) continue;
                 RoomMetadata meta = Room(d, info, folder ? dir : null);
                 Metadata.AddHostRoom(meta);
@@ -1361,7 +1397,8 @@ namespace MphRecomp.Arenas
             }
             Register(root);
             if (imports != null) RegisterImported(imports);   // after: an imported arena replaces a staged one
-            _registeredStamp = stamp;
+            Volatile.Write(ref _registeredStamp, stamp);
+            _ahead.Clear(); // (an arena that isn't used, or was imported again since: its head start isn't kept)
         }
 
         static RoomMetadata Room(Def d, Info i, string? folder)

@@ -9,7 +9,9 @@ using MphRecomp.Import.Brawl;
 namespace MphRecomp.Import.BrawlFx
 {
     // Brawl effects from the user's own Brawl disc (recipes/brawl/*.json, docs/BRAWL_PARALYZER.md B1):
-    //   files     the effect archives the recipe reads, with their SHA-1
+    //   files     the effect archives the recipe reads, with their SHA-1 (USA's); "regionSha1": the SHA-1 the same file has
+    //             on the other regions' retail discs, for a file whose parts this item uses are the same there (checked by
+    //             Tools -brawldiscs). Any other version is refused
     //   archive   the fighter's archive, copied as it is (the runtime reads it with Import/Brawl); its bullet models'
     //             resource files also as models/<n>.brres
     //   common    the common archive's particle textures the effects name, written as PNG (common/<name>.png); the
@@ -45,6 +47,10 @@ namespace MphRecomp.Import.BrawlFx
         }
 
         public IEnumerable<(string Path, string Sha1)> Sources(ImportRecipe recipe) => Files(recipe);
+
+        public bool Accepts(ImportRecipe recipe, string path, string sha1) => recipe.Root.GetProperty("files").EnumerateArray()
+            .Any(f => f.GetProperty("name").GetString() == path && f.TryGetProperty("regionSha1", out JsonElement others)
+                && others.EnumerateObject().Any(o => String.Equals(o.Value.GetString(), sha1, StringComparison.OrdinalIgnoreCase)));
 
         public void Run(ImportContext ctx, ImportRecipe recipe, string outDir, Action<float, string> progress, CancellationToken ct)
         {

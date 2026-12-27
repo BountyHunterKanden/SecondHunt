@@ -32,7 +32,7 @@ internal sealed unsafe class GlWindow : IDisposable
     readonly Dictionary<IntPtr, int> _applied = new();
     public string Renderer { get; } = "";
 
-    public GlWindow(string title, WindowIcon? icon)
+    public GlWindow(string title, WindowIcon? icon, bool background = false)
     {
         NativeWindow? window = null;
         foreach (Version v in new[] { new Version(4, 3), new Version(3, 3) })
@@ -50,6 +50,9 @@ internal sealed unsafe class GlWindow : IDisposable
                 DepthBits = 24,
                 StencilBits = 8,
                 StartVisible = false,
+                // OpenTK's default (true) calls Focus() while the window is made, which takes the foreground even hidden: a
+                // test run's ShowBehind came too late (owner 2026-12-26). A normal start takes focus in DesktopApp.Run
+                StartFocused = !background,
                 Vsync = VSyncMode.Off,
                 Icon = icon,
                 AutoLoadBindings = false,

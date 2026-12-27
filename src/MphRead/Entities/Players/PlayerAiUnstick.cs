@@ -1110,6 +1110,10 @@ namespace MphRead.Entities
                         }
                         if (covered) HostItemWalledCount++;
                     }
+                    if (!covered && HostBotItemShut && _nodeList.Count > 0)
+                    {
+                        covered = ItemShut(item); // no route to it until the room changes (PlayerAiItemShut.cs)
+                    }
                     if (HostBotItemWalled) _itemCoveredBy[item] = covered;
                     else _itemCovered[item.Id] = covered;
                 }

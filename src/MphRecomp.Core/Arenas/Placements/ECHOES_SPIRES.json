@@ -2,7 +2,7 @@
   "Room": "ECHOES SPIRES",
   "RoomId": 1002,
   "Arena": "Spires",
-  "Saved": "2026-10-10 12:34:52",
+  "Saved": "2026-12-23 18:56:42",
   "Pickups": [],
   "Crates": [
     {
@@ -22,5 +22,81 @@
     }
   ],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": [
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        0.251,
+        4.444,
+        65.835
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -0.732,
+        2.074,
+        -121.891
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        0.598,
+        2.119,
+        -85.576
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -0.027,
+        4.444,
+        65.644
+      ]
+    },
+    {
+      "Kind": "Drop",
+      "Team": 0,
+      "Pos": [
+        0.029,
+        4.444,
+        65.775
+      ]
+    },
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        -0.121,
+        2.074,
+        -119.475
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 1,
+      "Pos": [
+        -0.2,
+        2.074,
+        -119.069
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 0,
+      "Pos": [
+        0.135,
+        4.444,
+        70.336
+      ]
+    }
+  ]
 }

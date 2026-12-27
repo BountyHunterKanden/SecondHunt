@@ -16,6 +16,11 @@ Contact for anything in this notice, including deleting your data: secondhuntgam
 | Your **online profile key**: a random public key your device made. It isn't linked to your name, email or phone, and we never ask for those | It's how the server knows it's you | Until you delete your profile |
 | Your **hunter name and tag** (e.g. KANDEN#4821) and your **friend code** | So others can find and add you | Until you delete your profile |
 | Your **Hunter License** numbers (wins, kills, favourite hunter and so on, as the game counts them) | Others can view your license | Until you delete your profile |
+| Your **rank and online totals** (rank points, wins, matches, time played, kills, and which hunters, modes, arenas and weapons you use) and your **record against each player** you've met (rounds, wins, when you last played) | Your rank, the Gaming Hub's boards and the head-to-head on a license | Until you delete your profile |
+| **Which matches have counted for your rank**: an ID for each match or rank change, whether it counted, and why not if it didn't | So no match counts twice | About 400 days, or until you delete your profile |
+| **How many LAN matches a day** you and another player played for rank | Only the first 5 a day count | A few days |
+| A **LAN match result** that names a hunter who hasn't been online yet | It counts once they have | Until then, or about 60 days |
+| **Replays you share** with friends, and a **recording of your own online match** when it didn't reach your device: the file, its title, mode, arena and date, and who it's for | Passing the replay on | Until it has been taken or deleted, or 7 days |
 | Your **friends, rivals, requests, blocks** and **recent players** lists | The friends features | Until you delete your profile (or remove them) |
 | Your **online match count** and any **chat limits** on your profile | A moderator's chat mute | Kept after a profile delete, so a new profile can't wipe a ban or limit |
 | **Reports** you send or that are about you, including, for a chat report, **the last few typed lines** of the reported player and of that game | So the moderator can check the report | Handled reports: 30 days. Unhandled: 90 days. Then deleted |
@@ -50,8 +55,8 @@ If you play from outside the US, your data is sent to and stored in the US.
 - **Voice** is off for strangers by default; turn it on or off per player or for everyone.
 - **Hide yourself** from name search (ONLINE PLAY > SETTINGS).
 - **Delete your online profile:** ONLINE PLAY > SETTINGS > DELETE ONLINE PROFILE. That erases your name, license,
-  friends and lists from the server at once (backups age out within 14 days). Your match count, any chat limit or ban,
-  and reports stay for the times above.
+  rank, totals, friends and lists from the server at once (backups age out within 14 days). Your match count, any chat limit or ban,
+  reports, a LAN result still waiting and replays you already shared stay for the times above.
 - Ask for a copy of your data, or for anything above, at secondhuntgame@gmail.com.
 
 ## Children

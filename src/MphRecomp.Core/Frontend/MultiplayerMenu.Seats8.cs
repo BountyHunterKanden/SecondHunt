@@ -11,7 +11,7 @@ namespace MphRecomp.Frontend
     // remove, stars, team), added once per menu file; their calls are the ROM seat's, moved to Seat8CallBase + 1000 per
     // copy. With a 5th seat used, every seat is drawn at Seats8Scale in two rows of four (MenuEngine.SetItemTransform),
     // and the top screen's PLAYERS box lists 8 names in two columns. With 4 or fewer seats used nothing here moves:
-    // vanilla's lobby. Seats past 4 move down into free seats 2-4 once 4 or fewer are used again (CompactSeats).
+    // vanilla's lobby. A seat emptied with the second row up is filled by the ones after it (CompactSeats).
     public sealed partial class MultiplayerMenu
     {
         private const int Seat8CallBase = 5000, Seat8CallStride = 1000;
@@ -226,17 +226,31 @@ namespace MphRecomp.Frontend
         // a bot's skin badge (CharacterPicker): as small as its seat
         private static float SeatScale => Eight ? Seats8Scale : 1;
 
-        // 4 or fewer seats used again: the ones past 4 move into the free seats 2-4 (vanilla's lobby again)
-        private static void CompactSeats()
+        // a seat was emptied while a second row is up: everyone after the gap moves up a seat, in order, so the next one
+        // takes its place and the last seats are the free ones (owner 2026-12-25; before, a gap stayed until 4 or fewer were
+        // used). 4 or fewer end up in seats 1-4, vanilla's lobby, where a gap stays as in vanilla (ADD BOT fills it).
+        private void CompactSeats()
         {
-            if (_setup.Seats.Count(s => s.Used) > PlayerEntity.VanillaMaxPlayers) return;
-            for (int s = PlayerEntity.VanillaMaxPlayers; s < _setup.Seats.Length; s++)
+            if (!Eight) return;
+            // (a skin or colour picker still up belongs to its bot: it closes with it, or moves with it)
+            if (_chooser is { Seat: > 0 } ch && !_setup.Seats[ch.Seat].Used) _chooser = null;
+            if (_colourPop is { Online: null } pop && !_setup.Seats[pop.Seat].Used)
+            {
+                if (Popup?.Holds(pop.Body!) == true) Popup.Close();
+                _colourPop = null;
+            }
+            int to = 1;
+            for (int s = to; s < _setup.Seats.Length; s++)
             {
                 if (!_setup.Seats[s].Used) continue;
-                int free = Array.FindIndex(_setup.Seats, 1, x => !x.Used);
-                if (free < 0 || free >= PlayerEntity.VanillaMaxPlayers) return;
-                _setup.Seats[free] = _setup.Seats[s];
-                _setup.Seats[s] = new Seat();
+                if (s != to)
+                {
+                    _setup.Seats[to] = _setup.Seats[s];
+                    _setup.Seats[s] = new Seat();
+                    if (_chooser?.Seat == s) _chooser.Seat = to;
+                    if (_colourPop is { Online: null } moved && moved.Seat == s) moved.Seat = to;
+                }
+                to++;
             }
         }
 

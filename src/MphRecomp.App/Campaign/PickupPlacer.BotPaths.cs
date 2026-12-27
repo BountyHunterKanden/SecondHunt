@@ -437,21 +437,41 @@ internal sealed partial class CampaignRenderer
         // the height limit: a faint red sheet with a grid round the camera (snapped, so it doesn't swim as you move)
         if (view.Ceiling is float lim)
         {
-            const float Step = 5f;
-            float half = BotDrawRange;
-            float cx = MathF.Round(cam.X / Step) * Step, cz = MathF.Round(cam.Z / Step) * Step;
-            var sheet = new Vector4(1f, 0.15f, 0.1f, 0.12f);
-            var line = new Vector4(1f, 0.25f, 0.15f, 0.7f);
-            Quad(ref n, vp, new Vector3(cx - half, lim, cz - half), new Vector3(cx + half, lim, cz - half),
-                new Vector3(cx - half, lim, cz + half), new Vector3(cx + half, lim, cz + half), sheet);
-            for (float o = -half; o <= half + 0.01f; o += Step)
-            {
-                var a1 = new Vector3(cx + o, lim, cz - half); var b1 = new Vector3(cx + o, lim, cz + half);
-                var a2 = new Vector3(cx - half, lim, cz + o); var b2 = new Vector3(cx + half, lim, cz + o);
-                BotRibbon(ref n, vp, a1, b1, cam, Width(a1), Width(b1), line, line);
-                BotRibbon(ref n, vp, a2, b2, cam, Width(a2), Width(b2), line, line);
-            }
+            BotLimitSheet(ref n, vp, cam, lim, new Vector4(1f, 0.15f, 0.1f, 0.12f), new Vector4(1f, 0.25f, 0.15f, 0.7f));
         }
+        if (n == 0) return;
+        BotFlush(n);
+        // its own CPU time: one MPHPerf line every 120 draws
+        _botDrawTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        if (++_botDraws >= 120)
+        {
+            Log.Info("MPHPerf", $"bot paths draw: avg {_botDrawTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / _botDraws:0.00} ms CPU, {n} verts, {view.Links.Count} links");
+            _botDraws = 0;
+            _botDrawTicks = 0;
+        }
+    }
+
+    // a height's sheet and grid round the camera (the bots' height limit red, the players' max height blue)
+    void BotLimitSheet(ref int n, in Matrix4 vp, Vector3 cam, float lim, Vector4 sheet, Vector4 line)
+    {
+        float Width(Vector3 p) => MathF.Max(0.035f, (p - cam).Length * 0.0035f);
+        const float Step = 5f;
+        float half = BotDrawRange;
+        float cx = MathF.Round(cam.X / Step) * Step, cz = MathF.Round(cam.Z / Step) * Step;
+        Quad(ref n, vp, new Vector3(cx - half, lim, cz - half), new Vector3(cx + half, lim, cz - half),
+            new Vector3(cx - half, lim, cz + half), new Vector3(cx + half, lim, cz + half), sheet);
+        for (float o = -half; o <= half + 0.01f; o += Step)
+        {
+            var a1 = new Vector3(cx + o, lim, cz - half); var b1 = new Vector3(cx + o, lim, cz + half);
+            var a2 = new Vector3(cx - half, lim, cz + o); var b2 = new Vector3(cx + half, lim, cz + o);
+            BotRibbon(ref n, vp, a1, b1, cam, Width(a1), Width(b1), line, line);
+            BotRibbon(ref n, vp, a2, b2, cam, Width(a2), Width(b2), line, line);
+        }
+    }
+
+    // the n vertices drawn, then MphRead's own drawing state back
+    void BotFlush(int n)
+    {
         if (n == 0) return;
         GLES30.GlUseProgram(_fxProg);
         GLES30.GlBindVertexArray(_fxVao);
@@ -467,14 +487,6 @@ internal sealed partial class CampaignRenderer
         GLES30.GlUseProgram(_program);
         GLES30.GlBindVertexArray(0);
         GLES30.GlBlendFunc(GLES30.GlSrcAlpha, GLES30.GlOneMinusSrcAlpha);
-        // its own CPU time, one MPHPerf line every 120 draws
-        _botDrawTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
-        if (++_botDraws >= 120)
-        {
-            Log.Info("MPHPerf", $"bot paths draw: avg {_botDrawTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / _botDraws:0.00} ms CPU, {n} verts, {view.Links.Count} links");
-            _botDraws = 0;
-            _botDrawTicks = 0;
-        }
     }
 
     // a line from a to b as a strip facing the camera, its colour running from ca to cb

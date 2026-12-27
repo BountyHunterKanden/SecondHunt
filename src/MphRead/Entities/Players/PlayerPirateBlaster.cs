@@ -17,6 +17,14 @@ namespace MphRead.Entities
         // the app's affinity weapon for this seat (the Trooper: the Pirate Blaster); null = the hunter's own
         public BeamType? HostAffinityBeam { get; set; }
 
+        // Dark Samus's missiles don't home: that's Samus's affinity (owner 2026-12-23), and hers when she has no Hyper Beam
+        // (a public build, EXTRA PICKUPS off, the campaign). Off for replays recorded before it (MatchSettings
+        // .DarkSamusPlainMissiles). A Prime Hunter's still do, as every Prime Hunter's
+        public bool HostPlainMissiles { get; set; }
+
+        // the held beam's row is the affinity one
+        private bool HoldsAffinity(BeamType beam) => beam == AffinityBeam && !(beam == BeamType.Missile && HostPlainMissiles);
+
         public BeamType AffinityBeam => HostAffinityBeam ?? Weapons.GetAffinityBeam(Hunter);
 
         // recomp: the app draws every seat's blaster shots in Prime 1's look (the regular Space Pirate's, from the Trooper
@@ -32,6 +40,10 @@ namespace MphRead.Entities
         // recomp: the Pirate Blaster's own weapon key (PlayerControls.PirateBlaster) works; off for a replay recorded before
         // it (MphRecomp MatchSettings.PirateBlasterKey: a guest's blaster pick then did nothing on the host). Default on
         public bool HostPirateBlasterKey { get; set; } = true;
+        // recomp: the Hyper Beam wired as the Pirate Blaster is (owner 2026-12-23: "properly integrate it into the beam pool"): its
+        // own weapon key (PlayerControls.HyperBeam), a held Omega Cannon kept in the third slot, a Dark Samus bot's "already has
+        // it" check. Off for replays recorded before it (MphRecomp MatchSettings.HyperBeamPool)
+        public bool HostHyperBeamPool { get; set; } = true;
         // recomp: the weapon in the third slot (vanilla: the touch screen's third icon, the Omega Cannon while it's held)
         public BeamType HostThirdSlotWeapon => _weaponSlots[2];
 
@@ -52,6 +64,7 @@ namespace MphRead.Entities
 
         // bolts of the current burst fired so far (0 = no burst)
         private int _burstShots = 0;
+        public int HostBurstShots => _burstShots; // (draw only: a native body's kick per bolt, NativeBody.StepTorso)
 
         // TryFireWeapon: a blaster shot went out (bolt 1)
         private void OnPirateBlasterShot(WeaponInfo weapon)

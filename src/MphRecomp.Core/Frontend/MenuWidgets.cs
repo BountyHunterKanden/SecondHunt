@@ -84,6 +84,63 @@ namespace MphRecomp.Frontend
 
         public void Evaluate(ModelInstance inst, int frame, bool loop, float alpha, List<WidgetTri> output)
         {
+            if (!KeepLooks)
+            {
+                Pose(inst, frame, loop, alpha, output);
+                return;
+            }
+            AnimationGroups g = inst.Model.AnimationGroups;
+            var key = new Look(inst, g.Material.Count > 0 ? GroupFrame(frame, g.Material[0].FrameCount, loop) : 0,
+                g.Texture.Count > 0 ? GroupFrame(frame, g.Texture[0].FrameCount, loop) : 0,
+                g.Node.Count > 0 ? GroupFrame(frame, g.Node[0].FrameCount, loop) : 0,
+                g.Texcoord.Count > 0 ? GroupFrame(frame, g.Texcoord[0].FrameCount, loop) : 0, alpha);
+            if (!_looks.TryGetValue(key, out WidgetTri[]? look))
+            {
+                int from = output.Count;
+                Pose(inst, frame, loop, alpha, output);
+                look = new WidgetTri[output.Count - from];
+                output.CopyTo(from, look, 0, look.Length);
+                if (_lookTris + look.Length > MaxLookTris)
+                {
+                    _looks.Clear();
+                    _lookTris = 0;
+                }
+                _looks[key] = look;
+                _lookTris += look.Length;
+                return;
+            }
+            output.AddRange(look);
+        }
+
+        // A widget's triangles depend only on its model, its animations' frames and the alpha, so each frame posed is kept
+        // and copied the next time: every item was posed again on every menu tick (lobby at ~95 of 120 fps, 2026-12-26). Up to MaxLookTris (about 4 MB), then it starts over.
+        private const int MaxLookTris = 32768;
+        private readonly Dictionary<Look, WidgetTri[]> _looks = new();
+        private int _lookTris;
+        public bool KeepLooks { get; set; } = true; // (off: every call poses, for the tests)
+
+        private readonly struct Look : IEquatable<Look>
+        {
+            private readonly ModelInstance _inst;
+            private readonly int _material, _texture, _node, _texcoord;
+            private readonly float _alpha;
+
+            public Look(ModelInstance inst, int material, int texture, int node, int texcoord, float alpha)
+            {
+                (_inst, _material, _texture, _node, _texcoord, _alpha) = (inst, material, texture, node, texcoord, alpha);
+            }
+
+            public bool Equals(Look o) => ReferenceEquals(_inst, o._inst) && _material == o._material && _texture == o._texture
+                && _node == o._node && _texcoord == o._texcoord && _alpha == o._alpha;
+
+            public override bool Equals(object? o) => o is Look l && Equals(l);
+
+            public override int GetHashCode() => ((((System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_inst) * 31 + _material) * 31
+                + _texture) * 31 + _node) * 31 + _texcoord) * 31 + BitConverter.SingleToInt32Bits(_alpha);
+        }
+
+        private void Pose(ModelInstance inst, int frame, bool loop, float alpha, List<WidgetTri> output)
+        {
             Model model = inst.Model;
             AnimationGroups groups = model.AnimationGroups;
             AnimationInfo info = inst.AnimInfo;

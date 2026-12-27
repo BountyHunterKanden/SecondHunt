@@ -22,6 +22,9 @@ internal sealed partial class CampaignRenderer
     static readonly System.Collections.Generic.Dictionary<LookAlikes.Look, string> _trooperStandinKeys =
         System.Linq.Enumerable.ToDictionary(TrooperStandin.Looks, l => l, l => "standin:" + l);
     static string TrooperStandinKey(LookAlikes.Look look) => _trooperStandinKeys[look];
+    // her first-person arm cannon per look (Core TrooperStandinArm, owner 2026-12-18), loaded beside each body
+    static readonly System.Collections.Generic.Dictionary<LookAlikes.Look, string> _trooperArmKeys =
+        System.Linq.Enumerable.ToDictionary(TrooperStandin.Looks, l => l, l => "standinarm:" + l);
 
     // StartSkinLoads (GL thread, with the room load): the bodies its seats need, on workers
     void StartTrooperStandinLoads(string? hdRoot, string? bodiesRoot)
@@ -42,6 +45,7 @@ internal sealed partial class CampaignRenderer
 
     void StartTrooperStandinLoad(LookAlikes.Look look)
     {
+        StartTrooperArmLoad(look);
         string key = TrooperStandinKey(look);
         if (_bodyLoads.ContainsKey(key) || _bodies.ContainsKey(key)) return;
         _bodyLoads[key] = Task.Factory.StartNew(() =>
@@ -54,6 +58,33 @@ internal sealed partial class CampaignRenderer
             }
             return CampaignRetroBody.TryLoadShipped(dir, key, look == LookAlikes.Look.PlasmaTrooper ? null : (name, px) => TrooperStandin.Repaint(look, name, px));
         }, TaskCreationOptions.LongRunning);
+    }
+
+    void StartTrooperArmLoad(LookAlikes.Look look)
+    {
+        string key = _trooperArmKeys[look];
+        if (_bodyLoads.ContainsKey(key) || _bodies.ContainsKey(key)) return;
+        _bodyLoads[key] = Task.Factory.StartNew(() =>
+        {
+            string? dir = TrooperStandinArm.Folder(AppPlatform.CacheDir);
+            if (dir == null)
+            {
+                Log.Error("MPHCampaign", $"skins: trooper stand-in arm cannon missing, the cut from her body instead: {TrooperStandinArm.LastMessage}");
+                return null;
+            }
+            return CampaignRetroBody.TryLoadShipped(dir, key, look == LookAlikes.Look.PlasmaTrooper ? null : (name, px) => TrooperStandin.Repaint(look, name, px));
+        }, TaskCreationOptions.LongRunning);
+    }
+
+    // MatchArmCannon: a stand-in seat's first-person cannon -- her own arm in the seat's look (null: the cut from her body)
+    CampaignRetroBody? TrooperArmOf(PlayerEntity p)
+    {
+        int seat = p.SlotIndex;
+        if (seat < 0 || seat >= _seatTrooperStandin.Length) return null;
+        LookAlikes.Look look = _seatTrooperStandin[seat];
+        if (look == LookAlikes.Look.None) return null;
+        if (_seatVariant[seat] != LookAlikes.Variant.First) look = LookAlikes.Look.PlasmaTrooper;
+        return _bodies.TryGetValue(_trooperArmKeys[look], out CampaignRetroBody? b) && !b.Failed && b.Cannon != null ? b : null;
     }
 
     // BodyOf's fallback: the seat's stand-in in its look (the look's 1st seat) or the red one under its tint (a copy or team)

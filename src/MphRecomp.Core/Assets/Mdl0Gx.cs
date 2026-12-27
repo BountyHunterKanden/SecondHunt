@@ -62,6 +62,11 @@ namespace MphRecomp.Assets
         public float[]? UvMtx; public Vector2 ScrollPerSec;
         // Retro's filmstrip (UV animation mode 4/5): [mode, scale, frames, step, offset], the texture stepped by whole frames
         public float[]? Strip;
+        // Retro's UV animation mode 6: a reflection map read by the WORLD direction the surface faces plus the model's place
+        // (GunPrograms.GunVert); drawn anywhere else it is an ordinary reflection map (MapMode 1)
+        public bool WorldEnv;
+        // how many mip levels the disc's texture has (0: not recorded, a full chain is made)
+        public int Mips;
         public bool Moves => ScrollPerSec != Vector2.Zero || Strip != null;
         // the UV shift at `seconds` (added to the matrix's translation): the scroll, wrapped, plus the filmstrip's frame
         // (PrimeDecomp CCubeMaterial HandleAnimatedUV 4/5: trunc(frac((offset + t) x scale x step) x frames) x step, across
@@ -145,6 +150,28 @@ namespace MphRecomp.Assets
             return res;
         }
         public static bool IsIntensity(int format) => format == 0 || format == 1;
+
+        // A body material named "<MDL0 material>@<texture>=<other texture>": that material's own GX program with one of its
+        // textures swapped (HD Weavel's DS gun wears weavel_g in Weavel_c01's program; session, 12-18). Returns the
+        // MDL0 name and the swap, or (name, null) for a plain name.
+        public static (string Name, string? From, string? To) Aliased(string name)
+        {
+            int at = name.IndexOf('@'), eq = name.IndexOf('=', at + 1);
+            return at > 0 && eq > at + 1 && eq < name.Length - 1 ? (name[..at], name[(at + 1)..eq], name[(eq + 1)..]) : (name, null, null);
+        }
+
+        // the material out of `mats` named by `name` (see Aliased), as a fresh copy when a texture is swapped
+        public static GxMaterial? Find(string brresPath, List<GxMaterial> mats, string name)
+        {
+            (string mdl, string? from, string? to) = Aliased(name);
+            if (from == null) return mats.Find(m => m.Name == mdl);
+            GxMaterial? m = Read(brresPath).Find(x => x.Name == mdl);
+            if (m == null) return null;
+            m.Name = name;
+            for (int i = 0; i < m.TexNames.Length; i++) if (m.TexNames[i] == from) m.TexNames[i] = to;
+            foreach (GxLayer? l in m.Layers) if (l != null && l.Name == from) l.Name = to;
+            return m;
+        }
 
         public static List<GxMaterial> Read(string brresPath)
         {

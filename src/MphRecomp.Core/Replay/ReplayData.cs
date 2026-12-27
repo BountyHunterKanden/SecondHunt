@@ -43,14 +43,16 @@ namespace MphRecomp.Replay
         }
 
         // null = the same; else why the replay can't play exactly here
-        public static string? Compare(string recorded, string here, string? arena = null)
+        public static string? Compare(string recorded, string here, string? arena = null, GameMode mode = GameMode.None)
         {
             Dictionary<string, string> now = Parse(here);
             foreach ((string what, string value) in Parse(recorded))
             {
                 if ((!now.TryGetValue(what, out string? current) || current != value) && KeptFile(what, value) == null
                     && !(what == "placed" && arena != null && Metadata.GetRoomByName(arena).Item1 is RoomMetadata room
-                        && MphRecomp.Arenas.PlacedPickups.SamePlacementText(room.Id, value))) // same file, other line endings
+                        && (MphRecomp.Arenas.PlacedPickups.SamePlacementText(room.Id, value) // same file, other line endings
+                            || MphRecomp.Arenas.PlacedPickups.IsOld(room.Id, value) // the 0.6.2 file, kept for it (Use)
+                            || MphRecomp.Arenas.PlacedPickups.SameInMode(room.Id, value, mode)))) // or one that differs only for other modes
                 {
                     string label = what switch
                     {
@@ -137,6 +139,7 @@ namespace MphRecomp.Replay
             if (meta != null && recorded.Length > 0)
             {
                 Dictionary<string, string> was = Parse(recorded), now = Parse(Fingerprint(arena, mode));
+                MphRecomp.Arenas.PlacedPickups.ForReplay(meta.Id, was.GetValueOrDefault("placed"));
                 foreach ((string what, string? rel) in RelPaths(meta, mode))
                 {
                     if (rel != null && was.TryGetValue(what, out string? value) && (!now.TryGetValue(what, out string? cur) || cur != value)
@@ -151,7 +154,11 @@ namespace MphRecomp.Replay
 
         private sealed class Clear : IDisposable
         {
-            public void Dispose() => Paths.Redirects.Clear();
+            public void Dispose()
+            {
+                Paths.Redirects.Clear();
+                MphRecomp.Arenas.PlacedPickups.EndReplay();
+            }
         }
 
         private static IEnumerable<(string What, string? Rel)> RelPaths(RoomMetadata meta, GameMode mode)

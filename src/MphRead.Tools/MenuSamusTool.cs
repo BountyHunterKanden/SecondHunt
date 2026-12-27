@@ -130,7 +130,7 @@ namespace MphRead
             Vector3 hi = new(posed.Max(p => p.X), posed.Max(p => p.Y), posed.Max(p => p.Z));
             Console.WriteLine($"{suit}: posed bounds {lo} .. {hi}; camera eye {eye} target {target} fov {fov}");
 
-            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "menusamus" };
+            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, StartFocused = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "menusamus" };
             using var win = new NativeWindow(nws);
             win.MakeCurrent();
             int prog = HdLook.Link(GxShader.Vert, GxShader.Frag);

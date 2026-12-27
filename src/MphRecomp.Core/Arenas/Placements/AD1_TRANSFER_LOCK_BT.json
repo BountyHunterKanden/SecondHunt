@@ -2,28 +2,31 @@
   "Room": "AD1 TRANSFER LOCK BT",
   "RoomId": 110,
   "Arena": "Transfer Lock",
-  "Saved": "2026-10-10 13:54:17",
+  "Saved": "2026-12-27 01:44:34",
   "Pickups": [
     {
       "Item": "PirateBlaster",
       "Pos": [
-        -56.002,
+        -53.75,
         13.892,
-        -2.759
+        -6.631
       ],
       "RespawnSeconds": 5
     },
     {
-      "Item": "UABig",
+      "Item": "HyperBeam",
       "Pos": [
-        -56.121,
-        13.896,
-        2.67
+        -53.578,
+        13.892,
+        6.653
       ],
-      "RespawnSeconds": 10
+      "RespawnSeconds": 5
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

@@ -18,18 +18,10 @@ internal static class AndroidPlatform
 {
     public static void Install(Context context)
     {
-        AppLog.Sink = (level, tag, message) =>
-        {
-            AndroidFileLog.Write(level, tag, message); // (first: the file log's logcat copy skips this line's echo)
-            (tag, message) = AndroidFileLog.ForLogcat(tag, message); // (a tagged line: area tag, "[a,b] message")
-            switch (level)
-            {
-            case AppLog.Level.Debug: AndroidLog.Debug(tag, message); break;
-            case AppLog.Level.Info: AndroidLog.Info(tag, message); break;
-            case AppLog.Level.Warn: AndroidLog.Warn(tag, message); break;
-            default: AndroidLog.Error(tag, message); break;
-            }
-        };
+        AppLog.Sink = AndroidFileLog.Write; // (the log file and logcat)
+        // crash breadcrumbs (12-10, Core Diagnostics/CrashCrumb): the game's process only, in its private files (fast to
+        // write); the last run's file is read first, for ReportLastExit's report
+        if (ProcessSuffix().Length == 0) MphRecomp.Diagnostics.CrashCrumb.Init(context.FilesDir!.AbsolutePath, LogFormat.RunId);
         AndroidFileLog.Install(context, ProcessSuffix());
         Console.SetOut(new AndroidFileLog.ConsoleWriter()); // (SetOut wraps it thread-safe)
         AppLog.Info("MPHLog", $"{context.PackageName} on Android {Android.OS.Build.VERSION.Release} ({Android.OS.Build.Model}), "
@@ -113,9 +105,25 @@ internal sealed class GlScreenRenderer : Java.Lang.Object, GLSurfaceView.IRender
         _screen.OnSurfaceCreated();
     }
 
-    public void OnSurfaceChanged(IGL10? gl, int width, int height) => _screen.OnSurfaceChanged(width, height);
+    // the canvas the screen draws on (TouchEdges turns touches into its pixels)
+    public int Width { get; private set; }
+    public int Height { get; private set; }
 
-    public void OnDrawFrame(IGL10? gl) => _screen.OnDrawFrame();
+    public void OnSurfaceChanged(IGL10? gl, int width, int height)
+    {
+        (Width, Height) = (width, height);
+        _screen.OnSurfaceChanged(width, height);
+        FpsCounter.Restart(); // (a load, or time in the background, isn't a frame)
+    }
+
+    public Action? FrameShown { get; set; } // after each frame's count, on the GL thread (FpsCounterView)
+
+    public void OnDrawFrame(IGL10? gl)
+    {
+        _screen.OnDrawFrame();
+        FpsCounter.Frame(_screen);
+        FrameShown?.Invoke();
+    }
 }
 
 // The shared mixers' PCM tracks (GameAudio.cs, MoviePresenter.cs) as AudioTracks in streaming mode: the Media usage with
@@ -208,6 +216,8 @@ internal sealed class AndroidAudioOutput : IAudioOutput
         readonly int _channels;
         readonly int _growFrames; // 0: a fixed-size track
         int _underruns;
+        int _low; // held ahead (HoldAhead): the fill level to go back to, 0 when not
+        long _lastWrite; // when the last write returned (a stop of the mixer thread shows in the underrun's line)
         int _settle; // writes left before underruns count again: a track (re)started from empty underruns once
         volatile float _gain = 1;
         float _written = 1; // the gain the last write ended on: a change ramps from it across the next write (no click)
@@ -231,6 +241,9 @@ internal sealed class AndroidAudioOutput : IAudioOutput
             {
                 return written;
             }
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            double gap = System.Diagnostics.Stopwatch.GetElapsedTime(_lastWrite, now).TotalMilliseconds;
+            _lastWrite = now;
             int underruns = _track.UnderrunCount;
             if (_settle > 0)
             {
@@ -242,10 +255,15 @@ internal sealed class AndroidAudioOutput : IAudioOutput
             {
                 _underruns = underruns;
                 int size = _track.BufferSizeInFrames;
-                if (size < _track.BufferCapacityInFrames)
+                if (_low > 0)
+                {
+                    // a stop longer than all the track holds: the everyday size has nothing to do with it
+                    AppLog.Info("MPHAudio", $"sfx track underran ({underruns} so far) with {size} frames held ahead, {gap:0} ms after the last write");
+                }
+                else if (size < _track.BufferCapacityInFrames)
                 {
                     int set = _track.SetBufferSizeInFrames(size + _growFrames);
-                    AppLog.Info("MPHAudio", $"sfx track underran ({underruns} so far): buffer {size} -> {set} frames");
+                    AppLog.Info("MPHAudio", $"sfx track underran ({underruns} so far): buffer {size} -> {set} frames, {gap:0} ms after the last write");
                 }
             }
             return written;
@@ -291,6 +309,26 @@ internal sealed class AndroidAudioOutput : IAudioOutput
             }
             _written = gain;
             return Grow(_track.Write(_shorts, 0, count, mode));
+        }
+
+        // (the mixer thread, between writes) the fill level up to the track's capacity and back; what's queued above a
+        // lowered level plays off while the next write waits
+        public int HoldAhead(int frames)
+        {
+            if (_growFrames == 0) return 0;
+            if (frames <= 0)
+            {
+                if (_low > 0) _track.SetBufferSizeInFrames(_low);
+                _low = 0;
+                return 0;
+            }
+            int size = _track.BufferSizeInFrames;
+            int ahead = Math.Min(frames, _track.BufferCapacityInFrames);
+            if (_low > 0 || ahead <= size) return 0;
+            int set = _track.SetBufferSizeInFrames(ahead);
+            if (set <= size) return 0;
+            _low = size;
+            return set - size;
         }
 
         public void Play()

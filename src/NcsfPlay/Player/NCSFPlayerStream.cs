@@ -136,6 +136,8 @@ public class NCSFPlayerStream : Stream
     int limitLength;
     float[] limitTargets = [], limitMins = [], limitDelayL = [], limitDelayR = [];
     int limitPos;
+    float limitMin = 1; // the smallest of limitTargets, and where the latest one of it is
+    int limitMinPos = -1;
     double limitMinSum;
     float limitGain = 1;
     float limitRelease;
@@ -185,31 +187,37 @@ public class NCSFPlayerStream : Stream
             this.player.BeginRamps(this.samplesPerTick);
             this.smoothingPrimed = true;
         }
-        for (int smpl = 0; smpl < samples; ++smpl)
+        while (samples > 0)
         {
-            ++this.samplesIntoPlayback;
-            ++this.genFrames;
-
-            // one output sample from every sounding voice (muted voices still advance)
-            (float leftChannel, float rightChannel) = this.player.MixFrame(this.channelMutes);
-
-            buf[offset] = leftChannel;
-            buf[offset + 1] = rightChannel;
-            offset += 2;
-
-            bool tick;
+            // the frames up to the next tick (or the end of buf), mixed together
+            int run = 0;
+            bool tick = false;
             if (this.ExactTempo)
             {
-                // samplesIntoPlayback counted this sample above; the phase keeps the remainder of the tick length
-                this.tickPhase += 1;
-                double tickSamples = (double)Player.TickSeconds * this.sampleRate;
-                tick = this.tickPhase >= tickSamples;
-                if (tick) this.tickPhase -= tickSamples;
+                // the phase keeps the remainder of the tick length
+                double phase = this.tickPhase, tickSamples = (double)Player.TickSeconds * this.sampleRate;
+                while (run < samples && !tick)
+                {
+                    ++run;
+                    phase += 1;
+                    tick = phase >= tickSamples;
+                }
+                this.tickPhase = tick ? phase - tickSamples : phase;
+                this.samplesIntoPlayback += run;
             }
             else
-            {
-                tick = this.samplesIntoPlayback * this.secondsPerSample >= Player.TickSeconds;
-            }
+                while (run < samples && !tick)
+                {
+                    ++run;
+                    tick = ++this.samplesIntoPlayback * this.secondsPerSample >= Player.TickSeconds;
+                }
+            this.genFrames += run;
+
+            // every sounding voice (muted voices still advance)
+            this.player.MixFrames(this.channelMutes, buf.Slice(offset, run * 2));
+            offset += run * 2;
+            samples -= run;
+
             if (tick)
             {
                 this.player.RunTick();
@@ -510,15 +518,35 @@ public class NCSFPlayerStream : Stream
             this.limitTargets.AsSpan().Fill(1);
             this.limitMins.AsSpan().Fill(1);
             this.limitMinSum = this.limitLength;
+            this.limitMin = 1;
+            this.limitMinPos = -1;
             this.limitRelease = 1 - float.Exp(-1 / (NCSFPlayerStream.LimiterReleaseSeconds * this.sampleRate));
         }
         float peak = float.Max(float.Abs(left), float.Abs(right));
         float target = peak > NCSFPlayerStream.LimiterCeiling ? NCSFPlayerStream.LimiterCeiling / peak : 1;
         int pos = this.limitPos;
         this.limitTargets[pos] = target;
-        float windowMin = 1;
-        foreach (float t in this.limitTargets)
-            windowMin = float.Min(windowMin, t);
+        // the window's minimum: only looked for again when the frame that held it leaves the window
+        if (target < 1 && target <= this.limitMin)
+        {
+            this.limitMin = target;
+            this.limitMinPos = pos;
+        }
+        else if (pos == this.limitMinPos)
+        {
+            float min = 1;
+            int at = -1;
+            float[] targets = this.limitTargets;
+            for (int i = 0; i < targets.Length; i++)
+                if (targets[i] < min)
+                {
+                    min = targets[i];
+                    at = i;
+                }
+            this.limitMin = min;
+            this.limitMinPos = at;
+        }
+        float windowMin = this.limitMin;
         this.limitMinSum += windowMin - this.limitMins[pos];
         this.limitMins[pos] = windowMin;
         float boxed = (float)(this.limitMinSum / this.limitLength);

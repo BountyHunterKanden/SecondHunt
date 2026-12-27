@@ -37,12 +37,19 @@ internal sealed partial class CampaignRenderer
         MphRecomp.PrimeMusic.MatchMusic.Choice = settings?.MatchMusic ?? "";
         MphRecomp.PrimeMusic.MatchMusic.Hidden = settings?.PlayHiddenSongs();
         MphRecomp.PrimeMusic.MatchMusic.ImportRoot = SettingsPath != null ? System.IO.Path.GetDirectoryName(SettingsPath) : null;
+        (MphRecomp.PrimeMusic.MatchMusic.Ahead, _songAhead) = (_songAhead, null); // (picked during START's lead-in, as the tables below)
         MphRecomp.PrimeMusic.MatchMusic.Attach(_music.Stream, m => Log.Info("MPHAudio", m));
         _sfx = new GameSfxPlayer();
-        _sfx.LoadTables();
+        _sfx.LoadTables(_soundTablesAhead); // (read during START's lead-in: CampaignRenderer.Prebuild.cs)
+        _soundTablesAhead = null;
+        _sfx.DecodeAhead();
         // OPTIONS > AUDIO's volumes (Frontend/AudioOptions.cs), as the DS applies its saved ones to the whole game
         float musicGain = GameMusicPlayer.MasterGain(settings?.MusicVolume ?? 9);
         _music.MasterVolume = musicGain;
+        // a match's song starts before its first frame, and Android puts the volume into the samples as they're written:
+        // at full, it was heard for a quarter second before the fade-in (owner 2026-12-26: "a little dip in volume in
+        // music"). Silent until that frame's MatchStartMusicFade gives it the picture's fade, or full without one
+        if (_matchSettings != null) _music.SetFadeLevel(0);
         _sfx.SfxMasterVolume = GameMusicPlayer.MasterGain(settings?.SfxVolume ?? 9);
         _sfx.StreamMasterVolume = musicGain;
         Log.Info("MPHCampaign", $"audio host installed (music {music ?? "original"})");
@@ -61,6 +68,7 @@ internal sealed partial class CampaignRenderer
         if (_sfx != null && !ReferenceEquals(Sfx.Instance, _sfx))
         {
             Sfx.SetHost(_sfx);
+            MphRecomp.App.Platform.SoundLog.WarmUp();
         }
     }
 
@@ -145,12 +153,16 @@ internal sealed partial class CampaignRenderer
                 _music.Play(_music.Volume);
             }
         }
-        if (paused == _audioPaused)
+        if (paused) _sfx?.UpdateHeld(); // the pause menu's own sounds
+        // a LAN or online match runs on under the menu, and is heard running on (owner 2026-12-26 "Keep hearing it"): held,
+        // all it played meanwhile came at once on RESUME. The music still pauses there.
+        bool held = paused && (!NetKeepsRunning || _paused || ReplayHeld || PhotoOpen);
+        if (held == _audioPaused)
         {
             return;
         }
-        _audioPaused = paused;
-        _sfx?.SetPaused(paused, keepOutput: true);
+        _audioPaused = held;
+        _sfx?.SetPaused(held, keepOutput: true);
     }
 
     // Activity.OnPause: always pauses, regardless of the in-game pause state (the app is backgrounding)
@@ -170,6 +182,10 @@ internal sealed partial class CampaignRenderer
         if (!_audioPaused)
         {
             _sfx?.SetPaused(false);
+        }
+        else
+        {
+            _sfx?.ResumeOutputHeld(); // back in the pause menu: its sounds are heard
         }
     }
 

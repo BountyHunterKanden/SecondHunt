@@ -36,10 +36,20 @@ namespace MphRecomp.Import.Effects
         // the recipe's Hyper effects, if it has any (a no-op otherwise); returns the files written
         public static int Export(Pak3Set res, ImportRecipe recipe, string outDir)
         {
-            return From(recipe) is { } roles ? Export(res, roles, outDir) : 0;
+            return From(recipe) is { } roles ? Export(res, roles, outDir, Csmps(recipe)) : 0;
         }
 
-        public static int Export(Pak3Set res, (string Role, ulong Id)[] roles, string outDir)
+        // "hyperfxCsmps": { "<sound role>": [ "<csmp id>", ... ] }: the samples a sound role keeps, in the CAUD's order. The
+        // original Corruption discs list two more ball-impact alternatives than Trilogy USA (the canonical disc, owner
+        // 2026-12-11); naming Trilogy's two makes every disc write the same sounds. Ids only.
+        static Dictionary<string, HashSet<ulong>>? Csmps(ImportRecipe recipe)
+        {
+            if (!recipe.Root.TryGetProperty("hyperfxCsmps", out JsonElement c)) return null;
+            return c.EnumerateObject().ToDictionary(p => p.Name,
+                p => p.Value.EnumerateArray().Select(x => UInt64.Parse(x.GetString()!, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToHashSet());
+        }
+
+        public static int Export(Pak3Set res, (string Role, ulong Id)[] roles, string outDir, IReadOnlyDictionary<string, HashSet<ulong>>? csmps = null)
         {
             string dir = Path.Combine(outDir, Folder);
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
@@ -71,12 +81,13 @@ namespace MphRecomp.Import.Effects
                 if (type == "CAUD")
                 {
                     Caud3 c = Caud3.Load(res.Get(id));
-                    for (int i = 0; i < c.Entries.Count; i++)
+                    var entries = csmps != null && csmps.TryGetValue(role, out HashSet<ulong>? keep) ? c.Entries.Where(e => keep.Contains(e.Csmp)).ToList() : c.Entries;
+                    for (int i = 0; i < entries.Count; i++)
                     {
-                        (short[] pcm, int rate, bool _, int loopStart) = Caud3.Decode(res.Get(c.Entries[i].Csmp));
+                        (short[] pcm, int rate, bool _, int loopStart) = Caud3.Decode(res.Get(entries[i].Csmp));
                         MusyX.WriteWav(Path.Combine(dir, SoundFile(role, i)), pcm, rate);
                         files++;
-                        cfg.Append(Inv($"sound {role} {i} {c.Entries[i].Volume:R} {(c.Loops ? 1 : 0)} {c.Entries[i].Pitch} {c.Entries[i].Spread} {loopStart}\n"));
+                        cfg.Append(Inv($"sound {role} {i} {entries[i].Volume:R} {(c.Loops ? 1 : 0)} {entries[i].Pitch} {entries[i].Spread} {loopStart}\n"));
                     }
                     continue;
                 }

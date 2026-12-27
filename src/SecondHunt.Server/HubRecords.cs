@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using MphRecomp.Online;
 
 namespace SecondHunt.Server
@@ -47,14 +48,44 @@ namespace SecondHunt.Server
             _rounds[g.Id] = round;
         }
 
-        private OkMsg MatchResult(string me, MatchResultReq r)
+        private OnlineMsg MatchResult(string me, MatchResultReq r)
         {
             List<ResultRow> rows = r.Rows ?? new List<ResultRow>();
+            // (0.13.6: every human's signature over it: a hunter who has never logged in may be in it, their key makes their code)
+            bool signed = r.Sigs != null && r.Sigs.Count <= MatchResultReq.MaxRows && rows.Count is >= 2 and <= MatchResultReq.MaxRows
+                && ResultSigning.Complete(r, _store.KeyOf);
             if (rows.Count < 2 || rows.Count > MatchResultReq.MaxRows || r.MatchKey.Length is 0 or > 64
                 || rows.Select(x => x.Code).Distinct().Count() != rows.Count
-                || rows.Any(x => x.Place is < 0 or >= MatchResultReq.MaxRows || x.Team is < -1 or > 3 || _store.Get(x.Code) == null))
+                || rows.Any(x => x.Place is < 0 or >= MatchResultReq.MaxRows || x.Team is < -1 or > 3 || (!signed && _store.Get(x.Code) == null)))
             {
+                if (r.Sigs != null)
+                {
+                    return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Refused, Why = "not a match result, or a signature is missing" };
+                }
                 throw new OnlineException("bad_result", "not a match result");
+            }
+            if (signed)
+            {
+                return SignedResult(me, r);
+            }
+            if (r.Copy)
+            {
+                // (a guest's copy whose signatures don't all check: the host's own report counts the match, not this)
+                return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Refused, Why = "a signature is missing or wrong" };
+            }
+            OkMsg plain = PlainResult(me, r, rows);
+            return r.Sigs != null ? new ResultVerdictMsg { Verdict = ResultVerdictMsg.Refused, Why = "a signature is missing or wrong" } : plain;
+        }
+
+        // a result one device reports (every app before 0.13.6, or a match whose signatures didn't all come): head to head and
+        // the Gaming Hub's online stats as before, no rank
+        private OkMsg PlainResult(string me, MatchResultReq r, List<ResultRow> rows)
+        {
+            // (the same match's signed set came first: it counted head to head and the stats; a host's unsigned report of it,
+            // sent after the app closed mid-swap, counts nothing more)
+            if (_store.ResultSeen(r.MatchKey))
+            {
+                return new OkMsg { Done = false };
             }
             if (r.Lan)
             {
@@ -105,6 +136,100 @@ namespace SecondHunt.Server
                 CountHubStats(rows, r.Teams, r.Mode, r.Arena, r.Seconds, started); // (the Gaming Hub: online only, HubStats.cs)
             }
             return new OkMsg { Done = CountHeadToHead(rows, r.Teams) > 0 };
+        }
+
+        // (0.13.6) a result every human in it signed: counted once whoever sends it (the host, or a guest's copy), and only
+        // then does it move rank (StoreRank.AddMatchRank). A hunter in it who has never logged in: kept until they do
+        // (owner's default 2026-12-15). An online one must still be a match of a game here, its players those in it
+        private ResultVerdictMsg SignedResult(string me, MatchResultReq r, bool parked = false)
+        {
+            List<ResultRow> rows = r.Rows;
+            if (!parked && rows.All(x => x.Code != me))
+            {
+                return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Refused, Why = "a result names its sender" };
+            }
+            if (_store.ResultKnown(r.MatchKey))
+            {
+                return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Already };
+            }
+            DateTime started = DateTime.UtcNow;
+            bool countStats = false;
+            // (the host's unsigned report of this match came first, when its app closed mid-swap: head to head is counted;
+            // the signed set still moves rank)
+            bool plainFirst;
+            lock (_recordsLock) plainFirst = r.Lan && _lanReports.Keys.Any(k => k.EndsWith("|" + r.MatchKey, StringComparison.Ordinal));
+            if (!r.Lan)
+            {
+                lock (_gamesLock)
+                {
+                    if (!_rounds.TryGetValue(r.GameId ?? "", out Round? round) || rows.Any(x => !round.Members.Contains(x.Code)))
+                    {
+                        return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Refused, Why = "not a match of a game on this hub" };
+                    }
+                    if (round.Served)
+                    {
+                        return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Already }; // (the match host's report counts it)
+                    }
+                    countStats = !round.Reported;
+                    plainFirst = round.Reported;
+                    round.Reported = true;
+                    started = round.At;
+                }
+            }
+            if (rows.Any(x => _store.Get(x.Code) == null))
+            {
+                // (only LAN can name a hunter the hub has never seen: an online game's players all logged in)
+                _store.Park(r.MatchKey, JsonSerializer.Serialize(r, OnlineProtocol.Json), rows.Select(x => x.Code).Where(c => _store.Get(c) != null));
+                return new ResultVerdictMsg { Verdict = ResultVerdictMsg.Waiting, Why = "a player in it has never logged in" };
+            }
+            if (countStats)
+            {
+                CountHubStats(rows, r.Teams, r.Mode, r.Arena, r.Seconds, started); // (online only, as a plain report would)
+            }
+            if (!plainFirst) CountHeadToHead(rows, r.Teams);
+            string verdict = CountMatchRank(rows, r.Teams, r.Lan, r.Seconds, r.MatchKey);
+            Console.WriteLine($"signed result {r.MatchKey} ({(r.Lan ? "LAN" : "online " + r.GameId)}, {rows.Count} players): {verdict}");
+            return new ResultVerdictMsg
+            {
+                Verdict = verdict,
+                Why = verdict == ResultVerdictMsg.Refused ? "a player in it is kept off the Gaming Hub" : "",
+            };
+        }
+
+        // the match's rank, from the hub's own numbers (StoreRank.AddMatchRank); key: a signed result's (null for a served one)
+        private string CountMatchRank(List<ResultRow> rows, bool teams, bool lan, int seconds, string? key)
+        {
+            var lines = rows.Select(x => new Store.RankLine(x.Code, x.Place, teams ? x.Team : -1, Math.Clamp(x.Stats?.BestStreak ?? 0, 0, 99))).ToList();
+            List<string> moved = _store.AddMatchRank(lines, teams, lan, Math.Clamp(seconds, 0, MaxMatchSeconds));
+            string verdict = moved.Count > 0 ? ResultVerdictMsg.Counted : ResultVerdictMsg.Refused;
+            if (key != null)
+            {
+                _store.MarkResult(rows.Select(x => x.Code), key, moved.Count > 0 ? Store.ResultCounted : Store.ResultRefused,
+                    moved.Count > 0 ? (lan ? "lan" : "online") : "kept off the Gaming Hub");
+            }
+            return verdict;
+        }
+
+        // a hunter's first login: the signed results kept for them count now (each still needs every player known)
+        private void CountParked(string code)
+        {
+            foreach (string json in _store.TakeParked(code))
+            {
+                MatchResultReq? r;
+                try
+                {
+                    r = JsonSerializer.Deserialize<MatchResultReq>(json, OnlineProtocol.Json);
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+                if (r?.Rows != null && ResultSigning.Complete(r, _store.KeyOf))
+                {
+                    ResultVerdictMsg v = SignedResult(code, r, parked: true);
+                    Console.WriteLine($"parked result {r.MatchKey} at {code}'s first login: {v.Verdict}");
+                }
+            }
         }
 
         // every pair of opponents in a finished match moves on together (teammates aren't opponents); the pairs counted

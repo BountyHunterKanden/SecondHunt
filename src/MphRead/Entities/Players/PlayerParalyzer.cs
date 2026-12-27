@@ -43,9 +43,32 @@ namespace MphRead.Entities
         // beam needs to fire one shot before charging like the rest of the beams"; one bolt a press, 1/3 s apart)
         private bool _paralyzerPressPending;
 
+        // a click the cooldown swallowed, on the press-only weapons: Volt Driver, Missile, Judicator, Magmaul (owner
+        // 2026-12-20: "if you mouse click really fast it fires kind of slow and if you click closer to the capped rate of
+        // fire then you actually fire fast"; "Yes, all three" for the Missile, Judicator and Magmaul; not the Omega Cannon).
+        // These have no autofire (holding charges), so every shot is a click, and the cart's fire check drops a click inside
+        // the cooldown: clicking a little faster than the cap lost every other click (Volt about 3 a second of 6, Missile and
+        // Magmaul 0.8 of 1.5, Judicator 1.1 of 2). A click in the last HostClickBufferFrames (9) of the cooldown now fires once, the
+        // frame the cooldown ends, held or not, so mashing fires at the cap and a saved shot is never more than 150 ms late
+        // (the Volt's 10-frame cooldown: every click). An earlier click is dropped as before. Human players only (bots keep
+        // their timing). Sim only, from inputs: replays and network copies run it the same
+        private bool _clickPressPending;
+        public static int HostClickBufferFrames { get; set; } = 9; // (60 fps frames: the window full rate needs on the Volt Driver; tests vary it, -volttest)
+        public static bool HostClickBuffer { get; set; } = true; // (a match's rule, MatchStart: Settings.ClickBuffer; replays before format 129 off)
+
+        private static bool ClickBuffered(BeamType beam)
+        {
+            return beam == BeamType.VoltDriver || beam == BeamType.Missile || beam == BeamType.Judicator || beam == BeamType.Magmaul;
+        }
+
         // ProcessInput, every frame before the fire check: true = try that bolt now
         private bool ParalyzerPendingShot()
         {
+            if (ClickBuffered(CurrentWeapon))
+            {
+                return ClickPendingShot();
+            }
+            _clickPressPending = false;
             // (the Hyper Beam too: its 0.4 s cooldown swallowed presses the same way, PlayerHyperBeam.cs)
             if (CurrentWeapon != BeamType.Paralyzer && CurrentWeapon != BeamType.HyperBeam || !Flags2.TestFlag(PlayerFlags2.Shooting))
 
@@ -58,6 +81,36 @@ namespace MphRead.Entities
                 _paralyzerPressPending = true;
             }
             return _paralyzerPressPending && EquipInfo.ChargeLevel < EquipWeapon.MinCharge * 2; // todo: FPS stuff
+        }
+
+        private bool ClickPendingShot()
+        {
+            _paralyzerPressPending = false;
+            if (IsBot || !HostClickBuffer)
+            {
+                _clickPressPending = false;
+                return false;
+            }
+            int cooldown = EquipWeapon.ShotCooldown * 2; // todo: FPS stuff
+            if (Controls.Shoot.IsPressed && _timeSinceShot < cooldown && cooldown - _timeSinceShot <= HostClickBufferFrames)
+            {
+                _clickPressPending = true;
+            }
+            if (!_clickPressPending || _timeSinceShot < cooldown)
+            {
+                return false;
+            }
+            _clickPressPending = false; // one try: a shot refused for another reason (gun lowered, no ammo) isn't retried
+            // the moment passed (a respawn, a freeze) or the hold has reached a charged shot: no late shot
+            if (_timeSinceShot > cooldown + 10 || EquipInfo.ChargeLevel >= EquipWeapon.MinCharge * 2) // todo: FPS stuff
+            {
+                return false;
+            }
+            if (EquipInfo.ChargeLevel > 1)
+            {
+                EquipInfo.ChargeLevel = 1; // still held: the charge starts over from this shot, as from a fresh click
+            }
+            return true;
         }
 
         // TakeDamage: a hit landed (the player is still alive)

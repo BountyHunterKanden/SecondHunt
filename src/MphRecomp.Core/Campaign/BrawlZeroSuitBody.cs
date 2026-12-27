@@ -274,12 +274,32 @@ namespace MphRecomp.Campaign
     // A Spec names the hunter whose clips are put on, the bone map, the bones that move (the pelvis, and a spine root that
     // isn't under it: Prime 4 Sylux's upper body hangs off the skeleton's root beside his hips), the leg measured for the
     // travel, the clips' name prefix, and optionally a clip whose first frame's feet the moves stand at (FloorClip: the
-    // rest's feet put where the body's own idle has them, so a straight-legged bind doesn't float or sink the moves)
+    // rest's feet put where the body's own idle has them, so a straight-legged bind doesn't float or sink the moves),
+    // and optionally Turns: per body bone a fixed extra turn on top of its trueing, in degrees about the model's X, Y and Z
+    // (the body standing in the DS rest pose, +Z forward; X first), for where the two bodies' builds differ and no joint
+    // line says how a part should sit (Kanden's trophy torso and head against vanilla's). Bones that take their parent's
+    // correction take its turn with it
     public static class DsRetarget
     {
         public sealed record Spec(Hunter Hunter, (string Dst, string Src, string? DstChild, string? SrcChild)[] Map,
             (string Dst, string Src)[] Movers, (string Hip, string Knee, string Foot) DstLeg, string Prefix,
-            string? FloorClip = null, string[]? FloorBones = null);
+            string? FloorClip = null, string[]? FloorBones = null, (string Dst, float X, float Y, float Z)[]? Turns = null,
+            (string Dst, float X, float Y, float Z)[]? Moves = null);
+
+        // Moves: per body bone a fixed shift of where it sits on its parent, in the body's bind space (rig units; it rides
+        // the parent's turn from there), for a part that floats apart from the body: Trace's head (owner 2026-12-18: "its
+        // still very clearly not floating and seperated from the body like vanilla can you just make it so i can adjust the
+        // position like y and z" ... "of the head specifically"; the viewer's pose tuner sets it live)
+        static void Offset(HdGun g, Spec spec, Matrix4[] bind, Matrix4[] bindLocal)
+        {
+            if (spec.Moves == null) return;
+            foreach ((string d, float x, float y, float z) in spec.Moves)
+            {
+                int i = g.BoneIndex(d);
+                if (i < 0 || g.Parent[i] < 0) continue;
+                bindLocal[i] *= Matrix4.CreateTranslation(Vector3.TransformNormal(new Vector3(x, y, z), Rot(bind[g.Parent[i]]).Inverted()));
+            }
+        }
 
         // (dst bone, DS bone, dst aim child, DS aim child): aim children null = take the parent's correction, "" = not
         // trued; "*fwd" = the DS bone's local axis nearest Samus's forward at rest (her arm cannon has no child bone)
@@ -316,44 +336,22 @@ namespace MphRecomp.Campaign
             for (int i = 0; i < n; i++) bind[i] = g.InvBind[i].Inverted();
             var bindLocal = new Matrix4[n];
             for (int i = 0; i < n; i++) bindLocal[i] = g.Parent[i] >= 0 ? bind[i] * bind[g.Parent[i]].Inverted() : bind[i];
+            Offset(g, spec, bind, bindLocal);
 
             // Samus's rest
             DsSkeleton.Sample(m, (int)PlayerAnimation.Idle, 0, pose);
+            // Noxus's and Trace's shared Spawn clip (NoxSharedAnim) turns the DS root a full 360 degrees about Y while they
+            // rise; the HD bodies keep the rise but not the turn (owner 2026-12-19: "some of the trophy hunters do a little
+            // spin as they spawn into battle ... stop it"); the root's turn is held at the rest's in that clip
+            int dsRoot = skel.IndexOf("Dummy_Root");
+            float restRootTurn = dsRoot >= 0 ? pose.R[dsRoot].Y : 0f;
             skel.Fk(pose, ds);
             Matrix4[] rest = Convert(ds);
 
             var src = new int[n];
             var corr = new Matrix4[n];
             var mapped = new bool[n];
-            Array.Fill(src, -1);
-            for (int i = 0; i < n; i++) corr[i] = Matrix4.Identity;
-            foreach (int i in g.Order)
-            {
-                if (g.Parent[i] >= 0) corr[i] = corr[g.Parent[i]];
-                int k = Array.FindIndex(spec.Map, e => e.Dst == g.Names[i]);
-                if (k < 0) continue;
-                (string _, string s, string? dc, string? sc) = spec.Map[k];
-                int si = skel.IndexOf(s);
-                if (si < 0) continue;
-                src[i] = si;
-                mapped[i] = true;
-                if (dc == "") corr[i] = Matrix4.Identity;
-                else if (dc != null)
-                {
-                    int di = g.BoneIndex(dc);
-                    if (di < 0) continue;
-                    Vector3 from = bind[di].ExtractTranslation() - bind[i].ExtractTranslation();
-                    Vector3 to;
-                    if (sc == "*fwd") to = NearestAxis(rest[si], Vector3.UnitZ);
-                    else
-                    {
-                        int sci = skel.IndexOf(sc!);
-                        if (sci < 0) continue;
-                        to = rest[sci].ExtractTranslation() - rest[si].ExtractTranslation();
-                    }
-                    corr[i] = Onto(from, to);
-                }
-            }
+            Corrections(g, skel, spec, bind, rest, src, corr, mapped);
             if (hold is (string hc, string[] under) && body.Clip(hc) is HdGun.Anim held)
             {
                 var keep = new bool[n];
@@ -420,6 +418,7 @@ namespace MphRecomp.Campaign
                 for (int key = 0; key < keys; key++)
                 {
                     DsSkeleton.Sample(m, (int)a, key % frames, pose);
+                    if (a == PlayerAnimation.Spawn && dsRoot >= 0) pose.R[dsRoot].Y = restRootTurn;
                     skel.Fk(pose, ds);
                     Matrix4[] cur = Convert(ds);
                     PoseKey(cur);
@@ -436,6 +435,125 @@ namespace MphRecomp.Campaign
                     }
                 }
                 g.Anims[name] = anim;
+            }
+        }
+
+        // The same put-on done live, one DS pose at a time (the dev animation viewer's side-by-side, RenderActivity: the
+        // body beside the game's model on one pose; owner 2026-12-17). AddClips' setup (the turns are shared: Corrections)
+        // and PoseKey without the hold and the floor clip; keep the two in step.
+        public sealed class Live
+        {
+            readonly HdGun _g;
+            readonly Matrix4[] _bind, _bindLocal, _corr, _rest, _restInv;
+            readonly int[] _src, _mover;
+            readonly bool[] _mapped;
+            readonly float _legRatio;
+            public readonly Matrix4[] World;
+
+            // a bone that only rides its parent (unmapped, not moved): its skin matrix is its parent's
+            public bool Rides(int bone) => !_mapped[bone] && _mover[bone] < 0 && _g.Parent[bone] >= 0;
+
+            public Live(NativeBody body, Spec spec, Model m)
+            {
+                var skel = new DsSkeleton(m);
+                var pose = new SkeletonPose(skel.Count);
+                var ds = new Matrix4[skel.Count];
+                HdGun g = _g = body.Data;
+                int n = g.BoneCount;
+                _bind = new Matrix4[n];
+                for (int i = 0; i < n; i++) _bind[i] = g.InvBind[i].Inverted();
+                _bindLocal = new Matrix4[n];
+                for (int i = 0; i < n; i++) _bindLocal[i] = g.Parent[i] >= 0 ? _bind[i] * _bind[g.Parent[i]].Inverted() : _bind[i];
+                Offset(g, spec, _bind, _bindLocal);
+                DsSkeleton.Sample(m, (int)PlayerAnimation.Idle, 0, pose);
+                skel.Fk(pose, ds);
+                _rest = Convert(ds);
+                _src = new int[n];
+                _corr = new Matrix4[n];
+                _mapped = new bool[n];
+                Corrections(g, skel, spec, _bind, _rest, _src, _corr, _mapped);
+                _mover = new int[n];
+                Array.Fill(_mover, -1);
+                foreach ((string md, string ms) in spec.Movers)
+                {
+                    int di = g.BoneIndex(md), si = skel.IndexOf(ms);
+                    if (di >= 0 && si >= 0) _mover[di] = si;
+                }
+                _legRatio = Leg(_bind, g, spec.DstLeg.Hip, spec.DstLeg.Knee, spec.DstLeg.Foot) / Math.Max(1e-5f, Leg(_rest, skel, "L_hip", "L_knee", "L_ankle"));
+                _restInv = new Matrix4[skel.Count];
+                for (int k = 0; k < skel.Count; k++) _restInv[k] = Rot(_rest[k]).Inverted();
+                World = new Matrix4[n];
+            }
+
+            // the body's model-space pose (World) for the DS skeleton's model-space pose
+            public void Pose(Matrix4[] dsWorld)
+            {
+                Matrix4[] cur = Convert(dsWorld);
+                foreach (int i in _g.Order)
+                {
+                    Matrix4 parent = _g.Parent[i] >= 0 ? World[_g.Parent[i]] : Matrix4.Identity;
+                    Matrix4 r = _mapped[i]
+                        ? Rot(_bind[i]) * _corr[i] * _restInv[_src[i]] * Rot(cur[_src[i]])
+                        : Rot(_bindLocal[i]) * Rot(parent);
+                    Vector3 at = _mover[i] >= 0
+                        ? _bind[i].ExtractTranslation() + (cur[_mover[i]].ExtractTranslation() - _rest[_mover[i]].ExtractTranslation()) * _legRatio
+                        : Vector3.TransformPosition(_bindLocal[i].ExtractTranslation(), parent);
+                    World[i] = r * Matrix4.CreateTranslation(at);
+                }
+            }
+        }
+
+        // The map's fixed turns, for AddClips and Live alike: per body bone the DS bone it follows (src, -1 = none), whether
+        // it is mapped, and its trueing turn (corr). An aim child is a joint's name, or two joined by '+' for the point
+        // midway between them ("L_shoulder+R_shoulder": a spine bone laid along the line from its joint to the middle of the
+        // shoulders, where the two skeletons' spine joints sit at different heights in the chest)
+        static void Corrections(HdGun g, DsSkeleton skel, Spec spec, Matrix4[] bind, Matrix4[] rest, int[] src, Matrix4[] corr, bool[] mapped)
+        {
+            static Vector3? At(Func<string, int> index, Matrix4[] w, string names)
+            {
+                Vector3 sum = Vector3.Zero;
+                int count = 0;
+                foreach (string name in names.Split('+'))
+                {
+                    int i = index(name);
+                    if (i < 0) return null;
+                    sum += w[i].ExtractTranslation();
+                    count++;
+                }
+                return sum / count;
+            }
+            Array.Fill(src, -1);
+            for (int i = 0; i < corr.Length; i++) corr[i] = Matrix4.Identity;
+            foreach (int i in g.Order)
+            {
+                if (g.Parent[i] >= 0) corr[i] = corr[g.Parent[i]];
+                int k = Array.FindIndex(spec.Map, e => e.Dst == g.Names[i]);
+                if (k < 0) continue;
+                (string _, string s, string? dc, string? sc) = spec.Map[k];
+                int si = skel.IndexOf(s);
+                if (si < 0) continue;
+                src[i] = si;
+                mapped[i] = true;
+                if (dc == "") corr[i] = Matrix4.Identity;
+                else if (dc != null)
+                {
+                    if (At(g.BoneIndex, bind, dc) is not Vector3 dstAt) continue;
+                    Vector3 from = dstAt - bind[i].ExtractTranslation();
+                    Vector3 to;
+                    if (sc == "*fwd") to = NearestAxis(rest[si], Vector3.UnitZ);
+                    else
+                    {
+                        if (At(skel.IndexOf, rest, sc!) is not Vector3 srcAt) continue;
+                        to = srcAt - rest[si].ExtractTranslation();
+                    }
+                    corr[i] = Onto(from, to);
+                }
+                if (spec.Turns != null && Array.FindIndex(spec.Turns, t => t.Dst == g.Names[i]) is int ti && ti >= 0)
+                {
+                    const float Deg = MathF.PI / 180f;
+                    (string _, float x, float y, float z) = spec.Turns[ti];
+                    corr[i] *= Matrix4.CreateRotationX(x * Deg) * Matrix4.CreateRotationY(y * Deg) * Matrix4.CreateRotationZ(z * Deg);
+                }
             }
         }
 

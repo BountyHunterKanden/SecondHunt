@@ -26,23 +26,34 @@ internal sealed partial class CampaignRenderer
         public Vector3 Half;
         public float Age, Life, Fall;
         public int Style;
+        public int Kind = -1;   // the broken crate's present: the bits take its colours
         public bool Ribbon;
     }
 
     // a present in the crate's place: its pass's model box, through the crate's matrix; its wrapping picked by where it
     // stands (the same present every match)
     // (regular: a room crate, made the regular cube when its model isn't one; see RegularBox)
-    void AddPresent(ArenaHdDraw hd, Matrix4 model, int pass, bool flash, CrateLight? light, float fade, Vector3 at, bool regular = false)
+    // (kind: the crate's own present, HolidayPresentModels.PrimeCrate...)
+    void AddPresent(ArenaHdDraw hd, Matrix4 model, int pass, bool flash, CrateLight? light, float fade, Vector3 at, int kind, bool regular = false)
     {
         (Vector3 lo, Vector3 hi) = hd.PassBox(pass);
         if (regular) (lo, hi) = RegularBox(lo, hi, model);
         // (and by its pass: one Main Quarry crate is a stack of pieces, each its own present)
         int style = (int)(((uint)MathF.Round(at.X * 7) * 73856093u) ^ ((uint)MathF.Round(at.Z * 7) * 19349663u) ^ ((uint)MathF.Round(at.Y * 7) * 83492791u)
             ^ ((uint)pass * 2654435761u));
-        _presents.Add(new ArenaHdDraw.Present(model, lo, hi, flash, light, fade, style));
+        _presents.Add(new ArenaHdDraw.Present(model, lo, hi, flash, light, fade, style, kind: kind));
         Vector3 size = Vector3.TransformVector(hi - lo, model);
         _presentSizes[at] = MathF.Max(0.2f, MathF.Min(MathF.Abs(size.X), MathF.Abs(size.Z)));
     }
+
+    // which of Limoki's presents a Prime-style crate is (each made for its crate: HolidayPresentModels): Mining Plaza's sand
+    // plants (the crates with flinch frames), Main Quarry's exploding crate and its two tall ones by id, else Prime 1's
+    // regular crate (Main Quarry's others, Monitor Station's)
+    static int PresentKind(MiningPlazaCrates.CrateSpot spot) =>
+        spot.Flinch.Length > 0 ? MphRecomp.Holiday.HolidayPresentModels.PlantCrate
+        : spot.Id == MiningPlazaCrates.ExplodingCrate ? MphRecomp.Holiday.HolidayPresentModels.ExplodingCrate
+        : MiningPlazaCrates.TallCrates.ContainsKey(spot.Id) ? MphRecomp.Holiday.HolidayPresentModels.TallCrate
+        : MphRecomp.Holiday.HolidayPresentModels.PrimeCrate;
 
     // a crate whose model isn't about a cube (Mining Plaza's sand crates are plants, ~2.2 units tall) is the regular
     // crate's present instead (owner 2026-11-30: "the same presents as the regular cube like crates from other maps"):
@@ -64,7 +75,7 @@ internal sealed partial class CampaignRenderer
     }
 
     // a present breaking: paper squares and ribbon strips thrown up and out, tumbling, drifting down, fading
-    void BurstPresent(Vector3 at)
+    void BurstPresent(Vector3 at, int kind)
     {
         float s = _presentSizes.TryGetValue(at, out float k) ? k : 1f;
         int style = _presentRandom.Next(ArenaHdDraw.Styles.Length);
@@ -88,6 +99,7 @@ internal sealed partial class CampaignRenderer
                 Life = R(1.2f, 2.0f),
                 Fall = s * R(2.0f, 3.0f),
                 Style = style,
+                Kind = kind,
                 Ribbon = ribbon,
             });
         }
@@ -100,7 +112,7 @@ internal sealed partial class CampaignRenderer
         foreach (EnemyInstanceEntity e in scene.GetEnemyInstanceEntities())
         {
             if (e is not EchoesCrateEntity c) continue;
-            if (_presentBreaks.TryGetValue(c, out int seen) && c.Breaks > seen) BurstPresent(c.Position);
+            if (_presentBreaks.TryGetValue(c, out int seen) && c.Breaks > seen) BurstPresent(c.Position, MphRecomp.Holiday.HolidayPresentModels.EchoesCrate);
             _presentBreaks[c] = c.Breaks;
         }
         double now = _clock.Elapsed.TotalSeconds;
@@ -119,7 +131,7 @@ internal sealed partial class CampaignRenderer
             float fade = 1 - MathF.Max(0, (b.Age - b.Life * 0.6f) / (b.Life * 0.4f));
             Matrix4 m = Matrix4.CreateRotationX(b.Turn.X) * Matrix4.CreateRotationY(b.Turn.Y) * Matrix4.CreateRotationZ(b.Turn.Z)
                 * Matrix4.CreateTranslation(b.At);
-            list.Add(new ArenaHdDraw.Present(m, -b.Half, b.Half, false, null, fade >= 1 ? 1 : -fade, b.Style, bit: true, ribbonBit: b.Ribbon));
+            list.Add(new ArenaHdDraw.Present(m, -b.Half, b.Half, false, null, fade >= 1 ? 1 : -fade, b.Style, bit: true, ribbonBit: b.Ribbon, kind: b.Kind));
         }
     }
 }

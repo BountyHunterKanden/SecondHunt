@@ -33,6 +33,10 @@ namespace MphRecomp.Frontend
             {
                 p.Skin = Imported(settings?.TrooperSkin) ? settings!.TrooperSkin : skin;
             }
+            else if (character != null && character.Equals(Characters.DarkSamus.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                p.Skin = Characters.CampaignDarkSamusSkin(settings?.DarkSamusSkin ?? skin, hd);
+            }
             else if (character == null && hunter == Hunter.Sylux)
             {
                 p.Skin = Imported(settings?.SyluxSkin) ? settings!.SyluxSkin : null;
@@ -42,6 +46,25 @@ namespace MphRecomp.Frontend
                 p.Skin = Imported(suit) ? suit : null;
             }
             return p;
+        }
+
+        // that look in each file colour, as the campaign draws it (CampaignRenderer.WornSuit): the Fusion Suit's disc palettes,
+        // picked as suits of their own, are colours of the Fusion Suit (SuitColours.FileLook)
+        internal static (MatchPlayer Look, int Colour)[] CampaignLooks(MatchPlayer look, string? hdRoot)
+        {
+            bool palette = SuitColours.IsPalette(look.Skin) && hdRoot != null && Characters.Imported(hdRoot, SuitColours.BaseOf(look.Skin!));
+            var looks = new (MatchPlayer, int)[LookAlikes.Colours];
+            for (int c = 0; c < looks.Length; c++)
+            {
+                if (!palette)
+                {
+                    looks[c] = (look, c);
+                    continue;
+                }
+                var (suit, colour) = SuitColours.FileLook(look.Skin!, c);
+                looks[c] = (new MatchPlayer { Hunter = look.Hunter, Character = look.Character, Skin = suit }, colour);
+            }
+            return looks;
         }
 
         // the colour box for a new campaign file: picked(colour) on the check, picked(null) on the X
@@ -61,14 +84,15 @@ namespace MphRecomp.Frontend
             MatchPlayer look = CampaignLook(hunter, character, skin);
             var players = new List<MatchPlayer> { look };
             // every colour queued now, so they're drawn by the time the arrows reach them
-            for (int c = 0; c < LookAlikes.Colours; c++) CharacterPictures.ForColour(PickerHdRoot, PickerPicturesDir, look, c);
+            var looks = CampaignLooks(look, PickerHdRoot);
+            foreach (var (l, c) in looks) CharacterPictures.ForColour(PickerHdRoot, PickerPicturesDir, l, c);
             int colour = Math.Clamp(start, 0, LookAlikes.Colours - 1);
             void Step(int d) => colour = Wrap(colour, d, LookAlikes.Colours);
             var body = new MenuPopup.Body
             {
                 Width = PopW,
                 Height = PopH,
-                Draw = (tris, _, bx, by, strip) => DrawCampaignColour(menu, tris, look, colour, bx, by, strip),
+                Draw = (tris, _, bx, by, strip) => DrawCampaignColour(menu, tris, looks[colour], ColourName(colour), bx, by, strip),
                 Touch = (x, _) =>
                 {
                     if (x < PopW / 3f) Step(-1);
@@ -83,9 +107,10 @@ namespace MphRecomp.Frontend
         }
 
         // DrawColourPop's body for one look and colour, every colour free
-        private void DrawCampaignColour(MenuEngine menu, List<WidgetTri> tris, MatchPlayer look, int colour, int bx, int by,
+        private void DrawCampaignColour(MenuEngine menu, List<WidgetTri> tris, (MatchPlayer Look, int Colour) shown, string name, int bx, int by,
             (int X0, int Y0, int X1, int Y1) strip)
         {
+            var (look, colour) = shown;
             float x0 = bx, x1 = bx + PopW, top = -by, bottom = -(by + PopH), mid = (top + bottom) / 2; // menu space
             float px0 = x0 + PopArrow + 2, px1 = x1 - PopArrow - 2;
             if (CharacterPictures.ForColour(PickerHdRoot, PickerPicturesDir, look, colour) is { } pics
@@ -104,7 +129,6 @@ namespace MphRecomp.Frontend
             }
             Triangle(tris, -1, x0 + 2, mid, x0 + PopArrow, mid + 9, x0 + PopArrow, mid - 9, 255, 247, 156);
             Triangle(tris, -1, x1 - 2, mid, x1 - PopArrow, mid - 9, x1 - PopArrow, mid + 9, 255, 247, 156);
-            string name = ColourName(colour);
             float room = strip.X1 - strip.X0 - 2, wide = menu.Font.Measure(name);
             Text(menu, tris, -1, name, (strip.X0 + strip.X1) / 2f, -(strip.Y0 + strip.Y1) / 2f,
                 wide > 0 ? Math.Min(0.84f, room / wide) : 0.84f, 255, 247, 156);

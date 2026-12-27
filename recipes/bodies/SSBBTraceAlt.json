@@ -1,0 +1,10 @@
+{
+  "game": "ssbb",
+  "discId": "RSBE01",
+  "trophy": "toy/fig/Trace.brres",
+  "sha1": "b567e5e1c9f02d978e8f790a866e50f74f1e5af4",
+  "recipe": "SSBBTraceAlt.trophy",
+  "recipeSha1": "9c30a596b31112ff3f6747ccdae001382290831b",
+  "ds": "TraceAlt_lod0",
+  "form": "Trace"
+}

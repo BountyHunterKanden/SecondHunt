@@ -43,7 +43,7 @@ namespace MphRead
             // 1. the normal import, retention on
             // a Switch game file (mp4) needs the player's own prod.keys; the kept rebuild reads plain files and needs none
             string prodKeys = Arg("--prodkeys", "");
-            var svcA = new ImportService(dirA, store) { KeepSources = true };
+            var svcA = new ImportService(dirA, store) { KeepSources = true, KeepAlso = MphRecomp.Frontend.ImportGames.MakeService(dirA).KeepAlso };
             if (prodKeys.Length > 0) svcA.SwitchKeys = MphRecomp.Import.Switch.SwitchKeys.FromFile(prodKeys, Arg("--title-keys", null!));
             var sw = Stopwatch.StartNew();
             ImportReport repA = svcA.Import(game, disc, progress, default, only);

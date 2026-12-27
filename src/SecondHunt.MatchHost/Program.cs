@@ -267,10 +267,8 @@ namespace SecondHunt.MatchHost
         internal static void Play(NetMatchSession net, float statsEvery, CancellationToken stop, Action<bool>? over = null)
         {
             MatchSettings settings = net.Settings!;
-            // no Hyper Ball for Dark Samus in served matches (owner 2026-10-18: not public yet); this host isn't a public build,
-            // so MatchStart would turn it on (settings.HyperBall ?? !PublicBuild) while the players' public apps have bombs
-            settings.HyperBall = false;
-            settings.HyperBeam = false; // ...nor her Hyper Beam (owner 2026-10-24: dev only)
+            // (the Hyper Beam and Dark Samus's Hyper Ball: on, as in the players' apps since 0.7.0. A host with this must only
+            // serve apps of 0.7.0's play version or newer: older public apps have her bombs)
             // (the crates' pending-health rule and the capped ceiling push: on in public apps since 0.6.0-beta, so on here too)
 
             Netcode(settings); // (client-reported positions on or off, as the server set it: Program.Netcode.cs)

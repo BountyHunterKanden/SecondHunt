@@ -134,7 +134,6 @@ namespace MphRecomp.Frontend
         private void InstallReplays()
         {
             if (_file.Pages.Count <= MultiplayerMenu.LobbyPage) return;
-            if (ReplayDir is string replayDir) ReplayLibrary.Preload(replayDir); // (the file fingerprints, off the UI thread)
             MenuPage frame = _file.Pages[MultiplayerMenu.CreateJoinPage];
             MenuItem? panel = frame.Items.FirstOrDefault(it => HasWidget(it, "blackdrop"));
             MenuItem? backIcon = frame.Items.FirstOrDefault(it => HasWidget(it, "backicon"));
@@ -354,6 +353,14 @@ namespace MphRecomp.Frontend
                 _replays = Array.Empty<ReplayInfo>();
             }
             BuildListed();
+        }
+
+        // a replay added from outside the menus (the PC window's drop, ReplayShare.Import): the list re-read, and shown
+        // again if REPLAYS is open (as a friend's download does)
+        public void ReplayAdded()
+        {
+            ListReplays();
+            RedrawReplays();
         }
 
         private ReplayInfo? OpenInfo => _replays.FirstOrDefault(i => i.Path == _replayOpen);
@@ -633,12 +640,30 @@ namespace MphRecomp.Frontend
             return true;
         }
 
+        // a replay the menus' check settled (ReplayProof.Changed): the list read again while a REPLAYS page is open, so its
+        // row ungreys (or stays greyed with the reason) without leaving the page
+        private Action? _proofChanged;
+
+        private void TickReplayProof()
+        {
+            int page = _rpMenu?.Page?.Index ?? -1;
+            bool open = page == s_listPage || page == s_detailPage;
+            if (open && _proofChanged == null) ReplayProof.Changed += _proofChanged = () => Post(ReplayAdded);
+            else if (!open && _proofChanged != null)
+            {
+                ReplayProof.Changed -= _proofChanged;
+                _proofChanged = null;
+            }
+        }
+
         // the row's PLAY: the game's ask box first (owner 2026-10-08: "you get a confirmation that you want to watch it")
         private void Watch(ReplayInfo r)
         {
             if (!r.PlaysHere)
             {
-                Import.Popup?.Inform("this replay can't play here.\n\n" + r.Refused!.ToLowerInvariant());
+                Import.Popup?.Inform(r.Pending ? "this replay isn't checked on this build yet.\n\nit plays once the check is done: "
+                    + "it runs while you're in the menus, newest replays first."
+                    : "this replay can't play here.\n\n" + r.Refused!.ToLowerInvariant());
                 return;
             }
             if (PlayReplay == null)
@@ -657,6 +682,7 @@ namespace MphRecomp.Frontend
         {
             TickReplayLicense();
             TickReplayShare();
+            TickReplayProof();
             if (_launchPath == null || --_launchTicks > 0) return;
             string path = _launchPath;
             _launchPath = null;
@@ -902,7 +928,7 @@ namespace MphRecomp.Frontend
             Text("length", FactsX, FactsTop - pitch, 0, Pale, tag);
             Text(Length(r.Seconds) + (r.Complete ? "" : " (ended early)"), FactsRight, FactsTop - pitch, 1, White, tag);
             Text("result", FactsX, FactsTop - 2 * pitch, 0, Pale, tag);
-            if (!r.PlaysHere) Text("can't play here", FactsRight, FactsTop - 2 * pitch, 1, White, tag);
+            if (!r.PlaysHere) Text(r.Pending ? "checking" : "can't play here", FactsRight, FactsTop - 2 * pitch, 1, White, tag);
             else if (r.LocalPlace is int) Result(r, FactsRight - ResultWidth(r) - 10.9f - 2.4f, FactsTop - 2 * pitch + 1.6f, 10.9f, tag);
             if (mods.Count > 0)
             {

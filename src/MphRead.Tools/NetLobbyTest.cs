@@ -126,6 +126,46 @@ namespace MphRead
                 Check(Until(() => host2.Joined == 0 && host2.Settings!.Players.Count == 1), $"slot reuse: SlotLeft(1) closes the seat ({host2.Settings!.Players.Count} seats)");
                 host2.Dispose(); ab.Dispose(); yaba.Dispose();
             }
+            // Capture with any two of the four colours (owner 2026-12-23): a new joiner asks for a colour, one from before for a side
+            {
+                var room3 = new Room();
+                var tmpl = MatchSettings.Quick(GameMode.Capture, "MP1 SANCTORUS", Hunter.Samus, 0);
+                tmpl.Players[0].Nickname = "HOST";
+                tmpl.Players.Add(new MatchPlayer { Hunter = Hunter.Noxus, Bot = true, BotLevel = 1, Nickname = "NOXUS" });
+                var h3 = NetMatchSession.Host(room3.Slot(0), tmpl, "rom");
+                Port oldPort = room3.Slot(2);
+                oldPort.OldLook = true;
+                var c = NetMatchSession.Client(room3.Slot(1), "rom");
+                var old = NetMatchSession.Client(oldPort, "rom");
+                Check(c.Join(Hunter.Kanden, "NEW", 1) && old.Join(Hunter.Spire, "OLD", 2) && Until(() => c.Settings?.Players.Count == 4), "capture: two joiners");
+                string Of(NetMatchSession n) => string.Join(",", n.Settings!.TeamAssignment());
+                bool Both(string want, string what)
+                {
+                    bool ok = Until(() => Of(h3) == want && Of(c) == want);
+                    Check(ok, $"capture: {what}: host {Of(h3)}, joiner {Of(c)} (want {want})");
+                    return ok;
+                }
+                Both("0,1,0,1", "as before");
+                c.RequestTeam(2);
+                Both("0,2,0,2", "the joiner asks for blue: its side turns blue");
+                h3.SetTeam(0, 3);
+                Both("3,2,3,2", "the host goes pink: its side turns pink");
+                c.RequestTeam(3);
+                Both("3,3,3,2", "the joiner joins pink");
+                old.RequestTeam(0);
+                Both("3,3,2,2", "an older app asks for orange, the lower side as it sees it: blue");
+                Thread.Sleep(1100);
+                c.LobbyTick(true); old.LobbyTick(true);
+                Thread.Sleep(100);
+                Both("3,3,2,2", "the repeating LOOKs change nothing");
+                c.SetLook(Hunter.Trace, null, null, choosing: false);
+                Check(Until(() => h3.Settings!.Players[1].Hunter == Hunter.Trace), "capture: a new look");
+                Both("3,3,2,2", "a rebuild keeps the teams");
+                h3.SendStart();
+                Check(Until(() => c.Started && old.Started), "capture: START");
+                Both("3,3,2,2", "the match's teams");
+                h3.Dispose(); c.Dispose(); old.Dispose();
+            }
             Console.WriteLine(fails == 0 ? "PASS netlobbytest" : $"FAIL netlobbytest: {fails} failed");
         }
 
@@ -145,16 +185,17 @@ namespace MphRead
                 LocalSlot = slot;
             }
             public int LocalSlot { get; }
+            public bool OldLook; // LOOK as an app from before 2026-12-23 sends it: without its last byte
             public int MaxPayload => 1400;
             public event DatagramHandler? Received;
             public void Send(int slot, ReadOnlySpan<byte> payload)
             {
-                byte[] copy = payload.ToArray();
+                byte[] copy = (OldLook && slot == 0 && NetMatchSession.IsLook(payload) ? payload[..^1] : payload).ToArray();
                 if (_room.Ports.TryGetValue(slot, out Port? p)) ThreadPool.QueueUserWorkItem(_ => p.Received?.Invoke(LocalSlot, copy));
             }
             public void SendAll(ReadOnlySpan<byte> payload)
             {
-                byte[] copy = payload.ToArray();
+                byte[] copy = (OldLook && NetMatchSession.IsLook(payload) ? payload[..^1] : payload).ToArray();
                 foreach (Port p in _room.Ports.Values.Where(p => p != this)) ThreadPool.QueueUserWorkItem(_ => p.Received?.Invoke(LocalSlot, copy));
             }
             public void Dispose()

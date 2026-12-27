@@ -765,11 +765,11 @@ namespace MphRecomp.Frontend
         }
 
         // a weapon's HUD icon (hud_weaponicon's frame for the beam, 4x, from Sylux's file: the bare symbol in the beam's
-        // colour, no tile (owner's pick); the Pirate Blaster's own; the Hyper Beam and Paralyzer the Power Beam's), null
+        // colour, no tile (owner's pick); the Pirate Blaster's and Hyper Beam's own; the Paralyzer the Power Beam's), null
         // for the alt form or when the ROM's icon can't be read
         private UiTexture? HubWeaponIcon(string key)
         {
-            int beam = key is "hyper_beam" or "paralyzer" ? 0 : Array.IndexOf(HubBeamKeys, key);
+            int beam = key == "paralyzer" ? 0 : key == "hyper_beam" ? (int)MphRead.BeamType.HyperBeam : Array.IndexOf(HubBeamKeys, key);
             bool blaster = key == "pirate_blaster";
             if (_hubIconsMissing || beam < 0 && !blaster) return null;
             try

@@ -1189,6 +1189,11 @@ namespace MphRead.Entities.Enemies
 
         protected override bool EnemyTakeDamage(EntityBase? source)
         {
+            // recomp: Dark Samus's Hyper Ball in place of bombs, a zap about every 2 frames: a bomb's worth in half a second
+            if (_subtype == 3 && SlenchFlags.TestFlag(SlenchFlags.Rolling) && source is PlayerEntity { HyperBallStory: true, HyperBallActive: true })
+            {
+                _rollTimer = Math.Max(1, _rollTimer - 4);
+            }
             if (_subtype == 3 && SlenchFlags.TestFlag(SlenchFlags.Rolling) && source?.Type == EntityType.Bomb)
             {
                 _rollTimer -= 30 * 2; // todo: FPS stuff

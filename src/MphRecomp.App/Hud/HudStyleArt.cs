@@ -19,7 +19,7 @@ internal static class HudStyleArt
     // the parts drawn here in PRIME / COMPACT / MINIMAL (the radar and mini map change the game's own items instead)
     public static bool Drawn(string id) => id is "energy" or "ammo" or "missiles" or "points" or "timer" or "nodes" or "capture"
         or "octolith" or "primehunter" or "escape" or "opponent"
-        or "target" or "bombs" or "doubledamage" or "cloak" or "messages" or "drone";
+        or "target" or "bomb" or "boost" or "doubledamage" or "cloak" or "messages" or "droneburst" or "dronelaser";
 
     // the parts with a STYLE row in the editor (owner 2026-11-29: "radar doesnt really need any style setting"; and
     // "i think "messages" doesnt need style i think it can be default and just moveable and scaleable and opacity": its
@@ -72,10 +72,12 @@ internal static class HudStyleArt
             case "escape": return p ? (76, 18) : c ? (48, 8) : (40, 8);
             case "opponent":
             case "target": return p ? (100, 15) : c ? (72, 11) : (72, 8);
-            case "bombs": return p ? (44, 10) : c ? (30, 7) : (24, 8);
+            case "bomb": return p ? (28, 10) : c ? (20, 7) : (16, 8);
+            case "boost": return p ? (10, 10) : c ? (7, 7) : (6, 8);
             case "doubledamage":
             case "cloak": return p ? (76, 14) : c ? (52, 8) : (40, 8);
-            case "drone": return p ? (64, 20) : c ? (48, 8) : (40, 8);
+            case "droneburst":
+            case "dronelaser": return p ? (64, 9) : c ? (22, 8) : (14, 8);
             case "messages":
             {
                 int lines = style == HudStyles.Minimal ? Math.Min(1, f.Messages.Count) : f.Messages.Count;
@@ -84,6 +86,20 @@ internal static class HudStyleArt
             }
         }
         return (32, 8);
+    }
+
+    // a pair saved as one part before 0.7.0 (LayoutEdit.Pair): the old box's size in this style, and this half's centre from
+    // the old box's centre (DS pixels)
+    public static (float W, float H, float X, float Y) OldPair(string id, string style)
+    {
+        bool p = style == HudStyles.Prime, c = style == HudStyles.Compact;
+        return id switch
+        {
+            "bomb" => p ? (44, 10, -8, 0) : c ? (30, 7, -5, 0) : (24, 8, -4, 0),
+            "boost" => p ? (44, 10, 15, 0) : c ? (30, 7, 10.5f, 0) : (24, 8, 8, 0),
+            "droneburst" => p ? (64, 20, 0, -5.5f) : c ? (48, 8, -13, 0) : (40, 8, -13, 0),
+            _ => p ? (64, 20, 0, 5.5f) : c ? (48, 8, 13, 0) : (40, 8, 7, 0),
+        };
     }
 
     // where a style's box goes from the game's (MPH) box: the same corner of it, by the screen half it's in (a part in
@@ -123,10 +139,12 @@ internal static class HudStyleArt
             case "escape": Escape(d, s, p, c); break;
             case "opponent": Bar(d, f.Opponent, p, c, id == "opponent"); break;
             case "target": Bar(d, f.Target, p, c, false); break;
-            case "bombs": Bombs(d, s, p, c); break;
+            case "bomb": Bombs(d, s, p, c); break;
+            case "boost": Boost(d, s, p, c); break;
             case "doubledamage": Timed(d, s.DoubleDamage, "DOUBLE DAMAGE", "DD", p, c); break;
             case "cloak": Timed(d, s.Cloak, "CLOAK", "CLK", p, c); break;
-            case "drone": Drone(d, s, p, c); break;
+            case "droneburst": Dial(d, "BURST", s.DroneBurst, p, c); break;
+            case "dronelaser": Dial(d, "LASER", s.DroneLaser, p, c); break;
             case "messages": Messages(d, f, style, boxW); break;
         }
     }
@@ -339,6 +357,14 @@ internal static class HudStyleArt
         else d.White(count, after, 0, 0, 8);
     }
 
+    // which art a weapon's icon is: the Pirate Blaster and the Hyper Beam their own, the Paralyzer the Power Beam's, the rest
+    // their beam's frame (WeaponIcon draws it, IconInk trims it: both must use this)
+    static (int Beam, bool Blaster) IconArt(BeamType w)
+    {
+        bool blaster = w == BeamType.PirateBlaster;
+        return (w == BeamType.Paralyzer ? 0 : (int)w, blaster);
+    }
+
     // a weapon icon's drawn pixels as texture fractions (u0, v0, u1, v1), worked out once per icon
     static readonly Dictionary<(int, string), (float, float, float, float)> s_iconInk = new();
 
@@ -348,7 +374,10 @@ internal static class HudStyleArt
         ink = (0, 0, 1, 1);
         try
         {
-            (int iw, int ih, byte[] px) = WeaponIconArt.Build((int)w, false, file);
+            // (the same art WeaponIcon draws: before 0.7.0 this built beam (int)w as a vanilla frame, so the Pirate Blaster's
+            // box came from another ROM frame and its three bolts drew about a third of the size, AB's report 12-09)
+            (int beam, bool blaster) = IconArt(w);
+            (int iw, int ih, byte[] px) = WeaponIconArt.Build(beam, blaster, file);
             int x0 = iw, y0 = ih, x1 = -1, y1 = -1;
             for (int y = 0; y < ih; y++)
             {
@@ -435,15 +464,24 @@ internal static class HudStyleArt
     }
 
     static bool s_iconsMissing;
+
+    // a weapon's COMPACT icon and its trim made ahead (CampaignRenderer.HudStyleWarm, before the first spawn and the first
+    // pick of each weapon draw them)
+    public static void WarmIcon(UiDrawList list, BeamType w, string? file)
+    {
+        if (WeaponIcon(list, w, file) != null) IconInk(w, file);
+    }
     static readonly System.Collections.Generic.Dictionary<(int, bool, string), string> s_iconKeys = new();
 
-    // the weapon's Hunter Hub icon (the Hyper Beam and Paralyzer: the Power Beam's) in this hunter's colours (file: its
+    // the weapon's Hunter Hub icon (the Paralyzer: the Power Beam's) in this hunter's colours (file: its
     // hud_weaponicon, as the game's weapon icon), null with no ROM HUD
+    static UiTexture AddWeaponIcon(UiDrawList list, string key, int beam, bool blaster, string? file) =>
+        list.Textures.GetOrAdd(key, () => WeaponIconArt.Build(beam, blaster, file)); // (apart: its lambda is garbage per call)
+
     static UiTexture? WeaponIcon(UiDrawList list, BeamType w, string? file)
     {
-        bool blaster = w == BeamType.PirateBlaster;
-        int beam = w is BeamType.HyperBeam or BeamType.Paralyzer ? 0 : (int)w;
-        if (s_iconsMissing || !blaster && (beam < 0 || beam > 8)) return null;
+        (int beam, bool blaster) = IconArt(w);
+        if (s_iconsMissing || !blaster && beam != (int)BeamType.HyperBeam && (beam < 0 || beam > 8)) return null;
         try
         {
             // (the key made once per icon: no string per frame)
@@ -452,7 +490,7 @@ internal static class HudStyleArt
                 key = "hud weapon icon " + (blaster ? "blaster" : beam.ToString()) + " " + file;
                 s_iconKeys[(beam, blaster, file ?? "")] = key;
             }
-            return list.Textures.GetOrAdd(key, () => WeaponIconArt.Build(beam, blaster, file));
+            return list.Textures.TryGet(key, out UiTexture? made) ? made : AddWeaponIcon(list, key, beam, blaster, file);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -515,8 +553,8 @@ internal static class HudStyleArt
         else d.White(t, w / 2, 0, 2, 8);
     }
 
-    // CONTROL POINTS (Nodes): COMPACT a square for each (ours in the HUD colour, theirs red, nobody's grey); MINIMAL how
-    // many are ours of how many
+    // CONTROL POINTS (Nodes): COMPACT a square for each (with teams each team's colour, as the game's icons; without, ours
+    // in the HUD colour and theirs red; nobody's grey); MINIMAL how many are ours of how many
     static void Nodes(Pen d, in PlayerEntity.HostHudState s, bool c)
     {
         if (s.Nodes <= 0) return;
@@ -526,7 +564,12 @@ internal static class HudStyleArt
             {
                 int st = (s.NodeStates >> (i * 2)) & 3;
                 float x = i * 8;
-                if (st == 2) d.Hud(x, 0, x + 6, 6);
+                if (st != 0 && s.NodeTeams >= 0)
+                {
+                    ColorRgb t = Metadata.TeamColors[(s.NodeTeams >> (i * 2)) & 3];
+                    d.Rect(x, 0, x + 6, 6, t.Red / 31f, t.Green / 31f, t.Blue / 31f, 1);
+                }
+                else if (st == 2) d.Hud(x, 0, x + 6, 6);
                 else if (st == 1) d.Rect(x, 0, x + 6, 6, 1, 0.32f, 0.26f, 1);
                 else { d.Back(x, 0, x + 6, 6, 0.5f); d.Frame(x, 0, x + 6, 6, 0.6f); }
             }
@@ -626,29 +669,28 @@ internal static class HudStyleArt
     // BOMBS: the three bombs and the boost
     static void Bombs(Pen d, in PlayerEntity.HostHudState s, bool p, bool c)
     {
-        if (!s.HasBombs && !s.HasBoost) return;
+        if (!s.HasBombs) return;
         if (p || c)
         {
             float size = p ? 8 : 6, gap = p ? 10 : 7;
-            if (s.HasBombs)
+            for (int i = 0; i < 3; i++)
             {
-                for (int i = 0; i < 3; i++)
-                {
-                    float cx = d.X + (i * gap + size / 2) * d.U, cy = d.Y + (size / 2 + (p ? 1 : 0.5f)) * d.U;
-                    bool on = i < s.Bombs;
-                    ReticleArt.Disc(d.List, cx, cy, MathF.Round(size * d.U), on ? 0 : MathF.Max(1, MathF.Round(d.U * 0.6f)), 0,
-                        d.R, d.G, d.B, d.A * (on ? 1 : 0.6f));
-                }
-            }
-            if (s.HasBoost)
-            {
-                float x = 3 * gap + (p ? 2 : 1), w = p ? 10 : 7;
-                d.Meter(x, p ? 3 : 2, x + w, p ? 7 : 5, s.BoostReady ? 1 : 0, false);
+                float cx = d.X + (i * gap + size / 2) * d.U, cy = d.Y + (size / 2 + (p ? 1 : 0.5f)) * d.U;
+                bool on = i < s.Bombs;
+                ReticleArt.Disc(d.List, cx, cy, MathF.Round(size * d.U), on ? 0 : MathF.Max(1, MathF.Round(d.U * 0.6f)), 0,
+                    d.R, d.G, d.B, d.A * (on ? 1 : 0.6f));
             }
             return;
         }
-        if (s.HasBombs) d.White(s.Bombs switch { 0 => "B0", 1 => "B1", 2 => "B2", _ => "B3" }, 0, 0, 0, 8);
-        if (s.HasBoost) d.Hud(18, 2, 22, 6, s.BoostReady ? 1 : 0.3f);
+        d.White(s.Bombs switch { 0 => "B0", 1 => "B1", 2 => "B2", _ => "B3" }, 0, 0, 0, 8);
+    }
+
+    // BOOST (Samus): lit while it's ready
+    static void Boost(Pen d, in PlayerEntity.HostHudState s, bool p, bool c)
+    {
+        if (!s.HasBoost) return;
+        if (p || c) d.Meter(0, p ? 3 : 2, p ? 10 : 7, p ? 7 : 5, s.BoostReady ? 1 : 0, false);
+        else d.Hud(1, 2, 5, 6, s.BoostReady ? 1 : 0.3f);
     }
 
     // DOUBLE DAMAGE / CLOAK: the time left (30 s full)
@@ -675,29 +717,18 @@ internal static class HudStyleArt
     }
 
     // DRONE (the Trooper's Scout Drone): its burst and laser, ready or refilling
-    static void Drone(Pen d, in PlayerEntity.HostHudState s, bool p, bool c)
+    static void Dial(Pen d, string name, float wait, bool p, bool c)
     {
-        float burst = s.DroneBurst < 0 ? 0 : s.DroneBurst, laser = s.DroneLaser < 0 ? 0 : s.DroneLaser;
+        float ready = wait < 0 ? 0 : wait;
         if (p)
         {
-            d.HudText("BURST", 0, 0, 0, 6);
-            d.Meter(28, 1, 64, 5, burst, false);
-            d.HudText("LASER", 0, 11, 0, 6);
-            d.Meter(28, 12, 64, 16, laser, false);
+            d.HudText(name, 0, 0, 0, 6);
+            d.Meter(28, 1, 64, 5, ready, false);
             return;
         }
-        if (c)
-        {
-            d.HudText("B", 0, 0, 0, 8);
-            d.Meter(7, 2.5f, 22, 5.5f, burst, false);
-            d.HudText("L", 26, 0, 0, 8);
-            d.Meter(33, 2.5f, 48, 5.5f, laser, false);
-            return;
-        }
-        d.HudText("B", 0, 0, 0, 8);
-        d.Hud(8, 2, 13, 7, burst >= 1 ? 1 : 0.25f);
-        d.HudText("L", 20, 0, 0, 8);
-        d.Hud(28, 2, 33, 7, laser >= 1 ? 1 : 0.25f);
+        d.HudText(name == "BURST" ? "B" : "L", 0, 0, 0, 8);
+        if (c) d.Meter(7, 2.5f, 22, 5.5f, ready, false);
+        else d.Hud(8, 2, 13, 7, ready >= 1 ? 1 : 0.25f);
     }
 
     // MESSAGES: PRIME each line on a dark strip with a HUD-colour edge; COMPACT smaller text; MINIMAL the newest line only

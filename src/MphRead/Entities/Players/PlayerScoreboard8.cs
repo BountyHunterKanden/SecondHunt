@@ -7,7 +7,8 @@ namespace MphRead.Entities
     // recomp (P8, 8-player matches): the scoreboard (pause hold / GAME OVER) for a match of 5-8 seats. The game's rows
     // are 28 px each (portrait, name over the rank box), so 8 of them run off the 192 px screen. Compact instead (owner
     // pick 2026-10-10, over the game's rows 4 at a time): one 16 px line per player, name left of the rank box, the value
-    // columns where the game has them, no portraits, centred on the screen.
+    // columns where the game has them, centred on the screen. Small portraits left of the names since 2026-12-25 (owner:
+    // "smaller portraits would be nice"; until then none).
     // A 1-4 player match never gets here (PlayerHud DrawScoreboard checks MaxPlayers first).
     public partial class PlayerEntity
     {
@@ -157,8 +158,17 @@ namespace MphRead.Entities
                     float rg = pct <= 0.5f ? Lerp(0, 1, pct * 2) : Lerp(1, 0, (pct - 0.5f) * 2);
                     color = new ColorRgba((byte)(rg * 255), (byte)(rg * 255), 255, 255);
                 }
-                // name | rank box (the game's two halves, 32 px each) | values, on one line
-                DrawText2D(46, posY + 4, Align.Center, 0, GameState.ShownNickname(slot), color, fontSpacing: 8);
+                // small portrait | name | rank box (the game's two halves, 32 px each) | values, on one line
+                string name = GameState.ShownNickname(slot);
+                if (_score8NameX + MeasureScoreboardText(name) / _scene.HudStretch <= _score8NameRight)
+                {
+                    DrawScoreboard8Portrait(PortraitOf(player), posY, rowSpace);
+                    DrawText2D(_score8NameX, posY + 4, Align.Left, 0, name, color, fontSpacing: 8);
+                }
+                else // (the widest names on a 4:3 screen: the whole space for the name, as before the portraits)
+                {
+                    DrawText2D(46, posY + 4, Align.Center, 0, name, color, fontSpacing: 8);
+                }
                 int stars = GameState.Stars[slot];
                 _starsInst.PositionX = 80 / 256f;
                 _starsInst.PositionY = posY / 192f;
@@ -172,6 +182,23 @@ namespace MphRead.Entities
                 DrawScoreboardPing(slot, ScoreboardPingRight, posY + 4, pingBarsX); // recomp: online (PlayerScoreboardPing.cs)
                 posY += rowSpace;
             }
+        }
+
+        private const float _score8PortraitX = 2, _score8NameX = 18, _score8NameRight = 81; // DS px; the rank box starts at 80 (a glyph's last px is its gap)
+
+        // the game board's own portrait (an HD hunter's or a custom character's when it has one), 1 px short of its row's
+        // lines above and below, in its own shape on a wide screen, beside the name
+        private void DrawScoreboard8Portrait(HudObjectInstance inst, float posY, float rowSpace)
+        {
+            float size = rowSpace - 2;
+            (float scale, bool center) = (inst.Scale, inst.Center);
+            inst.Scale = size / inst.Height;
+            inst.Center = false;
+            // (right edge at _score8PortraitX + size on any screen shape, so it stays next to the name)
+            inst.PositionX = (_score8PortraitX + size * (1 - 1 / _scene.HudStretch)) / 256f;
+            inst.PositionY = (posY + 1) / 192f;
+            _scene.DrawHudObject(inst, mode: 1);
+            (inst.Scale, inst.Center) = (scale, center); // (the hit-target box draws the same instance)
         }
     }
 }

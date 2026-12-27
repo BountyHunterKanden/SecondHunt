@@ -203,6 +203,7 @@ namespace MphRead.Entities
                         UpdateTransforms(ball, _modelTransform, HostAltModel != null
                             ? HostAltRecolor >= 0 && HostAltRecolor < ball.Model.Recolors.Count ? HostAltRecolor : Recolor
                             : BodyRecolor(_altModel, Recolor));
+                        if (HostOwnAlt) HostKeepAltNodes(ball.Model); // recomp: the host's own alt body poses on these (HostAltNode)
                         if ((!IsMainPlayer || !HostOwnMainAlt) && !HostOwnAlt)
                         {
                             GetDrawItems(ball, ball.Model.Nodes[0], _curAlpha);
@@ -302,28 +303,29 @@ namespace MphRead.Entities
                         // HostFxShootOffset moves them (left, up, forward of Position by the facing), draw only. Default null.
                         HostShootPoint = Matrix.Vec3MultMtx4(Metadata.MuzzleOffests[(int)Hunter], (_hostShootNode ?? _shootNodes[lod]!).Animation);
                         TrackHostNodes(model); // recomp: HostTrackNodes (default none)
+                        Vector3 muzzlePos = HostShootPoint;
+                        if (HostFxShootOffset is Vector3 fx && lateral.LengthSquared > 1e-12f)
+                        {
+                            Vector3 ahead = lateral.Normalized();
+                            muzzlePos = Position + Vector3.Cross(Vector3.UnitY, ahead) * fx.X + Vector3.UnitY * fx.Y + ahead * fx.Z;
+                        }
                         if (_chargeEffect != null || _muzzleEffect != null)
                         {
                             // recomp: a weapon the app draws itself (the Paralyzer, the Hyper Beam: its own flash and charge at
                             // the cannon) keeps MPH's hidden, as spawning them hid them (PlayerInput / PlayerProcess)
                             bool ownLook = HostOwnBeamLook(CurrentWeapon);
-                            Vector3 muzzlePos = HostShootPoint;
-                            if (HostFxShootOffset is Vector3 fx && lateral.LengthSquared > 1e-12f)
-                            {
-                                Vector3 ahead = lateral.Normalized();
-                                muzzlePos = Position + Vector3.Cross(Vector3.UnitY, ahead) * fx.X + Vector3.UnitY * fx.Y + ahead * fx.Z;
-                            }
                             if (_chargeEffect != null)
                             {
-                                _chargeEffect.SetDrawEnabled(!ownLook);
+                                _chargeEffect.SetDrawEnabled(!ownLook && CurrentWeapon != BeamType.HyperBeam); // (DrawHyperCharge)
                                 _chargeEffect.Transform(_gunVec2, _gunVec1, muzzlePos);
                             }
                             if (_muzzleEffect != null)
                             {
-                                _muzzleEffect.SetDrawEnabled(!ownLook);
+                                _muzzleEffect.SetDrawEnabled(!ownLook && !(_hyperOwnFlash && CurrentWeapon == BeamType.HyperBeam));
                                 _muzzleEffect.Transform(_gunVec2, _gunVec1, muzzlePos);
                             }
                         }
+                        DrawHyperCharge(muzzlePos, viewmodel: false); // recomp: the Hyper Beam's charge (PlayerHyperBeam.cs)
                         if (_frozenGfxTimer > 0 || HostIceProbe != 0) // (the probe: a dev launch's always-iced look, PlayerFittedIce.cs)
                         {
                             DrawBodyIce(_bipedModel1.Model); // recomp: the shell, or the body's fitted ice (PlayerFittedIce.cs)
@@ -366,7 +368,7 @@ namespace MphRead.Entities
                     _scene.HostViewmodelItems = true;
                     GetDrawItems(_gunModel, _gunModel.Model.Nodes[0], cloakGun ? CloakGunAlpha(_curAlpha) : _curAlpha);
                     _scene.HostOneLayerItems = false;
-                    if (Flags1.TestFlag(PlayerFlags1.DrawGunSmoke))
+                    if (Flags1.TestFlag(PlayerFlags1.DrawGunSmoke) && !(HostOwnPowerBeamShots && CurrentWeapon == BeamType.PowerBeam)) // recomp: a Prime cannon with its own game's shots (and smoke)
                     {
                         // todo?: the game uses an alternate projection matrix to draw this
                         var drawPos = HostFxMuzzle ?? new Vector3(0, 0, Fixed.ToFloat(Values.MuzzleOffset)); // recomp: HostFxMuzzle
@@ -376,6 +378,7 @@ namespace MphRead.Entities
                         GetDrawItems(_gunSmokeModel, _gunSmokeModel.Model.Nodes[0], _smokeAlpha, recolor: 0);
                     }
                     _scene.HostViewmodelItems = false;
+                    DrawHyperCharge(FxMuzzlePos, viewmodel: true); // recomp: the Hyper Beam's charge (PlayerHyperBeam.cs)
                 }
             }
             if (!IsMainPlayer && !drawBiped)
@@ -409,7 +412,46 @@ namespace MphRead.Entities
             }
             _altModel.Model.UpdateMatrixStack();
             UpdateMaterials(_altModel, BodyRecolor(_altModel, Recolor)); // recomp: HostLookRecolor
-            GetDrawItems(_altModel, _altModel.Model.Nodes[0], _curAlpha);
+            if (HostOwnAlt || IsMainPlayer && HostOwnMainAlt) HostKeepAltNodes(_altModel.Model); // recomp: tail_mat's TailOut/TailIn alpha for the HD tail (HostAltMaterialAlpha)
+            if ((!IsMainPlayer || !HostOwnMainAlt) && !HostOwnAlt) // recomp: the host draws its own (the HD Stinglarva: MatchHdAlt.cs)
+            {
+                GetDrawItems(_altModel, _altModel.Model.Nodes[0], _curAlpha);
+            }
+        }
+
+        // recomp: the Stinglarva's five segment matrices (world; node i of KandenAlt_lod0), for the host's own alt body
+        public int HostKandenSegCount => _kandenSegMtx.Length;
+        public Matrix4 HostKandenSeg(int i) => _kandenSegMtx[i];
+
+        // recomp: the alt form's posed node matrices (world; node i of the DS alt model, as the matrix stack draws them) for
+        // the host's own alt body (MatchHdAlt.cs): Kanden's are his segment matrices; the others' are copied when Draw poses
+        // the DS model (it is shared by every player of that hunter, so its nodes hold the last one drawn)
+        private Matrix4[] _hostAltNodes = Array.Empty<Matrix4>();
+        private float[] _hostAltMatAlpha = Array.Empty<float>();
+        private Model? _hostAltNodesOf;
+
+        private void HostKeepAltNodes(Model model)
+        {
+            if (_hostAltNodes.Length != model.Nodes.Count) _hostAltNodes = new Matrix4[model.Nodes.Count];
+            for (int i = 0; i < _hostAltNodes.Length; i++) _hostAltNodes[i] = model.Nodes[i].Animation;
+            if (_hostAltMatAlpha.Length != model.Materials.Count) _hostAltMatAlpha = new float[model.Materials.Count];
+            for (int i = 0; i < _hostAltMatAlpha.Length; i++) _hostAltMatAlpha[i] = model.Materials[i].CurrentAlpha;
+            _hostAltNodesOf = model;
+        }
+
+        public int HostAltNodeCount => Hunter == Hunter.Kanden ? _kandenSegMtx.Length : _hostAltNodes.Length;
+        public Matrix4 HostAltNode(int i) => Hunter == Hunter.Kanden ? _kandenSegMtx[i] : _hostAltNodes[i];
+
+        // recomp: a DS alt material's animated alpha when Draw last posed it (Noxus's blade trail fades in with the Extend
+        // clip), 1 when unknown
+        public float HostAltMaterialAlpha(string name)
+        {
+            if (_hostAltNodesOf == null) return 1;
+            for (int i = 0; i < _hostAltMatAlpha.Length && i < _hostAltNodesOf.Materials.Count; i++)
+            {
+                if (_hostAltNodesOf.Materials[i].Name == name) return _hostAltMatAlpha[i];
+            }
+            return 1;
         }
 
         // recomp (Scene.HostDrawFreeSim): the scene calls this every frame where Draw would run, drawn or not. Spire's
@@ -443,7 +485,11 @@ namespace MphRead.Entities
             }
             _altModel.Model.UpdateMatrixStack();
             UpdateMaterials(_altModel, BodyRecolor(_altModel, Recolor)); // recomp: HostLookRecolor
-            GetDrawItems(_altModel, _altModel.Model.Nodes[0], _curAlpha);
+            if (HostOwnAlt) HostKeepAltNodes(_altModel.Model); // recomp: the HD Dialanche's rocks fly on these (HostAltNode)
+            if (!HostOwnAlt) // recomp: the host draws its own (the HD Dialanche: MatchHdAlt.cs)
+            {
+                GetDrawItems(_altModel, _altModel.Model.Nodes[0], _curAlpha);
+            }
         }
 
         // recomp: Trace's cloaked first-person gun, 1 - (1 - (a+1)/32)^1.5 for the 5-bit alpha a (see Draw)
@@ -575,7 +621,8 @@ namespace MphRead.Entities
 
         private void DrawShadow()
         {
-            if (IsMainPlayer && CameraType == CameraType.First)
+            // recomp: the host's third-person view keeps CameraType.First, so its own body stood without a shadow
+            if (IsMainPlayer && CameraType == CameraType.First && !HostShowMainBiped)
             {
                 return;
             }

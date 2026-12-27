@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using MphRead.Entities;
 
 namespace MphRecomp.Multiplayer.Net
 {
@@ -51,6 +52,9 @@ namespace MphRecomp.Multiplayer.Net
             public long SentAt; // host: when it was first sent (the joiners' acks give their round trip)
             public byte[] Extras = Array.Empty<byte>(); // SeatExtras.ToBytes (empty: none)
             public byte[] Handoff = Array.Empty<byte>(); // HostHandoff.ToBytes (empty: none)
+            // host only (not on the wire): the shot block inside Bytes, so a send that holds new shots back can carry its base's
+            // block again (NetMatchSession.SendSnapshot, 12-09)
+            public NetHostShotBlock? Shots;
 
             public static Encoded From(byte[] bytes)
             {
@@ -76,6 +80,7 @@ namespace MphRecomp.Multiplayer.Net
             Encoded e = Encoded.From(buffer.AsSpan(0, length).ToArray());
             e.Extras = snap.Extras?.ToBytes() ?? Array.Empty<byte>();
             e.Handoff = snap.Handoff?.ToBytes() ?? Array.Empty<byte>();
+            e.Shots = snap.Shots;
             return e;
         }
 

@@ -144,6 +144,8 @@ namespace SecondHunt.Server
             Check(os.Totals.GetValueOrDefault(Store.Kills) == 4 && os.Hunters.ContainsKey("dark_samus") && os.Modes.ContainsKey("capture")
                 && os.Arenas.ContainsKey("echoes_spires") && os.Totals.GetValueOrDefault(Store.Seconds) == 120,
                 "served: the match host's result counts on the Gaming Hub");
+            Check(os.Totals.GetValueOrDefault(HubCategory.RankPoints) == HubRules.After(0, 0, -1, false, new[] { (0, 1, -1) }) && os.Totals[HubCategory.RankPoints] > 0,
+                $"served: the match host's result moves the hub's rank (0.13.6: {os.Totals.GetValueOrDefault(HubCategory.RankPoints)} star points)");
             hub.MatchHostSays(id, "!lobby");
 
             // 0.9.7: a recording that didn't reach a player over the match: the match host drops it and says !replay; it

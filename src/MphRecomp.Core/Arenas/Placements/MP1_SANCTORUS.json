@@ -2,7 +2,7 @@
   "Room": "MP1 SANCTORUS",
   "RoomId": 93,
   "Arena": "Data Shrine",
-  "Saved": "2026-10-11 10:48:08",
+  "Saved": "2026-12-27 02:03:07",
   "Pickups": [
     {
       "Item": "UABig",
@@ -21,9 +21,21 @@
         28.848
       ],
       "RespawnSeconds": 5
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        4.35,
+        1.766,
+        -29.113
+      ],
+      "RespawnSeconds": 5
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

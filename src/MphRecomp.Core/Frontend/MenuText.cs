@@ -129,6 +129,12 @@ namespace MphRecomp.Frontend
         }
 
         // Break into lines at '\n', and at spaces when a line would pass wrapWidth (0 = never).
+        private static readonly char[] WordCuts = { '-', '_', '.', '/' };
+        // a box at least this wide holds sentences: only there is a word too wide for it cut. In a label's narrow box the
+        // word runs a few px out whole, as before 12-15 (HUNTER LICENSE's IMPORT LICENSE, 32 px, read "IMPOR / T / LICENS";
+        // SONG LIST's ARENA, 30 px, "AREN / A"; -menutapcheck lists any)
+        private const int WordCutBox = 100;
+
         public List<string> Lines(string text, int wrapWidth)
         {
             var lines = new List<string>();
@@ -140,18 +146,28 @@ namespace MphRecomp.Frontend
                     continue;
                 }
                 var sb = new StringBuilder();
-                foreach (string word in raw.Split(' '))
+                foreach (string spaced in raw.Split(' '))
                 {
+                    string word = spaced;
                     string candidate = sb.Length == 0 ? word : sb + " " + word;
                     if (sb.Length > 0 && Measure(candidate) > wrapWidth)
                     {
                         lines.Add(sb.ToString());
-                        sb.Clear().Append(word);
+                        sb.Clear();
+                        candidate = word;
                     }
-                    else
+                    // a word wider than the line by itself (a file name, a link) is cut too, after a '-', '_', '.' or '/'
+                    // when it has one, so it can't run out of its box (EXPORT PROFILE's file name, owner 2026-12-15)
+                    while (wrapWidth >= WordCutBox && Measure(candidate) > wrapWidth && candidate.Length > 1)
                     {
-                        sb.Clear().Append(candidate);
+                        int fit = 1;
+                        while (fit < candidate.Length - 1 && Measure(candidate.Substring(0, fit + 1)) <= wrapWidth) fit++;
+                        int at = candidate.LastIndexOfAny(WordCuts, fit - 1) + 1;
+                        if (at <= 1 || at <= candidate.IndexOf(' ') + 1) at = fit;
+                        lines.Add(candidate.Substring(0, at));
+                        candidate = candidate.Substring(at);
                     }
+                    sb.Clear().Append(candidate);
                 }
                 lines.Add(sb.ToString());
             }

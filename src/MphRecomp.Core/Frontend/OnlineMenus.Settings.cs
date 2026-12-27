@@ -155,7 +155,7 @@ namespace MphRecomp.Frontend
                 }
                 EditText(menu, "", BackupCodeMax, page, text =>
                 {
-                    if (text != null) Restore(text);
+                    if (text != null) _restoreTyped = (page, text); // (asked once this page is back: RestoreTyped)
                 });
                 break;
             case StAbout:
@@ -217,7 +217,7 @@ namespace MphRecomp.Frontend
                 Import.Popup.Inform("deleting a profile needs a server update.");
                 return;
             }
-            Import.Popup.Ask("delete your online profile?\n\nyour name, friend code, friends, rivals and license leave the server.", yes =>
+            Import.Popup.Ask("delete your online profile?\n\nyour name, friend code, friends and license leave the server.", yes =>
             {
                 if (!yes) return;
                 // (owner 2026-10-30: a second box "stating this cant be undone and account cannot be recovered")
@@ -258,7 +258,14 @@ namespace MphRecomp.Frontend
                         _friendsOn = new List<PlayerCard>();
                         _found = null;
                         s_licenseSent = null;
+                        // (the license goes on as the next hunter's, as before: it names nobody until then)
+                        if (Multiplayer is MultiplayerMenu deleted && deleted.License.Hunter != "")
+                        {
+                            deleted.License.Hunter = "";
+                            deleted.LicenseChanged();
+                        }
                         HoldLicense(false); // (a new hunter: nothing online to keep)
+                        MphRecomp.Profile.CloudSync.Current?.IdentityChanged(); // (CLOUD SAVE: the copy went with the profile)
                         Import.Popup?.Close();
                         menu.GoTo(MultiplayerMenu.TypePage); // (out of ONLINE PLAY: no new profile until the next visit)
                         Import.Popup?.Inform("your online profile is deleted.\n\nnext time you go online, you start as a new hunter.");
@@ -277,6 +284,18 @@ namespace MphRecomp.Frontend
 
         // RESTORE: the typed code's hunter becomes this device's online profile, after a yes (the old one is gone unless its
         // own backup code was kept)
+        private (int Page, string Code)? _restoreTyped;
+
+        // RecompMenus.OnPageEntered: the code typed on the keyboard, asked about once its page is in. Asked from the keyboard's
+        // OK, the box was shut a few frames later by that page change (FrontendSession.OnPageEntered closes any popup), so
+        // RESTORE did nothing (owner test 2026-12-13); any other page drops it
+        private void RestoreTyped(int page)
+        {
+            if (_restoreTyped is not { } typed) return;
+            _restoreTyped = null;
+            if (page == typed.Page) Restore(typed.Code);
+        }
+
         private void Restore(string text)
         {
             OnlineIdentity? id = OnlineIdentity.FromBackupCode(text);
@@ -294,18 +313,33 @@ namespace MphRecomp.Frontend
             Import.Popup?.Ask($"become hunter {(StreamerPrivacy.HideCode ? StreamerPrivacy.CodeMask : FriendCodes.Format(id.FriendCode))} here?\n\nthis device's profile is lost unless you kept its backup code.", yes =>
             {
                 if (!yes) return;
+                string? was = OnlineIdentity.Load(dir)?.FriendCode;
+                // (no hunter here, but the license names one: that hunter's, put aside like any other's)
+                if (was == null && Multiplayer is MultiplayerMenu named && named.License.Hunter is { Length: > 0 } its && its != id.FriendCode) was = its;
                 id.Save(dir);
+                // (a license is one hunter's: the old hunter's is kept aside, never added to this one's. A device with no
+                // hunter yet keeps its license: those numbers are nobody else's)
+                if (was != null) (Multiplayer as MultiplayerMenu)?.SwitchHunter(was, id.FriendCode);
+                else if (Multiplayer is MultiplayerMenu kept && kept.License.Hunter == "")
+                {
+                    kept.License.Hunter = id.FriendCode;
+                    // (2026-12-26: a new device's "HUNTER", saved a moment ago, won over the hunter's own name in the cloud
+                    // save. The hunter's own copy gives the name here too, as after SwitchHunter)
+                    kept.License.StartsClean = true;
+                    kept.LicenseChanged();
+                }
                 CloseOnline();
                 _roster = null;
                 _recent = new List<PlayerCard>();
                 _friendsOn = new List<PlayerCard>();
                 s_licenseSent = null;
                 HoldLicense(true); // (this device's license waits for the hunter's online card: OnlineMenus.License.cs)
+                MphRecomp.Profile.CloudSync.Current?.IdentityChanged(); // (CLOUD SAVE: the old hunter's sync record isn't this one's)
                 _stCodeText = FriendCodes.Format(id.FriendCode);
                 StreamerPrivacy.SetOwnCode(id.FriendCode);
                 if (_stepMenu?.Page is { } now && IsOnline(now.Index)) RefreshOnline(lists: true); // (not from the ONLINE tab)
                 RefreshSettingsPages();
-                Import.Popup?.Inform("done.\n\nthis device plays as that hunter now.");
+                RestoredCloudOffer(); // ("done", and that hunter's cloud save offered here: RecompMenus.Cloud.cs)
             });
         }
 
@@ -316,7 +350,7 @@ namespace MphRecomp.Frontend
             "welcome to online play.\n\nother hunters see your name and your hunter license.",
             "you can block anyone from their license.\n\nonline play is for ages 13 and up.",
             "the server keeps your name, friend code, license, friends, blocks and recent players.",
-            "privacy and the code of conduct:\n\noptions, bottom left.",
+            "privacy and the code of conduct:\n\noptions, bottom right.",
         };
 
         private void ShowNotice(int part = 0)
@@ -474,7 +508,8 @@ namespace MphRecomp.Frontend
                 try
                 {
                     Directory.CreateDirectory(dir);
-                    File.WriteAllText(Path.Combine(dir, FileName), JsonSerializer.Serialize(this));
+                    lock (MphRecomp.Profile.ProfilePack.FileGate) File.WriteAllText(Path.Combine(dir, FileName), JsonSerializer.Serialize(this)); // (CLOUD SAVE's worker never reads half a file)
+                    MphRecomp.Profile.CloudSync.Changed("the online settings saved"); // (CLOUD SAVE: they go up now)
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {

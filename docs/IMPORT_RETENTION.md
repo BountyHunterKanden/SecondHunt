@@ -28,7 +28,7 @@ Every importer reads its game only through `IFileSource` (`Import/FileSource.cs`
 
 **Editions.** The manifest stores the edition id (the Echoes widescreen, Trilogy copies and so on), so a rebuild maps the kept paths through the same `EditionSource`.
 
-**Trilogy.** Kept data is per game (mp1/mp2/mp3), each from its own part of the disc.
+**Trilogy.** Kept data is per game (mp1/mp2/mp3), each from its own part of the disc. Once everything on it is imported, the Trilogy card offers to copy the files of its games that have no copies; Prime 1 or 2 copied from its own disc is left as it is.
 
 ## 3. UI
 
@@ -76,11 +76,12 @@ Notes:
 - The music tracks are raw `.dsp` files straight off the disc (Prime 1: 177 MB, Prime 2: 178 MB) and make up about a quarter to a third of those totals. A public build leaves out the Prime songs.
 - Prime 4 keeps only the byte ranges the Sylux import reads (owner 2026-10-29, `SourceFamily.CloseBeyondArchives = false`, and never whole files): its links reach nearly all of Preload and Worlds; see §7.
 - Earlier byte-range numbers (2026-10-23, superseded): Prime 1 523 MB, Prime 2 676 MB (widescreen disc 503 MB, 26/26), Prime 3 218 MB, Prime 4 60.2 MB, Brawl 103.4 MB whole files (2/2).
+- Brawl's HD hunters (2026-12-24): the six trophy files, about 7 MB kept; delete + rebuild from them without the disc gives the same bodies (PC, 2026-12-24) (docs/IMPORT_PIPELINE.md).
 - The golden check also validates each kind's declared `Sources()`: a kind that reads something it doesn't declare shows up as a failing item in this check.
 
 ## 6. Ship-safe
 
-The kept files are the player's own data, made from their own disc on their own device, exactly like the import folders. Nothing ships; recipes still hold only ids and hashes. This is listed in `project_ship_safe_audit` terms: no asset enters the build or the public repo.
+The kept files are the player's own data, made from their own disc on their own device, exactly like the import folders. Nothing ships; recipes still hold only ids and hashes. No asset enters the build or the public repo.
 
 ## 7. Known gaps
 

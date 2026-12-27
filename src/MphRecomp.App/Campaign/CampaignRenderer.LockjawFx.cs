@@ -12,7 +12,9 @@ namespace MphRecomp.App;
 internal sealed partial class CampaignRenderer
 {
     static readonly Vector3 LockjawOrbColour = new(0.35f, 1f, 0.45f);
-    readonly List<(Vector3 At, Vector3 Colour)> _lockjawOrbs = new();
+    // Halo: the outer glows' strength (HD Sylux Lockjaw: the DS glow quad's animated alpha, its flicker); Hot: the white-hot
+    // middle's (HD Sylux Lockjaw: lowered so the spinning core inside shows); 1, 1 = as Beyond's
+    readonly List<(Vector3 At, Vector3 Colour, float Halo, float Hot)> _lockjawOrbs = new();
 
     // DrawSkins (MatchSkins.cs), before the seats: the opaque pass starts the frame's list, the additive pass draws it
     void DrawLockjawFx(Scene scene, SuitPass pass)
@@ -31,13 +33,13 @@ internal sealed partial class CampaignRenderer
         int n = 0;
         for (int i = 0; i < _lockjawOrbs.Count; i++)
         {
-            (Vector3 at, Vector3 c) = _lockjawOrbs[i];
+            (Vector3 at, Vector3 c, float halo, float hotness) = _lockjawOrbs[i];
             float ts = t + i * 31;
             float pulse = 0.92f + 0.08f * MathF.Sin(ts * 0.13f) * MathF.Sin(ts * 0.051f + 1);
             Vector3 hot = Vector3.Lerp(c, Vector3.One, 0.7f);
-            Glow(ref n, vp, right, up, at, 1.7f * pulse, new Vector4(c, 0.35f));
-            Glow(ref n, vp, right, up, at, 1.04f * pulse, new Vector4(Vector3.Lerp(c, Vector3.One, 0.3f), 0.6f));
-            Glow(ref n, vp, right, up, at, 0.56f * pulse, new Vector4(hot, 0.95f));
+            Glow(ref n, vp, right, up, at, 1.7f * pulse, new Vector4(c, 0.35f * halo));
+            Glow(ref n, vp, right, up, at, 1.04f * pulse, new Vector4(Vector3.Lerp(c, Vector3.One, 0.3f), 0.6f * halo));
+            Glow(ref n, vp, right, up, at, 0.56f * pulse, new Vector4(hot, 0.95f * hotness));
         }
         if (n == 0) return;
         GLES30.GlUseProgram(_fxProg);

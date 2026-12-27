@@ -62,7 +62,7 @@ namespace MphRecomp.Frontend
         // trilogy rom"): one disc, then Prime 1, Echoes and Corruption imported one after the other
         public const string TrilogyId = "trilogy";
         public static readonly string[] TrilogyGames = { "mp1", "mp2", "mp3" };
-        private static readonly string[] TrilogyExtensions = { ".rvz", ".wia", ".iso", ".wbfs" };
+        private static readonly string[] TrilogyExtensions = { ".rvz", ".wia", ".iso", ".wbfs", ".zip" };
 
         public static readonly GameRow[] GameRows =
         {
@@ -71,10 +71,13 @@ namespace MphRecomp.Frontend
             new("mp3", "prime 3\ncorruption", "PRIME 3: CORRUPTION", "trilogy or corruption", true, "metroid prime trilogy or prime 3: corruption"),
             new(TrilogyId, "prime\ntrilogy", "METROID PRIME TRILOGY", "wii", true, "metroid prime trilogy"),
             new("mp4", "prime 4\nbeyond", "PRIME 4: BEYOND", "switch", true, "prime 4: beyond's game file"),
+            // the HD hunters (bodies/SSBB*, Import/BrawlBody), 0.7.0: made from the trophies on the player's own Brawl disc
+            new("ssbb", "smash bros.\nbrawl", "SUPER SMASH BROS. BRAWL", "wii", true, "super smash bros. brawl"),
         };
 
         private readonly string? _root;
         private ImportService? _service;
+        private System.Threading.Tasks.Task<ImportService>? _serviceAhead; // made on a worker as the app starts (MenuHeadStart)
         private readonly ConcurrentQueue<Action> _posted = new();
 
         // the game's message box; null without the frontend2d art (then nothing can run: there's nowhere to show it)
@@ -84,10 +87,48 @@ namespace MphRecomp.Frontend
         public Action? Changed { get; set; }
 
         // root: the folder the outputs go to (the settings file's folder); null = nowhere to import to
-        public ImportGames(string? root)
+        public ImportGames(string? root, System.Threading.Tasks.Task<ImportService>? serviceAhead = null)
         {
             _root = root;
+            _serviceAhead = serviceAhead;
         }
+
+        // the import files (owner 2026-10-23/24: all an item is made from, so a change rebuilds it with no disc) are kept for
+        // the games the player said yes for (Run sets KeepSources a game at a time); only what this page offers is covered
+        public static ImportService MakeService(string root)
+        {
+            RecipeStore? recipes = null; // (the built-in ones)
+            return new ImportService(root, recipes)
+            {
+                KeepFilter = r =>
+                {
+                    var item = new ImportItemInfo { Id = r.Id, Kind = r.Kind, Name = r.Name };
+                    return Offered(item) && !FromMod(item);
+                },
+                KeepAlso = KeptForLater
+            };
+        }
+
+        // the files of a character this version doesn't offer yet, copied along with the rest (COPY FILES): the version that has
+        // her then makes her with no disc (owner 2026-12-25: "if people make copies with the copy files feature, then they'll
+        // still have" her "if they delete the disk"). No item, count or tile speaks of them
+        // Europe's and Korea's discs have no effect/ folder: Import/Brawl/BrawlDiscSource shows their packed effect archives at
+        // these paths, so the same files are kept from every disc
+        private static bool KeptForLater(string gameId, string path)
+        {
+            if (gameId != "ssbb") return false;
+            string p = path.ToLowerInvariant();
+            return p.EndsWith(".pac", StringComparison.Ordinal) && (p.Contains("fighter/szerosuit/") || p.EndsWith("effect/fighter/ef_szerosuit.pac") || p.EndsWith("effect/final/ef_finszerosuit.pac")
+                    || p.EndsWith("effect/ef_common.pac"))
+                || p.Contains("toy/fig/szerosuit") || p.EndsWith("sound/smashbros_sound.brsar");
+        }
+
+        // an item a mod's own recipe makes: named by the mod, last on its game's page, no part of the copied import files
+        private static bool FromMod(ImportItemInfo item)
+        {
+            return false;
+        }
+
 
         public bool CanImport => _root != null && Popup != null;
 
@@ -97,15 +138,11 @@ namespace MphRecomp.Frontend
             {
                 if (_service == null && _root != null)
                 {
+                    System.Threading.Tasks.Task<ImportService>? ahead = _serviceAhead;
+                    _serviceAhead = null; // (one that failed: made again the next time, as before)
                     try
                     {
-                        // the import files (owner 2026-10-23/24: all an item is made from, so a change rebuilds it with no disc)
-                        // are kept for the games the player said yes for (Run sets KeepSources a game at a time); only what this
-                        // page offers is covered
-                        _service = new ImportService(_root)
-                        {
-                            KeepFilter = r => Offered(new ImportItemInfo { Id = r.Id, Kind = r.Kind, Name = r.Name })
-                        };
+                        _service = ahead != null ? ahead.GetAwaiter().GetResult() : MakeService(_root);
                     }
                     catch (Exception ex)
                     {
@@ -118,15 +155,12 @@ namespace MphRecomp.Frontend
 
         public static GameRow Row(string gameId) => GameRows.First(g => g.Id == gameId);
 
-        // IMPORT GAMES offers the suits, morph balls, characters and Echoes arenas, not the first-person arm cannons, in
-        // every build (owner 2026-10-07 ~12:45: public builds; ~21:20, Reports R8: "exclude arm cannons in first person
-        // from the importers for now because they need more work", dev builds too): their rows, counts and imports are
-        // left out. The guns recipes and ImportService's "guns" kind stay (the PC's -importcheck guns still makes them).
-        // A public build also leaves out what isn't in the next release (owner 2026-10-17): the
-        // Prime songs (kind "tracks") and Zero Suit Samus's body and model; dev builds offer them.
-        // The one exception: Beyond Sylux's own arm cannon (owner 2026-10-17: his Prime 4 Shock Coil, in the public build,
-        // imported clean-room from the player's own game file) -- the gun his BEYOND SYLUX skin wears in first person.
-        public static readonly string[] OfferedGuns = { "MP4Sylux" };
+        // The first-person arm cannons IMPORT GAMES offers, in every build: Samus's Prime 1, Echoes and Corruption suits' (held
+        // since Reports R8, owner 2026-10-07, "because they need more work"; passed 2026-12-26: "everything passes these are
+        // good and done now") and Beyond Sylux's (owner 2026-10-17). Each goes with its suit's card (PartsOf). The Prime 4
+        // suits' cannons (recipes/guns/MP4*Suit) stay out: no in-app import makes them.
+        public static readonly string[] OfferedGuns = { "MP1PowerSuit", "MP1VariaSuit", "MP1GravitySuit", "Phazonsuit", "MP1FusionSuit",
+            "MP2VariaSuit", "MP2DarkSuit", "MP2LightSuit", "MP3VariaSuit", "MP3PEDSuit", "MP4Sylux" };
 
         // A public build also leaves out what no player can use in it (owner 2026-10-26: "gate anything from the importer in
         // the public build that is not currently available to a player"; beta and dev builds keep them): the Space Pirate
@@ -145,7 +179,10 @@ namespace MphRecomp.Frontend
         // game ImportService doesn't know
         public ImportGameInfo? Game(string gameId)
         {
-            ImportGameInfo? g = Service?.Games.FirstOrDefault(x => x.Id == gameId);
+            ReadOnce? once = s_once;
+            if (once != null && once.Made.TryGetValue(gameId, out ImportGameInfo? made)) return made;
+            IReadOnlyList<ImportGameInfo>? all = once == null ? Service?.Games : once.All ??= Service?.Games;
+            ImportGameInfo? g = all?.FirstOrDefault(x => x.Id == gameId);
             if (g == null) return null;
             // the suits and characters first, then the arenas, then their music, then the songs (in the catalog's order)
             var sorted = Fold(g.Items.Where(Offered).ToList()).OrderBy(i => i.Kind switch { "arenas" => 1, "music" => 2, Songs => 3, _ => 0 })
@@ -154,8 +191,27 @@ namespace MphRecomp.Frontend
                 .ThenBy(i => i.Kind == "hd" ? (i.Name.EndsWith("Ball", StringComparison.Ordinal) ? 1 : 0) : 2).ToList();
             g.Items.Clear();
             g.Items.AddRange(sorted);
+            once?.Made.Add(gameId, g);
             return g;
         }
+
+        // While `read` runs, Game answers from one look at the import records (IMPORT GAMES' cards ask it about ten times, each
+        // a read of every game's record). Only for work that changes nothing and must see one state anyway
+        public void Once(Action read)
+        {
+            ReadOnce? before = s_once;
+            s_once = new ReadOnce();
+            try { read(); }
+            finally { s_once = before; }
+        }
+
+        private sealed class ReadOnce
+        {
+            public IReadOnlyList<ImportGameInfo>? All;
+            public readonly Dictionary<string, ImportGameInfo> Made = new(StringComparer.Ordinal);
+        }
+
+        [ThreadStatic] private static ReadOnce? s_once; // (the menus' thread's own: an import's worker reads for itself)
 
         // ---- cards that stand for more than one import: Beyond Sylux's suit (hd/, his pictures in the menus), his own
         //      Prime 4 bodies (bodies/, how he and his Lockjaw move in a match) and his arm cannon are one SYLUX card
@@ -166,7 +222,14 @@ namespace MphRecomp.Frontend
         private static readonly Dictionary<string, string[]> Joined = new() {
             ["hd/MP4Sylux"] = new[] { "bodies/MP4Sylux", "bodies/MP4SyluxLockjaw", "guns/MP4Sylux" },
             ["hd/MP1FusionSuit"] = new[] { "hd/MP1FusionSuitVaria", "hd/MP1FusionSuitGravity", "hd/MP1FusionSuitPhazon" },
-            ["hd/MP1FusionSuitBall"] = new[] { "hd/MP1FusionSuitVariaBall", "hd/MP1FusionSuitGravityBall", "hd/MP1FusionSuitPhazonBall" } };
+            ["hd/MP1FusionSuitBall"] = new[] { "hd/MP1FusionSuitVariaBall", "hd/MP1FusionSuitGravityBall", "hd/MP1FusionSuitPhazonBall" },
+            // an HD hunter from Brawl with their alt form (Weavel's turret, Kanden's bomb): one card a hunter
+            ["bodies/SSBBKanden"] = new[] { "bodies/SSBBKandenAlt", "bodies/SSBBKandenBomb" },
+            ["bodies/SSBBNoxus"] = new[] { "bodies/SSBBNoxusAlt" },
+            ["bodies/SSBBTrace"] = new[] { "bodies/SSBBTraceAlt" },
+            ["bodies/SSBBWeavel"] = new[] { "bodies/SSBBWeavelAlt", "bodies/SSBBWeavelTurret" },
+            ["bodies/SSBBSpire"] = new[] { "bodies/SSBBSpireAlt" },
+            ["bodies/SSBBSylux"] = new[] { "bodies/SSBBSyluxAlt" } };
 
         // the joins as offered (Fold fills it from the page's items: only parts this build offers, hd/X + bodies/X found)
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> OfferedJoins = new();
@@ -175,18 +238,19 @@ namespace MphRecomp.Frontend
         public static IEnumerable<string> WithJoined(string id) => OfferedJoins.TryGetValue(id, out string[]? more) || Joined.TryGetValue(id, out more)
             ? more.Prepend(id) : new[] { id };
 
-        // a card's parts among these items: its listed ones, and for hd/X the bodies/X of the same name
+        // a card's parts among these items: its listed ones, and for hd/X the bodies/X and guns/X of the same name (a suit's arm
+        // cannon: a suit imported before its cannon was offered shows as an update)
         private static string[] PartsOf(ImportItemInfo lead, List<ImportItemInfo> items)
         {
             IEnumerable<string> want = Joined.TryGetValue(lead.Id, out string[]? listed) ? listed : Enumerable.Empty<string>();
-            if (lead.Kind == "hd") want = want.Append("bodies/" + lead.Name);
+            if (lead.Kind == "hd") want = want.Append("bodies/" + lead.Name).Append("guns/" + lead.Name);
             return want.Distinct().Where(id => items.Any(i => i.Id == id)).ToArray();
         }
 
         // each card's joined items taken out of the list and folded into its status
         private static List<ImportItemInfo> Fold(List<ImportItemInfo> items)
         {
-            foreach (ImportItemInfo lead in items.Where(i => i.Kind == "hd").ToList())
+            foreach (ImportItemInfo lead in items.Where(i => i.Kind == "hd" || Joined.ContainsKey(i.Id)).ToList())
             {
                 if (!items.Contains(lead)) continue;
                 string[] ids = PartsOf(lead, items);
@@ -322,7 +386,7 @@ namespace MphRecomp.Frontend
         // MP1PowerSuitBall -> PowerSuit; SamusBall -> Samus; Phazonsuit -> Phazonsuit
         private static string GroupOf(string name)
         {
-            string s = System.Text.RegularExpressions.Regex.Replace(name, @"^MP\d", "");
+            string s = System.Text.RegularExpressions.Regex.Replace(name, @"^(MP\d|SSBB)", "");
             return s.EndsWith("Ball", StringComparison.Ordinal) ? s[..^4] : s;
         }
 
@@ -350,7 +414,11 @@ namespace MphRecomp.Frontend
             if (IsSong(item))
             {
                 // the song's title, its words split over two lines ("chozo / ruins", "phendrana / drifts")
-                string title = (MphRecomp.PrimeMusic.TrackCatalog.Find(item.Name)?.Title ?? item.Name).ToLowerInvariant();
+                MphRecomp.PrimeMusic.Track? song = MphRecomp.PrimeMusic.TrackCatalog.Find(item.Name);
+                string title = (song?.Title ?? item.Name).ToLowerInvariant();
+                // made from another disc's own mix (owner 2026-12-11 "Import, labelled"): the label on its second line
+                if (song != null && MphRecomp.PrimeMusic.TrackCatalog.Label(MphRecomp.PrimeMusic.MatchMusic.ImportRoot, song) is string mix)
+                    return title + "\n(" + mix.ToLowerInvariant() + ")";
                 string[] w = title.Split(' ');
                 int half = (w.Length + 1) / 2;
                 return w.Length < 2 ? title : String.Join(" ", w.Take(half)) + "\n" + String.Join(" ", w.Skip(half));
@@ -364,6 +432,9 @@ namespace MphRecomp.Frontend
             int first = (words.Length + 1) / 2;
             return String.Join(" ", words.Take(first)) + (words.Length > 1 ? "\n" + String.Join(" ", words.Skip(first)) : "");
         }
+
+        // an HD hunter from Brawl (its card stands for the alt form too: Joined)
+        public static bool IsBrawlHunter(ImportItemInfo item) => item.Kind == "bodies" && MphRecomp.Campaign.HdTrophyBody.OfSkin(item.Name) != null;
 
         public static bool IsBall(ImportItemInfo item) => item.Kind == "hd" && item.Name.EndsWith("Ball", StringComparison.Ordinal);
 
@@ -381,6 +452,8 @@ namespace MphRecomp.Frontend
             ItemImportStatus.Complete => "DONE",
             ItemImportStatus.Stale => "UPDATE",
             ItemImportStatus.Missing when item.New => "NEW",
+            // a European disc (Import/Editions.cs, recipes/editions/<game>/europe.json) refuses what the US disc makes differently
+            ItemImportStatus.HashMismatch when OnlyFromOriginal(item) && item.Message.Contains("(Europe)", StringComparison.Ordinal) => "USA ONLY",
             ItemImportStatus.HashMismatch when OnlyFromOriginal(item) && gameId is "mp1" or "mp2" => "GC ONLY",
             ItemImportStatus.HashMismatch when OnlyFromOriginal(item) && gameId == "mp3" => "TRILOGY",
             ItemImportStatus.HashMismatch => "WRONG",
@@ -399,7 +472,7 @@ namespace MphRecomp.Frontend
                 : item.Kind == "music" ? "the echoes arenas' music"
                 : IsSong(item) ? "a song for your matches and the main menu (recomp settings: match music, menu music)"
                 : item.Kind == "guns" ? "the first-person arm cannon" : IsBall(item) ? "the morph ball"
-                : IsSuit(item) ? "samus in this suit (third person, the campaign's samus suit row)" : "an hd character model";
+                : IsSuit(item) ? "samus in this suit, with its arm cannon (the campaign's samus suit row, and your matches)" : IsBrawlHunter(item) ? "the hd hunter and alt form for your matches (select hunter)" : "an hd character model";
             return item.Status switch
             {
                 ItemImportStatus.Complete => $"{ItemName(item)}: {what}. imported. a: import it again.",
@@ -435,8 +508,8 @@ namespace MphRecomp.Frontend
         // the disc each game's recipes were made from
         private static string OriginalDisc(string gameId) => gameId switch
         {
-            "mp1" => "gamecube metroid prime",
-            "mp2" => "gamecube prime 2: echoes",
+            "mp1" => "usa gamecube metroid prime",
+            "mp2" => "usa gamecube prime 2: echoes",
             "mp3" => "metroid prime trilogy",
             _ => Row(gameId).Title.ToLowerInvariant(),
         };
@@ -568,7 +641,7 @@ namespace MphRecomp.Frontend
         // dumped folder
         public bool SwitchKeysNeeded(string gameId) => TakesSwitchFiles(gameId) && Source(gameId)?.Folder != true;
 
-        private SwitchKeys? LoadSwitchKeys()
+        internal SwitchKeys? LoadSwitchKeys()
         {
             try
             {
@@ -581,7 +654,7 @@ namespace MphRecomp.Frontend
             }
         }
 
-        private WiiCommonKeys? LoadWiiKey()
+        internal WiiCommonKeys? LoadWiiKey()
         {
             try
             {
@@ -719,7 +792,8 @@ namespace MphRecomp.Frontend
             }));
         }
 
-        // the Trilogy row: the picker (it opens where the last disc was), then everything from that one disc
+        // the Trilogy row: the picker (it opens where the last disc was), then everything from that one disc. Once all of it is
+        // imported, a game without its copies is offered them first (TrilogyCopies): the disc picked before needs no picker
         public void ImportTrilogy()
         {
             if (Busy || !Ready()) return;
@@ -728,12 +802,44 @@ namespace MphRecomp.Frontend
                 FirstPick(TrilogyId);
                 return;
             }
+            if (Source(TrilogyId) is { } known && TrilogyCopies().Length > 0 && !DiscGone(known)) AskTrilogyCopies(known, () => PickTrilogy(false));
+            else PickTrilogy(true);
+        }
+
+        // the Trilogy's games that COPY FILES would copy from its disc: none until everything on it is imported (its import
+        // asks about the copies itself), nor one whose copies are whole, or came from the game's own disc (Prime 1 and
+        // Echoes: SourceKeep.Store leaves those as they are, only that disc adds to them)
+        public string[] TrilogyCopies()
+        {
+            if (TrilogyGames.Any(id => Game(id) is not { Items.Count: > 0 } g || g.Items.Any(NotImported))) return Array.Empty<string>();
+            return TrilogyGames.Where(id => !KeepDone(id) && (id == "mp3" || !KeptFor(id) || KeptFromEdition(id))).ToArray();
+        }
+
+        // the Trilogy row's COPY FILES (owner 2026-12-25: "Yes, add it"; it was on each game's own page only); no = `other`
+        private void AskTrilogyCopies(ImportPicked src, Action other)
+        {
+            string[] games = TrilogyCopies();
+            string[] titles = games.Select(id => Lower(Row(id).Title)).ToArray();
+            string whose = titles.Length == 1 ? titles[0] : String.Join(", ", titles[..^1]) + " and " + titles[^1];
+            long keep = games.Where(id => !KeptFor(id)).Sum(id => Estimate(id).Keep);
+            Popup!.Ask($"everything is imported. copy the import files of {whose} from {Lower(src.Name)}?"
+                + (keep > 0 ? $" about {Megabytes(keep)}." : "") + " it takes a while. then the ROM can be deleted. " + NeedRomNotice, yes =>
+            {
+                if (yes) RunWithRoom(games, src, DiscNeeds(games), TrilogyId, games, 0, keep);
+                else other();
+            });
+        }
+
+        private void PickTrilogy(bool offerCopies)
+        {
             PickDisc(TrilogyId, () =>
             {
                 ImportPicked? src = Source(TrilogyId);
                 (int _, int total) = TrilogyCount();
                 if (src == null || total == 0) return;
-                Confirm($"import everything from {Lower(src.Name)}? prime 1, echoes and corruption: {total} in all. the suits take a few minutes.",
+                if (offerCopies && TrilogyCopies().Length > 0) AskTrilogyCopies(src, ImportAgain);
+                else ImportAgain();
+                void ImportAgain() => Confirm($"import everything from {Lower(src.Name)}? prime 1, echoes and corruption: {total} in all. the suits take a few minutes.",
                     TrilogyGames, src, null, TrilogyId);
             });
         }
@@ -831,17 +937,18 @@ namespace MphRecomp.Frontend
 
         private static string[] GamesOf(string gameId) => gameId == TrilogyId ? TrilogyGames : new[] { gameId };
 
-        // about how much a game's import files and its imported items take (measured on PC 2026-10-24 with -importcheck keep;
+        // about how much a game's import files and its imported items take (measured on PC 2026-10-24 with -importcheck keep, the Prime games' files again 12-25;
         // the Prime songs are most of a Prime game's share, and every build imports them since owner 2026-10-29)
         private static (long Keep, long Import) Estimate(string gameId)
         {
             bool songs = true;
             (long keep, long import) = gameId switch
             {
-                "mp1" => songs ? (525, 235) : (365, 55),
-                "mp2" => songs ? (680, 310) : (500, 135),
-                "mp3" => songs ? (230, 225) : (45, 40),
+                "mp1" => songs ? (680, 235) : (365, 55),
+                "mp2" => songs ? (845, 310) : (500, 135),
+                "mp3" => songs ? (340, 225) : (45, 40),
                 "mp4" => (60, 40),   // only the Sylux import's reads (owner 2026-10-29, docs/IMPORT_RETENTION.md §5)
+                "ssbb" => (127, 80), // the six trophy files and KeptForLater's (102 MB of it Brawl's sound file); the 14 bodies
                 _ => (100, 50),
             };
             return (keep * 1024 * 1024, import * 1024 * 1024);
@@ -1107,7 +1214,7 @@ namespace MphRecomp.Frontend
                 using Stream? s = ImportHost.Open(src.Token);
                 if (s == null) return null;   // gone: not remembered, it may come back
                 using IFileSource disc = DiscImage.Open(s, LoadWiiKey(), leaveOpen: true);
-                own = ImportService.IsGameDisc(gameId, disc.GameId);
+                own = ImportService.IsGameDisc(gameId, disc.GameId) && Service?.IsRevisionEdition(gameId, disc) != true;   // USA Rev 1 is GM8E01 too
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
             {
@@ -1123,7 +1230,7 @@ namespace MphRecomp.Frontend
         {
             if (_root == null) return false;
             using KeptSource? kept = SourceKeep.Open(_root, gameId);
-            return kept != null && kept.GameId.Length > 0 && !ImportService.IsGameDisc(gameId, kept.GameId);
+            return kept != null && (kept.EditionId.Length > 0 || (kept.GameId.Length > 0 && !ImportService.IsGameDisc(gameId, kept.GameId)));
         }
 
         // import these GC ONLY / TRILOGY items from the game's own disc: the page's disc when it is that one, else the picker
@@ -1283,7 +1390,7 @@ namespace MphRecomp.Frontend
             {
                 ImportPicked? src = Source(g.Id);
                 if (src != null && !DiscGone(src)) continue;
-                foreach (ImportItemInfo i in g.Items) if (Offered(i) && (i.New || NeedsDisc(i))) n++;
+                foreach (ImportItemInfo i in g.Items) if (Counted(g, i) && (i.New || NeedsDisc(i))) n++;
             }
             return n;
         }
@@ -1509,6 +1616,11 @@ namespace MphRecomp.Frontend
         // back: nothing marked them) counts too: the red badge, the main-menu box and UPDATE ALL bring it back
         public static bool WasStopped(ImportItemInfo item)
             => item.Status == ItemImportStatus.Missing && item.Message == ImportService.StoppedMessage;
+
+        // an offered item the main menu's boxes may count: a suit's new arm cannon only once its suit is imported, as its card
+        // on the game's page reads (Fold: a card with nothing imported is no update)
+        public static bool Counted(ImportGameInfo game, ImportItemInfo item) => Offered(item)
+            && !(item.New && item.Kind == "guns" && game.Items.FirstOrDefault(i => i.Id == "hd/" + item.Name) is { } suit && !Imported(suit));
 
         public static bool NeedsUpdate(ImportItemInfo item) => item.Status == ItemImportStatus.Stale || item.New || NeedsDisc(item) || WasStopped(item);
 

@@ -24,7 +24,8 @@ namespace MphRead.Entities
         // a room with no intro sequence: the line over play while the match's first seconds last
         private void DrawIntroBannerInPlay()
         {
-            if (CameraSequence.Current == null && GameState.Multiplayer && _scene.ElapsedTime < _introBannerHold + 0.5f)
+            // (not in the menu HUD editor's view, which has no room: it showed the last match's line, player report 12-12)
+            if (CameraSequence.Current == null && GameState.Multiplayer && !_scene.HostHudStandIn && _scene.ElapsedTime < _introBannerHold + 0.5f)
             {
                 DrawIntroBanner(inPlay: true);
             }

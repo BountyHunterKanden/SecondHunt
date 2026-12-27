@@ -26,7 +26,7 @@ namespace MphRecomp.Arenas
         // what can be placed, in the D-pad's order: the new pickups first
         public static readonly ItemType[] Placeable =
         {
-            ItemType.PirateBlaster, ItemType.AffinityWeapon,
+            ItemType.PirateBlaster, ItemType.HyperBeam, ItemType.AffinityWeapon,
             ItemType.VoltDriver, ItemType.Battlehammer, ItemType.Imperialist, ItemType.Judicator, ItemType.Magmaul,
             ItemType.ShockCoil, ItemType.OmegaCannon,
             ItemType.HealthSmall, ItemType.HealthMedium, ItemType.HealthBig,
@@ -49,6 +49,7 @@ namespace MphRecomp.Arenas
         public static string Label(ItemType t) => t switch
         {
             ItemType.PirateBlaster => "Pirate Blaster",
+            ItemType.HyperBeam => "Hyper Beam",
             ItemType.AffinityWeapon => "Affinity weapon",
             ItemType.VoltDriver => "Volt Driver",
             ItemType.ShockCoil => "Shock Coil",
@@ -135,6 +136,10 @@ namespace MphRecomp.Arenas
             // (ModeNav cuts them as the room loads, as the no-bot marks). Left out when unset
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public float? BotCeiling { get; set; }
+            // the placer's "Max height" (owner 2026-12-25): no player's head rises past this height, in every multiplayer match
+            // like the walls (PlacedPickups.Extra, PlayerEntity.HostMaxHeight). Left out when unset
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public float? MaxHeight { get; set; }
         }
 
         public sealed class ModeOffData
@@ -300,13 +305,14 @@ namespace MphRecomp.Arenas
             {
                 try
                 {
-                    saved = JsonSerializer.Deserialize<FileData>(File.ReadAllText(_path));
+                    saved = JsonSerializer.Deserialize(File.ReadAllText(_path), MphRecomp.Config.StartJson.Default.Placement);
                 }
                 catch (Exception ex)
                 {
                     LastError = "couldn't read " + _path + ": " + ex.Message;
                 }
             }
+            PlayerEntity.HostMaxHeight = saved?.MaxHeight; // (the solo run plays with it)
             // the arena's own crates up at once, so all of them can be seen and judged
             foreach (EchoesCrateEntity c in ArenaCrates()) c.UpNow();
             // the arena's own spawns (the room's, or the baked file's) marked like the ones placed here (owner 2026-10-31)
@@ -355,6 +361,7 @@ namespace MphRecomp.Arenas
                 _data.NoBots = saved.NoBots;
                 _data.BotStands = saved.BotStands;
                 _data.BotCeiling = saved.BotCeiling;
+                _data.MaxHeight = saved.MaxHeight;
                 foreach (JumpPadEntity e in ArenaPads()) e.HostHeavyCarry = ArenaHeavy(_data, e.Position);
                 foreach (RemovedItem r in saved.RemovedItems)
                 {
@@ -389,12 +396,21 @@ namespace MphRecomp.Arenas
         static Vector3 V(float[] v) => v is { Length: 3 } ? new Vector3(v[0], v[1], v[2]) : Vector3.Zero;
         static float[] A(Vector3 v) => new[] { MathF.Round(v.X, 3), MathF.Round(v.Y, 3), MathF.Round(v.Z, 3) };
 
-        IEnumerable<EchoesCrateEntity> ArenaCrates()
+        static bool Has<E, S>(List<(E Entity, S Spot)> placed, E e) where E : class
+        {
+            for (int i = 0; i < placed.Count; i++)
+            {
+                if (ReferenceEquals(placed[i].Entity, e)) return true;
+            }
+            return false;
+        }
+
+        List<EchoesCrateEntity> ArenaCrates()
         {
             var list = new List<EchoesCrateEntity>();
             foreach (EnemyInstanceEntity e in _scene.GetEnemyInstanceEntities())
             {
-                if (e is EchoesCrateEntity c && !_crates.Any(p => p.Entity == c)) list.Add(c);
+                if (e is EchoesCrateEntity c && !Has(_crates, c)) list.Add(c);
             }
             return list;
         }
@@ -405,17 +421,17 @@ namespace MphRecomp.Arenas
             var list = new List<PlayerSpawnEntity>();
             foreach (PlayerSpawnEntity e in _scene.GetPlayerSpawnEntities())
             {
-                if (!_spawns.Any(p => p.Entity == e)) list.Add(e);
+                if (!Has(_spawns, e)) list.Add(e);
             }
             return list;
         }
 
-        IEnumerable<ItemSpawnEntity> ArenaItems()
+        List<ItemSpawnEntity> ArenaItems()
         {
             var list = new List<ItemSpawnEntity>();
             foreach (ItemSpawnEntity e in _scene.GetItemSpawnEntities())
             {
-                if (!_items.Any(p => p.Entity == e)) list.Add(e);
+                if (!Has(_items, e)) list.Add(e);
             }
             return list;
         }
@@ -480,6 +496,26 @@ namespace MphRecomp.Arenas
             (_data.Walls ??= new()).Add(spot);
             return e;
         }
+
+        // the room's max height (null: none), live in this run at once
+        public float? MaxHeight => _data.MaxHeight;
+
+        public void SetMaxHeight(float? y)
+        {
+            _data.MaxHeight = y is float v ? MathF.Round(v, 2) : null;
+            PlayerEntity.HostMaxHeight = _data.MaxHeight;
+        }
+
+        // where an aim meets the room, whatever it hits (a wall, a floor, a ceiling; not the invisible walls), or null
+        public Vector3? AimHit(Vector3 eye, Vector3 dir)
+        {
+            if (dir.LengthSquared < 1e-6f) return null;
+            CollisionResult res = default;
+            return CollisionDetection.CheckBetweenPoints(eye, eye + dir.Normalized() * AimReach, TestFlags.Beams, _scene, ref res) ? res.Position : null;
+        }
+
+        // the placed jump pads that land a player with their head over the max height
+        public int PadsOverMaxHeight(float body) => _data.MaxHeight is float m ? _pads.Count(p => p.Spot.Target[1] + body > m) : 0;
 
         // the wall nearest to p (along the floor, from its line between the marks), within reach
         public Target? NearestWall(Vector3 p)
@@ -866,20 +902,22 @@ namespace MphRecomp.Arenas
         public Target? Nearest(Vector3 p)
         {
             Target? best = null;
-            void Consider(EntityBase e, string label)
+            // (the label only for one that's nearer: asked twice a second for the status line)
+            bool Nearer(EntityBase e, out float d)
             {
-                float d = (e.Position - p).Length;
-                if (d <= DeleteReach && (best == null || d < best.Value.Distance)) best = new Target(e, label, d);
+                d = (e.Position - p).Length;
+                return d <= DeleteReach && (best == null || d < best.Value.Distance);
             }
-            foreach ((ItemSpawnEntity e, _) in _items) Consider(e, "your " + Label(e.Data.ItemType));
-            foreach ((EchoesCrateEntity e, _) in _crates) Consider(e, "your " + CrateLabel(e));
+            float near;
+            foreach ((ItemSpawnEntity e, _) in _items) if (Nearer(e, out near)) best = new Target(e, "your " + Label(e.Data.ItemType), near);
+            foreach ((EchoesCrateEntity e, _) in _crates) if (Nearer(e, out near)) best = new Target(e, "your " + CrateLabel(e), near);
             foreach ((PlacedPropEntity e, PropSpotData spot) in _props)
             {
                 float d = (e.Center - p).Length;
                 if (d <= DeleteReach && (best == null || d < best.Value.Distance)) best = new Target(e, "your " + spot.Name.ToLowerInvariant(), d);
             }
-            foreach (ItemSpawnEntity e in ArenaItems()) Consider(e, "arena's " + Label(e.Data.ItemType));
-            foreach (EchoesCrateEntity e in ArenaCrates()) Consider(e, "arena's " + CrateLabel(e));
+            foreach (ItemSpawnEntity e in ArenaItems()) if (Nearer(e, out near)) best = new Target(e, "arena's " + Label(e.Data.ItemType), near);
+            foreach (EchoesCrateEntity e in ArenaCrates()) if (Nearer(e, out near)) best = new Target(e, "arena's " + CrateLabel(e), near);
             return best;
         }
 

@@ -64,7 +64,6 @@ namespace SecondHunt.Server
             lock (_lock)
             {
                 using var tx = _db.BeginTransaction();
-                var before = lines.ToDictionary(l => l.Code, l => (int)Stat(l.Code, StatTotal, HubCategory.RankPoints));
                 foreach (StatsLine l in lines)
                 {
                     bool won = l.Place == 0;
@@ -109,14 +108,8 @@ namespace SecondHunt.Server
                     {
                         Set(HubCategory.WinRate, rate);
                     }
-                    // (0.13.1: a player whose rank the server keeps from their devices' changes isn't recounted here: their
-                    // device counted this match by the same rule and reports it, StoreRank.cs)
-                    if (!HasRankOwn(l.Code))
-                    {
-                        int stars = HubRules.After(before[l.Code], l.Place, l.Team, teams,
-                            lines.Where(o => o.Code != l.Code).Select(o => (before[o.Code], o.Place, o.Team)));
-                        Set(HubCategory.RankPoints, stars);
-                    }
+                    // (the stars are the hub's rank copy since 0.13.6: StoreRank.AddMatchRank moves them, from served matches
+                    // and results every human signed only; a match reported by its host alone counts here but not for rank)
                     Set(HubCategory.Points, HubRules.Overall(games, wins, Stat(l.Code, StatTotal, Kills),
                         Stat(l.Code, StatTotal, HubCategory.Headshots), rate));
                     Add(ContentKeys.Hunter, s.Hunter, 1);

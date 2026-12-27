@@ -203,6 +203,23 @@ namespace MphRead
             Vector3 moved = Flat(seat.Position - p0);
             Console.WriteLine($"    remote seat: alt form {seat.IsAltForm}, moved {moved.Length:0.000} ({Vector3.Dot(moved, aim):0.000} along)");
             Check("remote seat: its stylus rolls its ball forward", seat.IsAltForm && moved.Length > 0.05f && Vector3.Dot(moved, aim) > 0.8f * moved.Length);
+            // (12-25: its double tap reaches the guests as a jump press, a few snapshots long, so their copies jump too)
+            Step(none with { Buttons = CampaignButtons.Morph });
+            for (int f = 0; f < 150; f++) Step(none);
+            int heard = 0, presses = 0;
+            bool was = false;
+            float y0 = seat.Position.Y, top = y0;
+            for (int f = 0; f < 60; f++)
+            {
+                Step(none with { Touching = f < 3 || f >= 10 && f < 13 });
+                top = MathF.Max(top, seat.Position.Y);
+                bool jump = (host.CaptureSnapshot().Seats[1].Controls & NetControls.Jump) != 0;
+                if (jump) heard++;
+                if (jump && !was) presses++;
+                was = jump;
+            }
+            Console.WriteLine($"    remote seat double tap: rose {top - y0:0.00}, jump in {heard} snapshots, {presses} press(es)");
+            Check("remote seat: its double tap jumps and the snapshots say so once", top > y0 + 0.3f && heard == 6 && presses == 1);
         }
 
         // owner 2026-10-26: the Imperialist's touch speed (Input/ZoomAim.cs) and the stylus's up/down speed (StylusAim.PitchScale).

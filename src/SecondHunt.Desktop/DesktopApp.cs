@@ -37,7 +37,7 @@ internal sealed class DesktopApp : IDisposable
     public bool Background => _options.Background; // a test run: never takes focus or the mouse
     FrontendRenderer? _front;
     CampaignRenderer? _game;
-    readonly TextOverlay _status = new(TextOverlay.Kind.Status), _panel = new(TextOverlay.Kind.Panel), _note = new(TextOverlay.Kind.Status);
+    readonly TextOverlay _status = new(TextOverlay.Kind.Status), _panel = new(TextOverlay.Kind.Panel), _note = new(TextOverlay.Kind.Status), _fps = new(TextOverlay.Kind.Status);
     // the centred panel's line under a click (DesktopInput: the ship's save prompt / game over rows)
     public (string Text, int Line)? PanelLineAt(float x, float y) => _panel.LineAt(x, y);
     double _noteUntil;
@@ -57,7 +57,7 @@ internal sealed class DesktopApp : IDisposable
     {
         _options = options;
         WindowIcon? icon = DesktopPlatform.WindowIcon();
-        _gl = new GlWindow(BuildFlags.AppName, icon);
+        _gl = new GlWindow(BuildFlags.AppName, icon, options.Background);
         DesktopCrashLog.Gpu = _gl.Renderer;
         _input = new DesktopInput(this, _gl.Window);
         if (options.Script != null) _input.SetScript(options.Script);
@@ -66,11 +66,18 @@ internal sealed class DesktopApp : IDisposable
         w.FileDrop += e =>
         {
             if (Top?.Screen is RomSetupScreen setup && e.FileNames.Length > 0) setup.Dropped(e.FileNames[0]);
+            else if (e.FileNames.Length > 0) DroppedReplays(e.FileNames);
         };
         w.Closing += _ => Log.Info("MPHDesktop", "window closing");
         // a test run (--shot, --quit-after, --script) keeps the plain window: restoring a saved maximized or fullscreen
         // window shows and activates it, which took the owner's focus and, in a match, the mouse (owner 2026-10-24)
+        WindowPrefs.KeepFile = options.Background;
         if (!options.Background) WindowPrefs.Apply(w);
+        // SETTINGS > VISUALS > GRAPHICS, SCREEN MODE and WINDOW SIZE (owner 2026-12-24): the window changes between two frames (Defer)
+        MphRecomp.Frontend.RecompMenus.ScreenFull = () => WindowPrefs.Full;
+        MphRecomp.Frontend.RecompMenus.ScreenSetFull = on => WindowPrefs.SetFull(w, on, Defer);
+        MphRecomp.Frontend.RecompMenus.WindowSizeName = () => WindowPrefs.SizeName(w);
+        MphRecomp.Frontend.RecompMenus.WindowSizeStep = step => WindowPrefs.StepSize(w, step, Defer);
         if (!RomSetup.IsExtracted(DesktopPaths.Game))
         {
             var setup = new RomSetupScreen(DesktopPaths.Game, () => Defer(() => { Pop(); OpenFrontend(0); }));
@@ -206,9 +213,25 @@ internal sealed class DesktopApp : IDisposable
             w.IsVisible = true;
             w.Focus();
         }
+#if MPH_LINUX
+        // a logout or kill (SIGTERM, SIGHUP, Ctrl+C) closes the window like its X does. .NET's own way ends the process under
+        // the running loop, which crashed in native code after the save (2026-12-26). A second one ends it at once
+        bool asked = false;
+        void Ask(System.Runtime.InteropServices.PosixSignalContext c)
+        {
+            c.Cancel = !Volatile.Read(ref asked);
+            Volatile.Write(ref asked, true);
+        }
+        using var term = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, Ask);
+        using var hup = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGHUP, Ask);
+        using var interrupt = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGINT, Ask);
+#endif
         long lastSwap = Stopwatch.GetTimestamp();
         while (!w.IsExiting)
         {
+#if MPH_LINUX
+            if (Volatile.Read(ref asked)) w.Close();
+#endif
             CheckFrameRate();
             Interlocked.Exchange(ref _loopStamp, Stopwatch.GetTimestamp());
             Step = "limiter";
@@ -290,6 +313,7 @@ internal sealed class DesktopApp : IDisposable
                     : Path.ChangeExtension(_options.ShotPath, null) + $"_{_frames}.png");
             }
             if (_options.QuitAfterFrames > 0 && _frames >= _options.QuitAfterFrames) w.Close();
+            if (_options.CrashTest && _frames == 120) CrashTestNow();
         }
         while (_stack.Count > 0) Pop();
     }
@@ -311,6 +335,7 @@ internal sealed class DesktopApp : IDisposable
             top.Width = width;
             top.Height = height;
             top.Screen.OnSurfaceChanged(width, height);
+            FpsCounter.Restart(); // (a load isn't a frame)
         }
         top.Screen.OnDrawFrame();
         // --drawrepeat N (measurements): the frame drawn N times before the swap, the extra ones with no game step behind
@@ -319,10 +344,14 @@ internal sealed class DesktopApp : IDisposable
         for (int i = 1; i < _options.DrawRepeat; i++) top.Screen.OnDrawFrame();
         // this host's text over the game: the status line (top left) and the centred panel (game over, match results);
         // the menus' own status (a load failure) the same way
+        FpsCounter.Frame(top.Screen);
+        FpsCounter.Look fps = FpsCounter.State;
+        _fps.Set(fps.Text);
         float s = Math.Max(0.6f, Math.Min(width / 1280f, height / 720f));
         if (top.Screen == _game || top.Screen == _front)
         {
-            _status.Draw(top.Overlay!, 0, 0, width, height, s, center: false);
+            // (the status line starts under FPS COUNTER at the top left)
+            _status.Draw(top.Overlay!, 0, fps is { Fps: >= 0, Right: false, Bottom: false } ? _fps.CornerHeight : 0, width, height, s, center: false);
             _panel.Draw(top.Overlay!, 0, 0, width, height, s, center: true);
         }
         if (_mapMaker != null && top.Screen == _mapMaker.Screen)
@@ -335,7 +364,45 @@ internal sealed class DesktopApp : IDisposable
             // the map maker's long status lines wrap clear of its paint swatch (112 px in from the bottom right corner)
             _note.Draw(top.Overlay!, 0, height - 60 * s, width, height, s, center: false, maxWidth: _mapMaker != null && top.Screen == _mapMaker.Screen ? width - 124 : width);
         }
+        // FPS COUNTER over everything; at the bottom left it sits on top of a note
+        _fps.DrawCorner(top.Overlay!, width, height, s, fps.Right, fps.Bottom, fps.Box,
+            fps.Bottom && !fps.Right && _clock.Elapsed.TotalSeconds < _noteUntil ? height - _note.Top : 0);
         _input.AfterFrame();
+    }
+
+    // replay files dropped on the window (past the ROM setup): kept with the shared replays (REPLAYS > SHARED WITH ME, never
+    // pushed out by the last ten) after the same checks as Android's open-with / share-to (ReplaySharing.cs ReplayImportActivity),
+    // or refused with the reason. Before this, a PC player's only way in was copying the file into replays/ by hand, where it
+    // counted as their own (the sender's seat shown as "you") and was pruned with their own (owner 2026-12-11 "Yes, build it").
+    public void DroppedReplays(string[] files)
+    {
+        int added = 0;
+        string? refused = null;
+        foreach (string file in files)
+        {
+            if (!string.Equals(Path.GetExtension(file), MphRecomp.Replay.ReplayLibrary.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                refused ??= Path.GetFileName(file) + " isn't a replay (.mphreplay)";
+                continue;
+            }
+            try
+            {
+                using FileStream stream = File.OpenRead(file);
+                string saved = MphRecomp.Replay.ReplayShare.Import(DesktopPaths.Root, stream);
+                Log.Info("MPHReplay", $"imported {file} as {Path.GetFileName(saved)}");
+                added++;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Log.Warn("MPHReplay", $"import of {file} refused: {ex.Message}");
+                refused ??= Path.GetFileName(file) + ": " + ex.Message;
+            }
+        }
+        if (added > 0) _front?.Post(s => s.Recomp.ReplayAdded());
+        string text = added == 0 ? "Not imported: " + refused
+            : (added == 1 ? "Replay" : $"{added} replays") + " added to MULTIPLAYER > REPLAYS > SHARED WITH ME."
+              + (refused != null ? "  Not imported: " + refused : "");
+        Note(text, 6);
     }
 
     // a line at the bottom for a few seconds (Android's toasts)
@@ -365,6 +432,7 @@ internal sealed class DesktopApp : IDisposable
             _status.Forget(top.Overlay);
             _panel.Forget(top.Overlay);
             _note.Forget(top.Overlay);
+            _fps.Forget(top.Overlay);
             _mapMaker?.View.Forget(top.Overlay);
         }
         _gl.DeleteContext(top.Context); // frees everything the screen made in GL
@@ -463,13 +531,7 @@ internal sealed class DesktopApp : IDisposable
             // the file's hunter (a new file can play as another once the campaign has been beaten: FileSelect.CreateFile)
             if (saved && new MphRecomp.Campaign.CampaignSaves(DesktopPaths.Saves).TryLoad(slot, out var file, out _))
             {
-                if (file!.Hunter != MphRead.Hunter.Samus)
-                {
-                    args["hunter"] = file.Hunter.ToString();
-                    if (file.Character != null) args["character"] = file.Character; // (the Trooper on Weavel)
-                    if (file.Skin != null) args["skin"] = file.Skin;
-                }
-                if (file.Colour > 0) args["colour"] = file.Colour.ToString(System.Globalization.CultureInfo.InvariantCulture); // (its colour)
+                foreach (var (key, value) in file!.LaunchArgs()) args[key] = value;
             }
             Log.Info("MPHFrontend", $"StartAdventure -> campaign slot {slot} ({(saved ? "save" : "new")})");
             StartGame(args);
@@ -559,10 +621,11 @@ internal sealed class DesktopApp : IDisposable
     {
         if (DesktopCrashLog.LatestPath() == null)
         {
-            Note("No crash reports. Nothing has crashed.");
+            Note("No crash reports. SHARE LOG saves the last run's log too.");
             return;
         }
         DesktopCrashLog.Open();
+        try { DesktopCrashLog.MarkSeen(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // (offered: the menu won't ask)
     }
 
     // ---- the game ----
@@ -572,7 +635,7 @@ internal sealed class DesktopApp : IDisposable
     {
         while (_stack.Count > 0) Pop();
         // a match from the lobby's START was built during its lead-in (MatchPrebuild.cs); anything else is made here
-        CampaignRenderer game = MatchPrebuild.Take(args.TryGetValue(MatchSetupText.ArgName, out string? setup) ? setup : null)
+        CampaignRenderer game = MatchPrebuild.Take(args.GetValueOrDefault(MatchSetupText.ArgName), args.GetValueOrDefault("net"))
             ?? CampaignRenderer.Create(DesktopPaths.Game, DesktopPaths.Root, new LaunchArgs(args));
         game.StatusSink = s => _status.Set(s);
         game.ShipSink = s => _panel.Set(s);
@@ -600,6 +663,26 @@ internal sealed class DesktopApp : IDisposable
         _panel.Set("");
         Push(game);
     }
+
+    // dev builds' --crashtest 1 (12-10): the process dies in native code at frame 120, inside a breadcrumb step, with no C#
+    // report, as a GPU driver crash does, to check the next start's report (DesktopCrashLog.StartExitCheck). Windows' crash
+    // box is turned off for this process first (SetErrorMode), so a background test run shows nothing
+    static void CrashTestNow()
+    {
+        Log.Warn("MPHCrash", "--crashtest: a native crash now (dev test)");
+        using (MphRecomp.Diagnostics.CrashCrumb.Step("dev crash test (--crashtest): a call to address 1"))
+        {
+#if !MPH_LINUX
+            SetErrorMode(0x8003); // SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
+#endif
+            unsafe { ((delegate* unmanaged<void>)1)(); }
+        }
+    }
+
+#if !MPH_LINUX
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+#endif
 
     // the game's quit (pause menu QUIT, the end of a match, game over QUIT): back to the main menu, opened fresh
     void ExitGame()
@@ -766,6 +849,7 @@ internal sealed class AppOptions
     public int? FpsCap; // --fpscap display|unlimited|N: the frame rate setting for this run (measurements)
     public int DrawRepeat = 1; // --drawrepeat N: each frame drawn N times (measurements)
     public bool Background;
+    public bool CrashTest; // --crashtest 1 (dev builds): a native crash at frame 120 (DesktopApp.CrashTestNow)
     public bool Sound = true; // --sound 0|1; a background test run is silent unless --sound 1 (owner 2026-11-06)
 
     public static AppOptions Parse(string[] args)
@@ -788,6 +872,7 @@ internal sealed class AppOptions
             case "background": background = value != "0"; break;
             case "sound": sound = value != "0"; break;
             case "drawrepeat": int.TryParse(value, out o.DrawRepeat); break;
+            case "crashtest": o.CrashTest = !BuildFlags.Public && value != "0"; break;
             case "fpscap": o.FpsCap = value switch { "display" => 0, "unlimited" => -1, _ => int.TryParse(value, out int f) ? f : null }; break;
             default: launch[key] = value; break;
             }

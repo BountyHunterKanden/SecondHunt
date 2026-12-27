@@ -59,7 +59,7 @@ namespace SecondHunt.Server
             CreateStatsTables(); // (0.10.0: the Gaming Hub, StoreStats.cs)
             CreateCloudTables(); // (0.11.0: CLOUD SAVE, StoreCloud.cs)
             CreateMapTables(); // (0.13.0: the map list, StoreMaps.cs)
-            CreateRankTables(); // (0.13.0: the rank owned by the server, StoreRank.cs; after the stats tables)
+            CreateRankTables(); // (0.13.6: the hub's rank copy, StoreRank.cs)
             int merged = SeparateFriendsAndRivals();
             if (merged > 0)
             {
@@ -128,7 +128,8 @@ namespace SecondHunt.Server
         }
 
         // log in: the player for this key, made now on the first connect (the friend code comes from the key)
-        public Player Login(byte[] key, string name)
+        // rename: false = a side connection (cloud save, map list): the name it sends (that device's licence) isn't a rename
+        public Player Login(byte[] key, string name, bool rename = true)
         {
             lock (_lock)
             {
@@ -136,7 +137,7 @@ namespace SecondHunt.Server
                 if (found.Count > 0)
                 {
                     Exec("UPDATE players SET seen = $n WHERE code = $c", ("$n", Now), ("$c", found[0].Code));
-                    return name == found[0].Name ? found[0] : SetNameLocked(found[0], name);
+                    return !rename || name == found[0].Name ? found[0] : SetNameLocked(found[0], name);
                 }
                 string code = FriendCodes.FromKey(key);
                 if (Players($"SELECT {PlayerColumns} FROM players WHERE code = $c", ("$c", code)).Count > 0)
@@ -659,10 +660,13 @@ namespace SecondHunt.Server
                 Exec("DELETE FROM records WHERE a = $c OR b = $c", ("$c", code));
                 Exec("DELETE FROM stats WHERE code = $c", ("$c", code)); // (the Gaming Hub: boards, shares, STATS)
                 Exec("DELETE FROM profiles WHERE code = $c", ("$c", code)); // (CLOUD SAVE: the sealed copy goes with the profile)
-                Exec("DELETE FROM rank_own WHERE code = $c", ("$c", code)); // (0.13.1: StoreRank.cs)
-                Exec("DELETE FROM rank_taken WHERE code = $c", ("$c", code));
                 Exec("DELETE FROM maps WHERE uploader = $c", ("$c", code)); // (0.13.0 map list: off the list; HubMaps.PurgeMaps deletes the files; map_takedowns stay, like bans)
                 Exec("DELETE FROM map_uploads WHERE uploader = $c", ("$c", code));
+                Exec("DELETE FROM rank_own WHERE code = $c", ("$c", code)); // (0.13.6: the hub's rank copy, StoreRank.cs)
+                Exec("DELETE FROM rank_start WHERE code = $c", ("$c", code));
+                Exec("DELETE FROM rank_taken WHERE code = $c", ("$c", code));
+                Exec("DELETE FROM rank_result WHERE code = $c", ("$c", code));
+                Exec("DELETE FROM rank_pairs WHERE a = $c OR b = $c", ("$c", code));
                 Exec("DELETE FROM players WHERE code = $c", ("$c", code));
             }
         }

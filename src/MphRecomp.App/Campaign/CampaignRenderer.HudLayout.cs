@@ -39,6 +39,31 @@ internal sealed partial class CampaignRenderer
         _hudLayoutLoaded = true;
     }
 
+    // the layout from the settings, once
+    void HudLayoutRead()
+    {
+        if (_hudLayoutLoaded) return;
+        _hudLayoutLoaded = true;
+        try
+        {
+            _hudLayout.Load(RecompSettings.Load(SettingsPath));
+            if (DevHudStyle != null) _hudLayout.DevStyleAll(DevHudStyle);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("MPHHud", "layout: " + ex.Message);
+        }
+    }
+
+    // the layout, read from the settings the first time, and whose HUD profile it shows now
+    void HudLayoutLoad()
+    {
+        HudLayoutRead();
+        HudLayout layout = _hudLayout;
+        layout.HunterIndex = (int)(PlayerEntity.HudOwner?.Hunter ?? _host?.Player?.Hunter ?? Hunter.Samus);
+        layout.SetHunter(HudKeyNow()); // whose HUD profile (P4: per hunter, CampaignRenderer.HudStyle.cs)
+    }
+
     // DrawHud's start, its HUD program bound: this frame's element transforms (false: nothing to change, draw as recorded)
     bool HudLayoutPrepare(Scene scene)
     {
@@ -52,22 +77,8 @@ internal sealed partial class CampaignRenderer
         }
         HudLayout layout = _hudLayout;
         if (PauseMenu != null) PauseMenu.HudHost ??= layout;
-        if (!_hudLayoutLoaded)
-        {
-            _hudLayoutLoaded = true;
-            try
-            {
-                layout.Load(RecompSettings.Load(SettingsPath));
-                if (DevHudStyle != null) layout.DevStyleAll(DevHudStyle);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("MPHHud", "layout: " + ex.Message);
-            }
-        }
+        HudLayoutLoad();
         Hunter? hunter = _host?.Player?.Hunter;
-        layout.HunterIndex = (int)(PlayerEntity.HudOwner?.Hunter ?? hunter ?? Hunter.Samus);
-        layout.SetHunter(HudKeyNow()); // whose HUD profile (P4: per hunter, CampaignRenderer.HudStyle.cs)
         // the TIMER part: the clock in play (the game's shows only over the held scoreboard; the next step's HUD records it,
         // PlayerHud HostMatchTimeAlways). It ships hidden, HudLayout.ShipsHidden: SHOW turns it on in any style; the editor shows it faintly while hidden)
         PlayerEntity.HostMatchTimeAlways = !layout.IsHidden("timer") || layout.Editing;
@@ -79,11 +90,14 @@ internal sealed partial class CampaignRenderer
             layout.Order.Remove("missiles");
             _hudMphHomes.Remove("missiles");
         }
-        if (layout.Width != _width || layout.Height != _height || hunter != _hudHomeHunter || PlayerEntity.HostPrimeHud != _hudHomePrime)
+        if (layout.Width != _width || layout.Height != _height || hunter != _hudHomeHunter || PlayerEntity.HostPrimeHud != _hudHomePrime
+            || layout.AltShown != scene.HostHudAltShown)
         {
             layout.Homes.Clear();
             layout.Order.Clear();
             _hudMphHomes.Clear();
+            layout.SpotHomes.Clear();
+            layout.AltShown = scene.HostHudAltShown;
             layout.Width = _width;
             layout.Height = _height;
             _hudHomeHunter = hunter;
@@ -146,6 +160,7 @@ internal sealed partial class CampaignRenderer
         HudStyleArrays(elements);
         bool any = layout.Editing;
         bool styleRead = false;
+        layout.MphHomes = _hudMphHomes;
         for (int e = 0; e < elements; e++)
         {
             string id = _hudFrameIds[e];
@@ -159,16 +174,28 @@ internal sealed partial class CampaignRenderer
             _hudElHy[e] = _hudElTy[e] = 0;
             if (raw.Right < raw.Left) continue; // (no items in its ranges)
             layout.Live.Add(id);
-            if (_hudMphHomes.TryGetValue(id, out HudLayout.Box mph))
+            HudLayout.Box mph, at = raw;
+            if (HudLayout.Slides(id))
             {
-                mph.Left = MathF.Min(mph.Left, raw.Left);
-                mph.Top = MathF.Min(mph.Top, raw.Top);
-                mph.Right = MathF.Max(mph.Right, raw.Right);
-                mph.Bottom = MathF.Max(mph.Bottom, raw.Bottom);
+                // measured at rest, wherever its slide has it now (the slide's whole height was its box before 12-26)
+                float up = (PlayerEntity.HudOwner?.HostAltPartsSlide ?? 0) * h / 192f;
+                at.Top -= up;
+                at.Bottom -= up;
+            }
+            if (id == "messages")
+            {
+                mph = HudMessagesHome();
+            }
+            else if (_hudMphHomes.TryGetValue(id, out mph))
+            {
+                mph.Left = MathF.Min(mph.Left, at.Left);
+                mph.Top = MathF.Min(mph.Top, at.Top);
+                mph.Right = MathF.Max(mph.Right, at.Right);
+                mph.Bottom = MathF.Max(mph.Bottom, at.Bottom);
             }
             else
             {
-                mph = raw;
+                mph = at;
             }
             _hudMphHomes[id] = mph;
             if (!layout.Order.Contains(id)) layout.Order.Add(id);
@@ -182,6 +209,16 @@ internal sealed partial class CampaignRenderer
             _hudElScale[e] = itemScale;
             _hudElArt[e] = art;
             if (art || itemScale != 1 || _hudElSkipItem[e] >= 0) any = true;
+        }
+        // the player's edits, every part's place known (half of an old pair is placed by both, HudLayout.Centre)
+        for (int e = 0; e < elements; e++)
+        {
+            string id = _hudFrameIds[e];
+            HudLayout.Box raw = _hudFrameBoxes[e];
+            if (raw.Right < raw.Left) continue;
+            HudLayout.Box home = layout.Homes[id];
+            float itemScale = _hudElScale[e];
+            bool art = _hudElArt[e];
             float editScale = 1;
             if (HudLayout.ShipsHidden(id) && layout.IsHidden(id))
             {
@@ -206,6 +243,14 @@ internal sealed partial class CampaignRenderer
                     _hudElHy[e] = _hudElTy[e] = raw.CentreY;
                 }
             }
+            if (id == "messages" && !art && (_hudElTx[e] != _hudElHx[e] || _hudElTy[e] != _hudElHy[e] || _hudElScale[e] != 1))
+            {
+                // the messages showing now stay on the screen: the game's other lines sit up to 100 DS pixels under the kill
+                // line the part is placed by (the respawn prompt, 162), past the bottom edge once the part is moved down
+                float s = _hudElScale[e];
+                _hudElTx[e] += HudKeepIn(_hudElTx[e] + (raw.Left - _hudElHx[e]) * s, _hudElTx[e] + (raw.Right - _hudElHx[e]) * s, w);
+                _hudElTy[e] += HudKeepIn(_hudElTy[e] + (raw.Top - _hudElHy[e]) * s, _hudElTy[e] + (raw.Bottom - _hudElHy[e]) * s, h);
+            }
             if (art)
             {
                 // drawn after the HUD's items (HudStyleEmit), where the editor shows the part
@@ -228,22 +273,31 @@ internal sealed partial class CampaignRenderer
             {
                 if (layout.Homes.ContainsKey(id)) continue;
                 if (id == "missiles" && !layout.MissilesSplit) continue;
-                if (HudStyleSpot(id, out HudLayout.Box styled))
+                float bw = sw * uy, bh = sh * uy, x = sx * ux, y = sy * uy;
+                float left = align == 0 ? x : align == 1 ? x - bw : x - bw / 2;
+                var spot = new HudLayout.Box { Left = left, Top = y, Right = left + bw, Bottom = y + bh };
+                layout.SpotHomes[id] = spot;
+                if (HudStyleSpot(id, spot, out HudLayout.Box styled))
                 {
                     layout.Homes[id] = styled;
                     if (!layout.Order.Contains(id)) layout.Order.Add(id);
                     continue;
                 }
-                float bw = sw * uy, bh = sh * uy, x = sx * ux, y = sy * uy;
-                float left = align == 0 ? x : align == 1 ? x - bw : x - bw / 2;
-                layout.Homes[id] = new HudLayout.Box { Left = left, Top = y, Right = left + bw, Bottom = y + bh };
+                if (id == "messages")
+                {
+                    layout.Homes[id] = HudMessagesHome();
+                    if (!layout.Order.Contains(id)) layout.Order.Add(id);
+                    continue;
+                }
+                layout.Homes[id] = spot;
                 if (!layout.Order.Contains(id)) layout.Order.Add(id);
             }
         }
         // the helmet frame and visor tint as editor parts (the whole screen), while the player's helmet shows
         // (PlayerHud.cs Layer1-3: not HUD items, so no transform here; the editor writes their opacity settings)
         PlayerEntity? owner = PlayerEntity.HudOwner;
-        if (owner != null && !owner.IsAltForm && !PlayerEntity.HostNoHelmet && !PlayerEntity.HostOutsideHead && !owner.HostSeated)
+        if (owner != null && !owner.IsAltForm && !PlayerEntity.HostNoHelmet && !PlayerEntity.HostOutsideHead && !owner.HostSeated
+            && !layout.AltShown)
         {
             var screen = new HudLayout.Box { Left = 3, Top = 3, Right = w - 3, Bottom = h - 3 };
             foreach (string id in ScreenParts)
@@ -271,6 +325,19 @@ internal sealed partial class CampaignRenderer
         }
         return any;
     }
+
+    // MESSAGES' home (player report 12-12, owner's go 12-23): the game's kill line, the one the menu editor shows, fixed. It was
+    // the box around every message seen so far, and a match's other lines (the respawn prompts at y 150..170) pulled its
+    // centre down, so a moved part drew the kill line that much higher in a match than in the editor
+    HudLayout.Box HudMessagesHome()
+    {
+        float uy = _height / 192f, half = PlayerEntity.HostMessageHalfWidth * uy;
+        float top = PlayerEntity.HostMessageY * uy, centre = _width / 2f + (PlayerEntity.HostMessageCentreX - 128) * uy;
+        return new HudLayout.Box { Left = centre - half, Right = centre + half, Top = top, Bottom = top + PlayerEntity.HostMessageHeight * uy };
+    }
+
+    // how far a span from..to must move to lie within 0..size (its start first when it's longer)
+    static float HudKeepIn(float from, float to, float size) => from < 0 || to - from > size ? -from : to > size ? size - to : 0;
 
     // one HUD item with its element's edit: false = not drawn (hidden; the editor shows it faintly)
     bool HudLayoutItem(int i, ref float left, ref float right, ref float top, ref float bottom, ref float alpha)

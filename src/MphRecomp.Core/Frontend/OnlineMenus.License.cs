@@ -326,7 +326,7 @@ namespace MphRecomp.Frontend
                     Act(new BlockReq { Code = c.Code, Block = false }, _ => $"{name} is unblocked.");
                     break;
                 }
-                Import.Popup?.Ask($"block {name}?\n\nthey can't find you or send you requests, and they leave your friends and rivals.", yes =>
+                Import.Popup?.Ask($"block {name}?\n\nthey can't find you or send you requests, and they leave your friends.", yes =>
                 {
                     if (yes) Act(new BlockReq { Code = c.Code, Block = true }, _ => $"{name} is blocked.");
                 });
@@ -371,7 +371,7 @@ namespace MphRecomp.Frontend
                 Import.Popup?.Inform($"{name} is your friend.\n\na friend can't be a rival too.");
                 return;
             }
-            if (kind == LinkKind.Friend && Linked(c, LinkKind.Rival) && !IncomingFrom(c, kind) && !Sent(c, kind))
+            if (ShowRivals && kind == LinkKind.Friend && Linked(c, LinkKind.Rival) && !IncomingFrom(c, kind) && !Sent(c, kind))
             {
                 // vanilla: "you have upgraded your rival to a friend" (once both agree, the rival link goes)
                 Import.Popup?.Ask($"ask {name} to be your friend?\n\nonce they say yes, your rival becomes your friend.", yes =>
@@ -646,14 +646,27 @@ namespace MphRecomp.Frontend
         // this device's license, when it changed since the last upload or carries rank changes (as a connection comes in; a
         // failure only logs). changes: a hub that keeps rank (server 0.13.1, docs/PROFILE_SYNC.md Phase 3; non-null even when
         // empty, so the first upload starts its copy), `sent` runs once it took them
-        private static async Task UploadLicense(OnlineClient client, string? license, List<RankChange>? changes = null, Action? sent = null)
+        // changes != null: a hub that keeps this rank (HubKeepsRank): the rank changes go with it and the answer (its numbers,
+        // the changes' verdicts) goes to `verdicts`; sent every time then (the hub's numbers may have moved meanwhile)
+        private static async Task UploadLicense(OnlineClient client, string? license, List<RankChange>? changes = null,
+            Action<LicenseRankMsg>? verdicts = null)
         {
-            if (license == null || changes is not { Count: > 0 } && license == s_licenseSent || s_restoreHold) return;
+            if (license == null || changes == null && license == s_licenseSent || s_restoreHold) return;
             try
             {
-                await client.RequestAsync<OkMsg>(new SetLicenseReq { License = license, RankLedger = changes != null, Rank = changes is { Count: > 0 } ? changes : null });
+                if (changes != null)
+                {
+                    LicenseRankMsg answer = await client.RequestAsync<LicenseRankMsg>(new SetLicenseReq
+                    {
+                        License = license, RankLedger = true, Verdicts = true, Rank = changes.Count > 0 ? changes : null,
+                    });
+                    verdicts?.Invoke(answer);
+                }
+                else
+                {
+                    await client.RequestAsync<OkMsg>(new SetLicenseReq { License = license });
+                }
                 s_licenseSent = license;
-                sent?.Invoke();
             }
             catch (Exception ex) when (ex is OnlineException or System.Net.WebSockets.WebSocketException or OperationCanceledException
                 or ObjectDisposedException or InvalidOperationException)
@@ -710,6 +723,20 @@ namespace MphRecomp.Frontend
                 Release();
                 return;
             }
+            if (mine.NothingEarned)
+            {
+                // (RESTORE started this hunter's license clean here: its online numbers are the only ones there are)
+                mp.TakeOnlineCard(card);
+                // (the card is this hunter's last upload: its name, not the one of the hunter that was on this device)
+                if (mine.StartsClean && !string.IsNullOrWhiteSpace(card.Name) && card.Name != MultiplayerMenu.DefaultNickname)
+                {
+                    mine.Name = card.Name;
+                    mp.LicenseChanged();
+                }
+                Console.WriteLine("online: after restore: the online card's numbers taken (this device's license was new), sent");
+                Release();
+                return;
+            }
             _restoreAsking = true;
             string Of(HunterLicense l) => $"{HubRankTitles[Math.Clamp(l.RankLevel, 0, HubRankTitles.Length - 1)]}, {l.RankPoints} points, {l.OnlineMatches + l.LocalMatches} matches";
             popup.Ask($"this hunter's online license is ahead of this device's.\n\nonline: {Of(card)}\nhere: {Of(mine)}\n\nkeep the online license's numbers here?", yes =>
@@ -727,27 +754,23 @@ namespace MphRecomp.Frontend
             }
         }
 
-        // this device's license now, with its rank changes to a hub that keeps rank (server 0.13.1; an older one keeps none:
-        // this device's own rank has them)
+        // a hub that keeps this player's rank (server 0.13.6, WelcomeMsg.RankOwned): it decides each rank change
+        // (HunterLicense.ServerRank.cs). An older hub, or a profile it keeps off the Gaming Hub: this device's own rank
+        internal static bool HubKeepsRank(OnlineClient client) => client.RankOwned && client.ServerAtLeast(ResultSigning.SinceServer);
+
+        // this device's license now, with its rank changes to a hub that keeps rank (else they are dropped: this device's own
+        // rank has them)
         private void SendLicense(OnlineClient client)
         {
             if (Multiplayer is not MultiplayerMenu mp) return;
             List<RankChange> changes = mp.RankChanges();
-            if (!client.ServerAtLeast(RankChange.SinceServer))
+            if (!HubKeepsRank(client))
             {
                 if (changes.Count > 0) mp.RankSent(changes.Select(x => x.Id));
                 _ = UploadLicense(client, LicenseJson(mp.License));
                 return;
             }
-            _ = UploadLicense(client, LicenseJson(mp.License), changes, changes.Count > 0 ? () => Post(() => mp.RankSent(changes.Select(x => x.Id))) : null);
-        }
-
-        // a fresh login to a server that owns this player's rank: its card's online numbers here (HunterLicense.ServerRank.cs).
-        // A match's returned connection keeps its old welcome card: not then. `sent` = the changes this login's upload carried
-        private void TakeServerRank(OnlineClient client, IReadOnlyCollection<RankChange>? sent)
-        {
-            if (!client.RankOwned || Multiplayer is not MultiplayerMenu mp || ParseLicense(client.Me.License) is not HunterLicense card) return;
-            mp.TakeServerRank(card, sent);
+            _ = UploadLicense(client, LicenseJson(mp.License), changes, a => Post(() => mp.TakeHubRank(a)));
         }
 
         // ---- head to head ----
@@ -794,7 +817,8 @@ namespace MphRecomp.Frontend
             Console.WriteLine($"online: head to head counted against {cards.Count} hunter{(cards.Count == 1 ? "" : "s")}");
         }
 
-        private HeadToHeadStore HeadToHeads => _headToHead ??= HeadToHeadStore.Load(ProfileDir);
+        // (read again when the file changed under it: CLOUD SAVE merges another device's rounds into it, ProfileExtras)
+        private HeadToHeadStore HeadToHeads => _headToHead is { Stale: false } h ? h : _headToHead = HeadToHeadStore.Load(ProfileDir);
 
         // with one online hunter (vanilla's license fields for a friend or rival: the last encounter's result, rounds against,
         // victories against)
@@ -809,11 +833,27 @@ namespace MphRecomp.Frontend
             public const string FileName = "online_head_to_head.json";
             private readonly string? _path;
             private readonly Dictionary<string, HeadToHead> _all;
+            private DateTime _stamp;
+
+            private static DateTime StampOf(string? path)
+            {
+                try
+                {
+                    return path != null && File.Exists(path) ? File.GetLastWriteTimeUtc(path) : default;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return default;
+                }
+            }
+
+            public bool Stale => _path != null && StampOf(_path) != _stamp;
 
             private HeadToHeadStore(string? path, Dictionary<string, HeadToHead> all)
             {
                 _path = path;
                 _all = all;
+                _stamp = StampOf(path);
             }
 
             public static HeadToHeadStore Load(string? dir)
@@ -854,7 +894,9 @@ namespace MphRecomp.Frontend
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                    File.WriteAllText(_path, JsonSerializer.Serialize(_all));
+                    lock (MphRecomp.Profile.ProfilePack.FileGate) File.WriteAllText(_path, JsonSerializer.Serialize(_all)); // (CLOUD SAVE's worker never reads half a file)
+                    _stamp = StampOf(_path);
+                    MphRecomp.Profile.CloudSync.Changed("a head-to-head record saved"); // (CLOUD SAVE: it goes up now)
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {

@@ -42,7 +42,10 @@ namespace MphRead
             }
         }
 
-        internal static string ImportsArg() => Imports() is string dir ? $" --matchhost-args \"--imports {dir}\"" : "";
+        // SECONDHUNT_HOST_IMPORTS=<dir>: the match host plays another import than the joiners (a player who updated the app but not
+        // the arenas: 0.7.0 release sweep 12-25)
+        internal static string ImportsArg() => (Environment.GetEnvironmentVariable("SECONDHUNT_HOST_IMPORTS") is { Length: > 0 } host ? Path.GetFullPath(host)
+            : Imports()) is string dir ? $" --matchhost-args \"--imports {dir}\"" : "";
 
         private static void RunServedHub(Options o, Uri uri, List<(Process, List<string>)> joiners)
         {
@@ -336,7 +339,7 @@ namespace MphRead
                         Console.WriteLine(line);
                     }
                     if (o.Live == false) continue;
-                    // live (instant seek always [67c67ed8]): the match host's stream came in whole, under the saved file's key
+                    // live (instant seek always): the match host's stream came in whole, under the saved file's key
                     lock (outputs[i])
                     {
                         // (a rejoiner's restarted app's, the last)

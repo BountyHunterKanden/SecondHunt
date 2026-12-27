@@ -511,10 +511,24 @@ namespace MphRead
 
         public ColorRgba(uint value, byte alpha = 255)
         {
-            Red = (byte)MathF.Round(((value >> 0) & 0x1F) / 31f * 255f);
-            Green = (byte)MathF.Round(((value >> 5) & 0x1F) / 31f * 255f);
-            Blue = (byte)MathF.Round(((value >> 10) & 0x1F) / 31f * 255f);
+            byte[] five = _fiveBits;
+            Red = five[(value >> 0) & 0x1F];
+            Green = five[(value >> 5) & 0x1F];
+            Blue = five[(value >> 10) & 0x1F];
             Alpha = alpha;
+        }
+
+        // recomp: a 5-bit colour part as 8 bits (a texture's every pixel comes through here)
+        private static readonly byte[] _fiveBits = MakeFiveBits();
+
+        private static byte[] MakeFiveBits()
+        {
+            byte[] table = new byte[32];
+            for (int i = 0; i < table.Length; i++)
+            {
+                table[i] = (byte)MathF.Round(i / 31f * 255f);
+            }
+            return table;
         }
 
         public ColorRgba WithAlpha(byte alpha)
@@ -731,13 +745,9 @@ namespace MphRead
             {
                 throw new ArgumentNullException(nameof(array));
             }
-            string result = new string(array.Select(a => (char)a).ToArray());
-            int index = result.IndexOf('\0');
-            if (index != -1)
-            {
-                return result[..index];
-            }
-            return result;
+            // recomp: the characters up to the first zero, with no arrays or cut string in between
+            int length = Array.IndexOf(array, (byte)0);
+            return System.Text.Encoding.Latin1.GetString(array, 0, length == -1 ? array.Length : length);
         }
 
         public static string MarshalString(this char[] array)
@@ -746,13 +756,8 @@ namespace MphRead
             {
                 throw new ArgumentNullException(nameof(array));
             }
-            string result = new string(array);
-            int index = result.IndexOf('\0');
-            if (index != -1)
-            {
-                return result[..index];
-            }
-            return result;
+            int length = Array.IndexOf(array, '\0');
+            return new string(array, 0, length == -1 ? array.Length : length);
         }
     }
 }

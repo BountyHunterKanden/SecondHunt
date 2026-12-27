@@ -448,8 +448,15 @@ namespace MphRead.Entities
                 node.Animation *= root; // todo?: could do this in the shader
             }
             model.UpdateMatrixStack();
-            UpdateMaterials(inst, Owner.BodyRecolor(inst, Recolor));
-            GetDrawItems(inst, 0);
+            if (HostOwnLook?.Invoke(this) == true)
+            {
+                HostKeepTurretNodes(model); // recomp: the host draws its own turret on these (HostTurretNode)
+            }
+            else
+            {
+                UpdateMaterials(inst, Owner.BodyRecolor(inst, Recolor));
+                GetDrawItems(inst, 0);
+            }
             PaletteOverride = null;
             if (_freezeTimer > 0)
             {
@@ -473,6 +480,20 @@ namespace MphRead.Entities
             }
             string word = Char.IsUpper(message[at]) ? (Char.IsUpper(message[at + 1]) ? "TROOPER" : "Trooper") : "trooper";
             return message[..at] + word + message[(at + 6)..];
+        }
+
+        // recomp: the host's own turret look (the HD trophy Weavel's, App MatchHdTurret.cs): GetDrawInfo still poses the DS
+        // turret's nodes (its aim, rise and fire) and keeps them here (world, node i of WeavelAlt_Turret_lod0, copied: the model is
+        // shared by every turret), but leaves the DS model undrawn; its ice is drawn as before. Null: the DS turret, as MphRead.
+        public static Func<HalfturretEntity, bool>? HostOwnLook { get; set; }
+        private Matrix4[] _hostTurretNodes = Array.Empty<Matrix4>();
+        public int HostTurretNodeCount => _hostTurretNodes.Length;
+        public Matrix4 HostTurretNode(int i) => _hostTurretNodes[i];
+
+        private void HostKeepTurretNodes(Model model)
+        {
+            if (_hostTurretNodes.Length != model.Nodes.Count) _hostTurretNodes = new Matrix4[model.Nodes.Count];
+            for (int i = 0; i < _hostTurretNodes.Length; i++) _hostTurretNodes[i] = model.Nodes[i].Animation;
         }
 
         // recomp: the Trooper's standing body (see HostBodyModel): Weavel's biped as PlayerDraw places it, facing where he

@@ -21,7 +21,7 @@ namespace MphRead
     // switch through the campaign host, logs which Prime animation each MPH state maps to, measures MPH's SamusGun
     // against the Prime gun for placement, and writes a first-person GIF (left: MPH's gun, right: the Prime gun, both
     // flat shaded -- the device renders the real materials) to extract_out/campaign/gun_test.gif.
-    internal static class GunTest
+    internal static partial class GunTest
     {
         // <repo>/brawl_extract/Converted/guns/mp1 (this build's output is <repo>/src/MphRead.Tools/bin/<config>/net9.0)
         private static readonly string DefaultGunDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
@@ -53,6 +53,57 @@ namespace MphRead
             if (args.Length >= 2 && args[1] == "vanilla")
             {
                 Vanilla(args.Length >= 3 ? Enum.Parse<Hunter>(args[2]) : Hunter.Sylux);
+                return;
+            }
+            if (args.Length >= 3 && args[1] == "chargefx") // GunTestSwitch.cs
+            {
+                ChargeFx(args[2]);
+                return;
+            }
+            if (args.Length >= 3 && args[1] == "switchmotion") // GunTestSwitch.cs
+            {
+                SwitchMotion(args[2], args.Length >= 4 ? Enum.Parse<Hunter>(args[3]) : Hunter.Samus);
+                return;
+            }
+            if (args.Length >= 4 && args[1] == "pas3") // GunTestPrime.cs
+            {
+                Pas3(args[2], args[3], args.Length >= 5 ? args[4] : "");
+                return;
+            }
+            if (args.Length >= 5 && args[1] == "pas") // GunTestPrime.cs
+            {
+                Pas(args[2], args[3], Convert.ToUInt32(args[4], 16), args.Length >= 6 ? args[5] : "");
+                return;
+            }
+            if (args.Length >= 4 && args[1] == "look") // GunTestLook.cs
+            {
+                LookSheet(args[2], args[3], args.Length >= 5 ? args[4] : "MP3 PROVING GROUND");
+                return;
+            }
+            if (args.Length >= 2 && args[1] == "roomlight") // GunTestLook.cs
+            {
+                RoomLightNumbers();
+                return;
+            }
+            if (args.Length >= 4 && args[1] == "lookmove") // GunTestLook.cs
+            {
+                LookMove(args[2], args[3], args.Length >= 5 ? args[4] : "MP3 PROVING GROUND");
+                return;
+            }
+            if (args.Length >= 3 && args[1] == "arm") // GunTestLeftArm.cs
+            {
+                Environment.ExitCode = LeftArm(args[2], args.Length >= 4 ? args[3] : "");
+                return;
+            }
+            if (args.Length >= 4 && args[1] == "stale") // GunTestPrime.cs
+            {
+                Environment.ExitCode = Stale(args[2], args[3]);
+                return;
+            }
+            if (args.Length >= 3 && args[1] == "prime") // GunTestPrime.cs
+            {
+                Prime(args[2], args.Length >= 4 ? args[3] : "", args.Length >= 5 ? Enum.Parse<Hunter>(args[4]) : Hunter.Samus,
+                    args.Length >= 6 ? args[5] : "MP3 PROVING GROUND");
                 return;
             }
             if (args.Length >= 3 && args[1] == "clips")
@@ -758,14 +809,23 @@ namespace MphRead
             private int _depthProg;
             private int[]? _matProg;
             public int OwnPrograms, DrawnMaterials;
+            // GUNTEST_LOOK=old: textures, reflection and light as before 2026-12-25 (upside down, camera-fixed, one light)
+            public static readonly bool OldLook = Environment.GetEnvironmentVariable("GUNTEST_LOOK") == "old";
+            // the lights the player stands in (GunRoomLight, as CampaignGun takes them); null: the fixed viewer light
+            public LightInfo? Lights;
+            // the charge's point light, as CampaignGun.ChargeLight / ChargeColour (W 0: none)
+            public Vector4 ChargeLight;
+            public Vector3 ChargeColour;
+            private readonly GunRoomLight _room = new();
 
             public PcGx(HdGun gun, string dir, int w, int h)
             {
+                if (gun.Prime != null) _room.Game = gun.Prime.Game;
                 _gun = gun; _dir = dir; _w = w; _h = h;
-                _win = new NativeWindow(new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false,
+                _win = new NativeWindow(new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, StartFocused = false,
                     APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "guntest" });
                 _win.MakeCurrent();
-                _prog = HdLook.Link(GxShader.Vert, GxShader.Frag);
+                _prog = HdLook.Link(GunPrograms.GunVert, GxShader.Frag);
                 _fbo = GL.GenFramebuffer(); GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
                 int col = GL.GenRenderbuffer(); GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, col);
                 GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Rgba8, w, h);
@@ -776,15 +836,15 @@ namespace MphRead
                 _mats = GxJson.Read(Path.Combine(dir, "gun.gx.json"));
                 // one buffer, every material's vertices back to back (19 floats: GxShader's skinned layout)
                 _start = new int[gun.Materials.Length]; _count = new int[gun.Materials.Length];
-                var all = new List<float>();
-                for (int m = 0; m < gun.Materials.Length; m++)
+                float[] all = gun.DrawVertices();
+                if (OldLook) all = gun.Materials.SelectMany(m => m.Vertices).ToArray();
+                for (int m = 0, at = 0; m < gun.Materials.Length; at += _count[m++])
                 {
-                    _start[m] = all.Count / HdGun.FloatsPerVertex; _count[m] = gun.Materials[m].VertexCount;
-                    all.AddRange(gun.Materials[m].Vertices);
+                    _start[m] = at; _count[m] = gun.Materials[m].VertexCount;
                 }
                 _vao = GL.GenVertexArray(); GL.BindVertexArray(_vao);
                 int vbo = GL.GenBuffer(); GL.BindBuffer(BufferTarget.ArrayBuffer, vbo);
-                GL.BufferData(BufferTarget.ArrayBuffer, all.Count * 4, all.ToArray(), BufferUsageHint.StaticDraw);
+                GL.BufferData(BufferTarget.ArrayBuffer, all.Length * 4, all, BufferUsageHint.StaticDraw);
                 int stride = HdGun.FloatsPerVertex * 4;
                 int[] size = { 3, 3, 2, 3, 4, 4 }, off = { 0, 3, 6, 8, 11, 15 };
                 for (int a = 0; a < 6; a++)
@@ -808,14 +868,14 @@ namespace MphRead
             private void EnsureSpec()
             {
                 if (_matProg != null) return;
-                _depthProg = HdLook.Link(GunPrograms.Vert, GunPrograms.DepthFrag);
-                int interp = HdLook.Link(GunPrograms.Vert, GxShader.Frag);
+                _depthProg = HdLook.Link(GunPrograms.GunVert, GunPrograms.DepthFrag);
+                int interp = HdLook.Link(GunPrograms.GunVert, GxShader.Frag);
                 _matProg = new int[_gun.Materials.Length];
                 for (int m = 0; m < _gun.Materials.Length && m < _mats.Count; m++)
                 {
                     var P = GxShader.Pack(_mats[m]);
                     string? src = P.Blend ? null : GunPrograms.Frag(_gun, m, P);
-                    _matProg[m] = src != null ? HdLook.Link(GunPrograms.Vert, src) : interp;
+                    _matProg[m] = src != null ? HdLook.Link(GunPrograms.GunVert, src) : interp;
                     DrawnMaterials += P.Blend ? 0 : 1;
                     OwnPrograms += src != null ? 1 : 0;
                 }
@@ -832,6 +892,10 @@ namespace MphRead
                 GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
                 GL.Enable(EnableCap.DepthTest);
                 Matrix4 mvp = view * proj;
+                bool room = Lights != null && !OldLook;
+                if (room) _room.Set(Lights!.Value, view);
+                if (room && ChargeLight.W > 0) _room.Charge(ChargeColour);
+                Vector2 worldAt = GunPrograms.WorldAt(model.Row3.Xyz);
                 int cur = 0;
                 int U(string n) => GL.GetUniformLocation(cur, n);
                 void Use(int prog)
@@ -851,6 +915,15 @@ namespace MphRead
                     GL.Uniform3(U("uLightSpecCol"), 4, new[] { 1f, 1f, 1f, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
                     GL.Uniform3(U("uLightSpecK"), 4, new[] { 64f, 0f, -63f, 1, 0, 0, 1, 0, 0, 1, 0, 0 });
                     GL.Uniform1(U("uExposure"), 1f); GL.Uniform1(U("uRawEnvNormal"), 0);
+                    if (room)
+                    {
+                        GL.Uniform3(U("uSceneAmb"), _room.Ambient.X, _room.Ambient.Y, _room.Ambient.Z);
+                        GL.Uniform1(U("uNumLights"), _room.Count);
+                        GL.Uniform3(U("uLightDir"), 4, _room.Dir);
+                        GL.Uniform3(U("uLightCol"), 4, _room.Col);
+                    }
+                    GL.Uniform2(U("uWorldAt"), worldAt.X, worldAt.Y);
+                    GL.Uniform4(U("uGunPt"), ChargeLight.X, ChargeLight.Y, ChargeLight.Z, ChargeLight.W);
                     for (int t = 0; t < 8; t++) GL.Uniform1(U("uTex" + t), t);
                 }
                 GL.BindVertexArray(_vao);
@@ -882,7 +955,13 @@ namespace MphRead
                         if (P.Scrolls) P.TexMtx = GxShader.ScrolledTexMtx(gm, P, seconds);
                         Use(spec ? _matProg![m] : _prog);
                         HdLook.Upload(cur, P);
-                        GL.Uniform4(U("uTint"), tint.X, tint.Y, tint.Z, GunPrograms.TintMode(_gun, m, P));
+                        GL.Uniform1(U("uWorldTc"), OldLook ? 0 : GunPrograms.WorldMask(gm));
+                        float mode = GunPrograms.TintMode(_gun, m, P);
+                        // (CampaignGun.SetMaterial: a gun imported with "look" keeps its lights' own gradient)
+                        bool look = mode == 1 && _mats.Any(x => x.Layers.Any(l => l is { Mips: > 0 }));
+                        Vector3 deep = default;
+                        GL.Uniform4(U("uTint"), look ? GxShader.LightTurnTint(tint, _gun.Prime?.Game ?? "", out deep) : new Vector4(tint, mode));
+                        GL.Uniform3(U("uTintDeep"), deep.X, deep.Y, deep.Z);
                         GL.Uniform1(U("uTintUnit"), _gun.GlowUnit);
                         vm.FillPalette(m, _pal);
                         GL.UniformMatrix4(U("uBones"), _gun.Materials[m].Palette.Length, false, _pal);

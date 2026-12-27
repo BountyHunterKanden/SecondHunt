@@ -42,6 +42,9 @@ namespace MphRecomp.Frontend
         // this player's rules (OnlineMenus, tests)
         public static ExtraRules OwnExtraRules => s_extraRules;
 
+        // the file again (a profile import or a cloud sync wrote it: RecompMenus.ReloadProfileExtras)
+        public static void ReloadExtraRules() => LoadExtraRules(s_extraRulesDir);
+
         private static void LoadExtraRules(string? dir)
         {
             s_extraRulesDir = dir;

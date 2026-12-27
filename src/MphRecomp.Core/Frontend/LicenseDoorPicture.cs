@@ -23,13 +23,19 @@ namespace MphRecomp.Frontend
         private readonly struct Tri
         {
             public readonly float Ax, Ay, Bx, By, Cx, Cy;
+            private readonly float _x0, _x1, _y0, _y1; // its box, a little over
             public readonly (byte R, byte G, byte B) Color;
 
             public Tri((float X, float Y) a, (float X, float Y) b, (float X, float Y) c, (byte, byte, byte) color)
             {
                 (Ax, Ay, Bx, By, Cx, Cy) = (a.X, a.Y, b.X, b.Y, c.X, c.Y);
                 Color = color;
+                (_x0, _x1) = (MathF.Min(a.X, MathF.Min(b.X, c.X)) - 0.01f, MathF.Max(a.X, MathF.Max(b.X, c.X)) + 0.01f);
+                (_y0, _y1) = (MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) - 0.01f, MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) + 0.01f);
             }
+
+            // any of texel (x, y) in its box
+            public bool Near(int x, int y) => x + 1 >= _x0 && x <= _x1 && y + 1 >= _y0 && y <= _y1;
 
             // inside or on an edge (the facets share edges: no sample falls between two of them)
             public bool Contains(float x, float y)
@@ -65,37 +71,34 @@ namespace MphRecomp.Frontend
             Star(tris, CX + 15, CY + 7, 14.5f, Rim, Darker);
             Star(tris, CX, CY - 2, 21.5f, Light, Orange);
             byte[] rgba = new byte[Size * Size * 4];
+            var near = new Tri[tris.Count]; // the facets a texel can hit, front first
             for (int y = 0; y < Size; y++)
             {
                 for (int x = 0; x < Size; x++)
                 {
                     float dx = x + 0.5f - CX, dy = y + 0.5f - CY;
                     if (dx * dx + dy * dy > (RingOuter + 1) * (RingOuter + 1)) continue;
-                    int r = 0, g = 0, b = 0, hits = 0;
+                    int r = 0, g = 0, b = 0, hits = 0, count = 0;
+                    for (int t = tris.Count - 1; t >= 0; t--)
+                    {
+                        if (tris[t].Near(x, y)) near[count++] = tris[t];
+                    }
                     for (int sy = 0; sy < Samples; sy++)
                     {
                         for (int sx = 0; sx < Samples; sx++)
                         {
                             float px = x + (sx + 0.5f) / Samples, py = y + (sy + 0.5f) / Samples;
-                            (byte R, byte G, byte B)? c = null;
-                            for (int t = tris.Count - 1; t >= 0; t--)
-                            {
-                                if (tris[t].Contains(px, py))
-                                {
-                                    c = tris[t].Color;
-                                    break;
-                                }
-                            }
-                            if (c == null)
+                            int t = 0;
+                            while (t < count && !near[t].Contains(px, py)) t++;
+                            (byte R, byte G, byte B) col = Orange;
+                            if (t < count) col = near[t].Color;
+                            else
                             {
                                 float d2 = (px - CX) * (px - CX) + (py - CY) * (py - CY);
-                                if (d2 <= RingOuter * RingOuter && d2 >= RingInner * RingInner) c = Orange;
+                                if (!(d2 <= RingOuter * RingOuter && d2 >= RingInner * RingInner)) continue;
                             }
-                            if (c is (byte, byte, byte) col)
-                            {
-                                r += col.R; g += col.G; b += col.B;
-                                hits++;
-                            }
+                            r += col.R; g += col.G; b += col.B;
+                            hits++;
                         }
                     }
                     if (hits == 0) continue;

@@ -16,16 +16,31 @@ namespace MphRecomp.Online
     public static class CloudSaveRules
     {
         public const int MaxBlob = 40_000; // sealed bytes (a pack is ~10 KB; base64 keeps a put under the 64 KB message)
-        public const int PutGapSeconds = 30;
-        public const int PutsPerDay = 100;
+        // (server 0.13.5) every change goes up when it is made, so the limit only stops a runaway: PutBurst puts may
+        // come close together, then one every PutGapSeconds, PutsPerDay a day. The game paces itself well inside this
+        // (Profile/CloudSync.cs: changes made while a put is on its way go up as one), so a player never meets it.
+        // (0.13.3-0.13.4: a burst of 3, then one every 30 s, 100 a day; before: one every 30 s)
+        public const int PutGapSeconds = 1;
+        public const int PutBurst = 30;
+
+        // the put limit, the same sum on the hub and in the game. mark: the last put's time, moved on by a gap for every
+        // put that came sooner than a gap after the one before (so a burst is paid back before the next one).
+        public static bool PutAllowed(long mark, long now) => now >= mark - (PutBurst - 2) * (long)PutGapSeconds;
+        public static long PutMark(long mark, long now) => Math.Max(now, mark + PutGapSeconds);
+        public static long PutMarkRefused(long now) => now + (PutBurst - 1) * (long)PutGapSeconds; // (too_soon: a full gap from now)
+        public const int PutsPerDay = 5000;
         public const int KeepDays = 365;
-        public const int MinMatches = 1;
+        public const int MinMatches = 1; // (hubs before 0.13.4: no copy before a started online match)
+        // (server 0.13.4) a copy is kept from the start, as any cloud save does. What the match rule guarded (free
+        // identities filling the disk) is a cap instead: this many copies at most for players with no started match;
+        // past it, only then, a new matchless copy is refused with no_matches. A copy that is there always updates.
+        public const int MatchlessCopies = 5000;
         public const string KeyLabel = "SecondHunt profile v1";
         public const byte BlobVersion = 1;
         public const int NonceBytes = 12, TagBytes = 16;
         public const int MinBlob = 1 + NonceBytes + TagBytes;
 
-        public static bool Supported(OnlineClient c) => c.ServerAtLeast(CloudGetReq.SinceServer);
+        public static bool Supported(OnlineClient c) => c.ServerAtLeast(CloudWatchReq.SinceServer); // (the watch: the game keeps one link and is told of changes)
 
         // the server's only check of a blob: the version byte and room for a nonce and a tag
         public static bool LooksSealed(byte[] blob) => blob.Length >= MinBlob && blob.Length <= MaxBlob && blob[0] == BlobVersion;
@@ -103,8 +118,29 @@ namespace MphRecomp.Online
         public long Rev { get; set; }
     }
 
-    // drop this player's copy; the reply is an OkMsg (Done: there was one)
+    // drop this player's copy; the reply is an OkMsg (Done: there was one). (0.13.5) the rev goes up by one, so the
+    // player's other devices can tell "deleted" from "never there" (they turn CLOUD SAVE off and keep their own files)
     public sealed class CloudDeleteReq : OnlineMsg
     {
+    }
+
+    // (server 0.13.5) watch this player's copy: from now on this connection gets a CloudChangedEvent whenever another
+    // connection of the same player puts or deletes. The reply is a CloudWatchMsg with the rev there now.
+    public sealed class CloudWatchReq : OnlineMsg
+    {
+        public const string SinceServer = "0.13.5";
+        public const int MaxWatchers = 8; // (connections of one player; the oldest is dropped from the list past it)
+    }
+
+    public sealed class CloudWatchMsg : OnlineMsg
+    {
+        public long Rev { get; set; }
+    }
+
+    // pushed to a watching connection: the copy is at Rev now (Gone: it was deleted)
+    public sealed class CloudChangedEvent : OnlineMsg
+    {
+        public long Rev { get; set; }
+        public bool Gone { get; set; }
     }
 }

@@ -38,7 +38,7 @@ namespace MphRead
             var center = new Vector3((model.Min.X + model.Max.X) / 2, (model.Min.Y + model.Max.Y) / 2, (model.Min.Z + model.Max.Z) / 2);
             var sz = model.Max - model.Min; float width = Math.Max(sz.X, Math.Max(sz.Y, sz.Z));
 
-            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "hdball" };
+            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, StartFocused = false, APIVersion = new Version(4, 3), Profile = ContextProfile.Core, Title = "hdball" };
             using var win = new NativeWindow(nws);
             win.MakeCurrent();
             int prog = HdLook.Link(GxShader.Vert, GxShader.Frag);

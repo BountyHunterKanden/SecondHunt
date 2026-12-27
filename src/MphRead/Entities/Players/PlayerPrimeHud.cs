@@ -180,9 +180,17 @@ namespace MphRead.Entities
             _map3DInst.Live = true;
             _radarBlipInst = NewRadarSprite(@"_archives\common\rad_radplyred.bin");
             _radarOctolithInst = NewRadarSprite(@"_archives\commonMP\radar_octolithSMALL.bin");
+            _radarOctolithInst.SetPaletteData(CaptureTeams.HudPalettes(_radarOctolithInst.PaletteData!), _scene); // recomp: + blue, pink
             _radarPickupInst = NewRadarSprite(@"_archives\common\rad_key.bin");
             _radarNodesTeams = GameState.Teams;
-            _radarNodeInst = NewRadarSprite(_radarNodesTeams ? HudElements.NodesOG : HudElements.NodesRB);
+            _radarNodeInst = NewRadarNodeSprite();
+        }
+
+        private HudObjectInstance NewRadarNodeSprite()
+        {
+            HudObjectInstance inst = NewRadarSprite(_radarNodesTeams ? HudElements.NodesOG : HudElements.NodesRB);
+            inst.SetPaletteData(CaptureTeams.HudPalettes(inst.PaletteData!), _scene); // recomp: + blue, pink
+            return inst;
         }
 
         private HudObjectInstance NewRadarSprite(string file)
@@ -277,7 +285,8 @@ namespace MphRead.Entities
                 {
                     // vanilla 0x2037650: radar_octolithSMALL 0 grey, or with teams 3 orange / 4 green by the flag's team;
                     // the same frame carried or not, and on the rim
-                    int sprite = bounty ? 0 : flag.Data.TeamId == 0 ? 3 : 4;
+                    int sprite = bounty ? 0 : CaptureTeams.HudFrame(flag.HostTeam);
+                    _radarOctolithInst.SetPalette(bounty ? 0 : CaptureTeams.HudPalette(flag.HostTeam), _scene); // recomp: blue / pink
                     DrawRadarBlip(_radarOctolithInst, flag.Position, cx, cy, forward, right, sprite, rimFrame: sprite);
                 }
             }
@@ -286,13 +295,15 @@ namespace MphRead.Entities
                 if (_radarNodesTeams != GameState.Teams)
                 {
                     _radarNodesTeams = GameState.Teams;
-                    _radarNodeInst = NewRadarSprite(_radarNodesTeams ? HudElements.NodesOG : HudElements.NodesRB);
+                    _radarNodeInst = NewRadarNodeSprite();
                 }
                 foreach (NodeDefenseEntity defense in _scene.GetNodeDefenseEntities())
                 {
                     if (defense.Type == EntityType.NodeDefense)
                     {
                         int nodeFrame = RadarNodeFrame(defense);
+                        _radarNodeInst.SetPalette(GameState.Teams
+                            ? CaptureTeams.HudPalette(defense.Blinking ? defense.OccupyingTeam : defense.CurrentTeam) : 0, _scene);
                         DrawRadarBlip(_radarNodeInst, defense.Position, cx, cy, forward, right, nodeFrame,
                             rimFrame: nodeFrame);
                     }
@@ -376,13 +387,13 @@ namespace MphRead.Entities
                 }
                 if (GameState.Teams)
                 {
-                    return defense.OccupyingTeam == 0 ? 2 : 4;
+                    return CaptureTeams.NodeFrame(defense.OccupyingTeam);
                 }
                 return defense.OccupyingTeam == TeamIndex ? 4 : 2;
             }
             if (GameState.Teams)
             {
-                return (defense.Blinking ? defense.OccupyingTeam : defense.CurrentTeam) == 0 ? 2 : 4;
+                return CaptureTeams.NodeFrame(defense.Blinking ? defense.OccupyingTeam : defense.CurrentTeam);
             }
             if (defense.CurrentTeam == TeamIndex)
             {
@@ -517,6 +528,27 @@ namespace MphRead.Entities
                 HostMapPieceSeen(roomName, MapRoomPart(roomName), Position);
             }
             PrimeHudWarmStep();
+            DamageWarmStep();
+        }
+
+        // the damage flash's sprites made ahead (Scene.HostWarmDamageSprites), not on the first hit: all on the
+        // first step the HUD is set up, inside the match's load frame (~650 ms anyway). A part a step from step 30 made a
+        // 15 ms step of its own (one part's bake, Odin vc 1063).
+        private bool _damageWarmDone;
+
+        private void DamageWarmStep()
+        {
+            if (_damageWarmDone || this != Main || !Features.DamageIndicator || (object?)_damageIndicator == null)
+            {
+                return;
+            }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < 200 && !_damageWarmDone; i++)
+            {
+                _damageWarmDone = _scene.HostWarmDamageSprites(_damageIndicator);
+            }
+            _damageWarmDone = true;
+            Console.WriteLine($"damage flash sprites made ahead in {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:0.0} ms");
         }
 
         // The radar and mini map's first show did all their set-up in one frame (2026-10-15, measured at 36-47 ms
@@ -534,11 +566,45 @@ namespace MphRead.Entities
             if (Main is PlayerEntity main && main.LoadFlags.TestFlag(LoadFlags.Active))
             {
                 main.PrimeHudWarmStep();
+                // the damage flash's sprites too, a part a frame: all of them on the game's first step (DamageWarmStep) is the
+                // frame the movie hands over on (12 ms, Odin 2026-12-23)
+                if (!main._damageWarmDone && Features.DamageIndicator && (object?)main._damageIndicator != null)
+                {
+                    main._damageWarmDone = main._scene.HostWarmDamageSprites(main._damageIndicator);
+                    if (main._damageWarmDone)
+                    {
+                        Console.WriteLine("damage flash sprites made ahead under the movie");
+                    }
+                }
             }
+        }
+
+        // a match built ahead of its screen (the app's CampaignRenderer.Prebuild.cs, on its worker): the radar and the damage
+        // flash's sprites its first step would make (PrimeHudWarmStep, DamageWarmStep); what isn't made here is left to that step
+        public static void HostMatchHudAhead(bool radar)
+        {
+            if (GameState.SinglePlayer || Main is not PlayerEntity main || main._hudObjects == null)
+            {
+                return;
+            }
+            if (radar && main._radarFrameInst == null)
+            {
+                main.SetUpPrimeHud();
+            }
+            main.DamageWarmStep();
         }
 
         private void PrimeHudWarmStep()
         {
+            // a match's radar: made while the player waits to spawn, not on the first HUD draw (DrawPrimeHud), where it
+            // and its 8 textures came in one step at the first spawn (Odin 2026-12-20 18:47:27: a 51 ms frame, sim 14 +
+            // draw 36). On the first step: inside the match's load frame (~650 ms anyway), not a frame of
+            // its own as the player waits (step 20 was a 20 ms frame, Odin vc 1062).
+            if (HostPrimeHud && !GameState.SinglePlayer && this == Main && _hudObjects != null && _radarFrameInst == null)
+            {
+                SetUpPrimeHud();
+                return;
+            }
             if (!HostPrimeHud || !GameState.SinglePlayer || this != Main || _hudObjects == null)
             {
                 return;
@@ -653,8 +719,9 @@ namespace MphRead.Entities
                 _scene.BindTexture(_mapInst.Texture, _mapTexels, _mapTexels, _mapInst.BindingId);
             }
             // the 3D room floats alone; the frame (and its arrow) only goes round the flat floor picture
-            foreach (HudObjectInstance inst in _mapIs3D ? new[] { _map3DInst } : new[] { _mapInst, _mapFrameInst })
+            for (int i = 0; i < (_mapIs3D ? 1 : 2); i++)
             {
+                HudObjectInstance inst = _mapIs3D ? _map3DInst : i == 0 ? _mapInst : _mapFrameInst;
                 inst.Center = true;
                 inst.Enabled = true;
                 inst.Scale = size / (inst == _map3DInst ? _map3DTexels : _mapTexels);
@@ -844,15 +911,22 @@ namespace MphRead.Entities
             const float middle = (side - 1) / 2f;
             const float fadeEnd = side / 2f - 1;
             const float fadeWidth = side / 10f;
+            // well inside the fade a texel is itself, an empty one is everywhere
+            const float whole = (fadeEnd - fadeWidth - 1) * (fadeEnd - fadeWidth - 1);
             ColorRgba[] room = _map3DInst.Texture;
+            Array.Copy(_mapRoom3D, room, side * side);
             for (int py = 0; py < side; py++)
             {
                 for (int px = 0; px < side; px++)
                 {
                     float dx = px - middle;
                     float dy = py - middle;
-                    float fade = Math.Clamp((fadeEnd - MathF.Sqrt(dx * dx + dy * dy)) / fadeWidth, 0, 1);
                     ColorRgba texel = _mapRoom3D[py * side + px];
+                    if (texel.Alpha == 0 || dx * dx + dy * dy < whole)
+                    {
+                        continue;
+                    }
+                    float fade = Math.Clamp((fadeEnd - MathF.Sqrt(dx * dx + dy * dy)) / fadeWidth, 0, 1);
                     float alpha = texel.Alpha / 255f * fade * fade * (3 - 2 * fade);
                     room[py * side + px] = new ColorRgba(texel.Red, texel.Green, texel.Blue, (byte)MathF.Round(alpha * 255));
                 }

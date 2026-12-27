@@ -57,7 +57,9 @@ internal sealed partial class CampaignRenderer
         // fitted ice, 3 / 4 = all vanilla / all fitted (PlayerEntity.HostIceProbe: look only, nothing in the match changes)
         MphRead.Entities.PlayerEntity.HostIceProbe = MphRecomp.Config.RecompSettings.PublicBuild ? 0
             : int.TryParse(args.Get("iceprobe"), out int iceProbe) ? Math.Clamp(iceProbe, 0, 4) : 0;
+        if (!MphRecomp.Config.RecompSettings.PublicBuild) BodyRoomLight.Dev(args.Get("roomlight")); // dev: 0 = the bodies without the room's light
         _cpuSplit = args.Get("cpusplit") is string cs && cs.Length > 0 && cs != "0"; // dev: live matches too (CampaignRenderer.CpuSplit.cs)
+        if (args.Get("allocprobe") == "1") ThreadAllocProbe.Enable(); // garbage by thread (Diagnostics/ThreadAllocProbe.cs)
         ConfigureSelfTest(args); // dev --es replayselftest: instant seeking checked on the device (MatchReplaySelfTest.cs)
         if (ConfigureReplay(args)) return; // --es replay: a recorded match played back (MatchReplay.cs)
         string? mode = args.Get("match");
@@ -104,9 +106,10 @@ internal sealed partial class CampaignRenderer
                 renderer.PauseMenu.NetMatch = true;
                 renderer.PauseMenu.OnlineChat = online; // the pause's CHAT (PauseOverlay)
             }
-            renderer._netOwner = online.TakeScreenHold();
+            renderer._leadInNet = t_leadInNet != null; // (built during the lead-in: the hold waits for the match screen)
+            if (!renderer._leadInNet) renderer._netOwner = online.TakeScreenHold();
             renderer._online = online;
-            renderer._matchSettings = online.Net.Settings;
+            renderer._matchSettings = t_leadInNet?.Settings ?? online.Net.Settings;
             renderer._matchFromMenu = args.Get("menu") == "1";
             return;
         }
@@ -120,8 +123,9 @@ internal sealed partial class CampaignRenderer
             }
             renderer._netSession = session; // LAN: the match camera setting, third person too (owner 2026-10-17; CampaignLaunch)
             if (renderer.PauseMenu != null) renderer.PauseMenu.NetMatch = true;
-            renderer._netOwner = session;
-            renderer._matchSettings = session.Settings;
+            renderer._leadInNet = t_leadInNet != null; // (the same)
+            if (!renderer._leadInNet) renderer._netOwner = session;
+            renderer._matchSettings = t_leadInNet?.Settings ?? session.Settings;
             renderer._matchFromMenu = args.Get("menu") == "1";
             return;
         }
@@ -161,7 +165,7 @@ internal sealed partial class CampaignRenderer
         }
         _host = StartMatchReplayed(_matchSettings, width, height); // CampaignHost.StartMatch, recorded or a replay (MatchReplay.cs)
         if (_host == null) return true; // a replay refused at its start (_error says why)
-        _netDriver = _netSession != null ? new MatchNetDriver(_netSession, _host) : null;
+        _netDriver = _netSession != null && !_leadInNet ? new MatchNetDriver(_netSession, _host) : null; // (else BindLeadInNet)
         string shown = MphRead.Metadata.RoomMetadata.TryGetValue(_matchSettings.Arena ?? "", out var arenaMeta) && arenaMeta.InGameName is { Length: > 0 } n ? $" ({n})" : ""; // (the name the menus show)
         Log.Info("MPHMatch", $"match {_matchSettings.Mode} in {_matchSettings.Arena}{shown}, {_matchSettings.Players.Count} players");
         return true;
@@ -221,7 +225,8 @@ internal sealed partial class CampaignRenderer
                 ShipSink?.Invoke("");
                 _online?.EndMatch(); // (an online match goes on in the menus: RESULTS, PLAY AGAIN; its hold then lets it be)
                 _netOwner?.Dispose();
-                ExitSink?.Invoke();
+                ExitSink?.Invoke(); // (the screens switch while the rest of this frame runs)
+                LeaveAtMatchEnd(); // the game goes now and the menus' arena starts building (CampaignRenderer.LeaveForMenus.cs)
                 return true;
             }
         }

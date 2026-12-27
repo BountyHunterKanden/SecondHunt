@@ -524,6 +524,137 @@ namespace MphRecomp.Arenas
             return (arm.ToArray(), magnet);
         }
 
+        // the crane's top can't be stood on (owner 2026-12-10 "i want it to be impossible to get on top of the crane where the
+        // rope comes from"; players reached the boom from pad 3's arcs): every upward face of the crane above RoofFrom (the cab
+        // roof, the deck, the mast, the boom out to the tip the rope hangs from, the counter-jib; its base below stays) is the
+        // Echoes import's steep face a player slides off (CollisionFlags.Bit12, PlayerCollision.EchoesSteep: below a 0.85
+        // slope only pushes out sideways). Faces flatter than RoofFlat keep their beam collision but players meet a steep
+        // hip roof over them instead (players only, so shots still hit the drawn crane). Built at load from the stored
+        // triangles (older imports too). MatchSettings.QuarryCraneTop, set per match by MatchStart; replays before format
+        // 3201 play without it
+        public static bool Roof { get; set; }
+        internal const float RoofFrom = 31f, RoofFlat = 0.8f;
+
+        internal static CollisionInstance ArmShape(float[] t)
+        {
+            var editors = new List<MphRead.Utility.CollisionDataEditor>();
+            void Add(Vector3 a, Vector3 b, Vector3 c, bool players, bool beams, bool steep)
+            {
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared < 1e-10f) return;
+                n.Normalize();
+                float ax = MathF.Abs(n.X), ay = MathF.Abs(n.Y), az = MathF.Abs(n.Z);
+                int axis = ay > ax && ay >= az ? 1 : az > ax && az > ay ? 2 : 0;
+                var ed = new MphRead.Utility.CollisionDataEditor
+                {
+                    Plane = new Vector4(n, Vector3.Dot(n, a)), LayerMask = (ushort)(4 | axis), Terrain = Terrain.Metal, Beams = beams, Players = players,
+                };
+                if (steep) ed.Flags |= CollisionFlags.Bit12;
+                ed.Points.Add(a); ed.Points.Add(b); ed.Points.Add(c);
+                editors.Add(ed);
+            }
+            var flat = new List<int>();
+            for (int k = 0; k + 8 < t.Length; k += 9)
+            {
+                Vector3 a = At(t, k), b = At(t, k + 3), c = At(t, k + 6);
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                if (n.LengthSquared < 1e-10f) continue;
+                n.Normalize();
+                bool top = n.Y > 0.25f && (a.Y + b.Y + c.Y) / 3 > RoofFrom;
+                if (top && n.Y > RoofFlat) { flat.Add(k); Add(a, b, c, players: false, beams: true, steep: false); }
+                else Add(a, b, c, players: true, beams: true, steep: top);
+            }
+            foreach (Vector3[] face in RoofFaces(t, flat)) Add(face[0], face[1], face[2], players: true, beams: false, steep: true);
+            byte[] bytes = MphRead.Utility.RepackCollision.PackMphCollision(editors);
+            CollisionHeader header = Read.ReadStruct<CollisionHeader>(bytes);
+            return new CollisionInstance("quarry_crane", Collision.ReadMphCollision(header, bytes, roomLayerMask: -1), isEntity: true);
+        }
+
+        // a steep roof over the flat faces: two faces sharing an edge in one plane are a quad with a hip roof (its ridge along
+        // the long way), a face alone a pyramid; each raised until every roof face is steeper than RoofFlat
+        internal static List<Vector3[]> RoofFaces(float[] t, List<int> flat)
+        {
+            var roofs = new List<Vector3[]>();
+            var used = new HashSet<int>();
+            Vector3 N(int k) => Vector3.Cross(At(t, k + 3) - At(t, k), At(t, k + 6) - At(t, k)).Normalized();
+            foreach (int k in flat)
+            {
+                if (!used.Add(k)) continue;
+                Vector3[] p = { At(t, k), At(t, k + 3), At(t, k + 6) };
+                Vector3[]? quad = null;
+                foreach (int o in flat)
+                {
+                    if (used.Contains(o) || Vector3.Dot(N(k), N(o)) < 0.999f) continue;
+                    Vector3[] q = { At(t, o), At(t, o + 3), At(t, o + 6) };
+                    // the shared edge: p[i]-p[i+1] is q's j+1-j
+                    for (int i = 0; i < 3 && quad == null; i++)
+                    {
+                        for (int j = 0; j < 3 && quad == null; j++)
+                        {
+                            if (p[i] == q[(j + 1) % 3] && p[(i + 1) % 3] == q[j])
+                            {
+                                quad = new[] { p[(i + 1) % 3], p[(i + 2) % 3], p[i], q[(j + 2) % 3] };
+                            }
+                        }
+                    }
+                    if (quad != null) { used.Add(o); break; }
+                }
+                roofs.AddRange(quad != null ? Hip(quad) : Pyramid(p));
+            }
+            return roofs;
+        }
+
+        static bool Steep(List<Vector3[]> faces) => faces.All(f =>
+        {
+            Vector3 n = Vector3.Cross(f[1] - f[0], f[2] - f[0]);
+            return n.LengthSquared < 1e-10f || MathF.Abs(n.Normalized().Y) <= RoofFlat - 0.02f;
+        });
+
+        static List<Vector3[]> Up(List<Vector3[]> faces)
+        {
+            foreach (Vector3[] f in faces) if (Vector3.Cross(f[1] - f[0], f[2] - f[0]).Y < 0) (f[1], f[2]) = (f[2], f[1]);
+            return faces;
+        }
+
+        // q: a quad's corners in order around it
+        static List<Vector3[]> Hip(Vector3[] q)
+        {
+            // the long sides: 0-1 and 2-3, or 1-2 and 3-0
+            if ((q[1] - q[0]).Length + (q[3] - q[2]).Length < (q[2] - q[1]).Length + (q[0] - q[3]).Length) q = new[] { q[1], q[2], q[3], q[0] };
+            Vector3 m1 = (q[1] + q[2]) / 2, m3 = (q[3] + q[0]) / 2;
+            float w = ((q[2] - q[1]).Length + (q[0] - q[3]).Length) / 2, l = (m1 - m3).Length;
+            Vector3 dir = l > 1e-4f ? (m1 - m3) / l : Vector3.Zero;
+            float inset = MathF.Min(w / 2, l / 2);
+            List<Vector3[]> faces = new();
+            for (float h = w / 2; h < w * 20; h *= 1.25f)
+            {
+                Vector3 r1 = m1 - dir * inset + Vector3.UnitY * h, r3 = m3 + dir * inset + Vector3.UnitY * h;
+                faces = Up(new List<Vector3[]>
+                {
+                    new[] { q[1], q[2], r1 }, new[] { q[3], q[0], r3 },
+                    new[] { q[0], q[1], r1 }, new[] { q[0], r1, r3 },
+                    new[] { q[2], q[3], r3 }, new[] { q[2], r3, r1 },
+                });
+                if (Steep(faces)) break;
+            }
+            return faces;
+        }
+
+        static List<Vector3[]> Pyramid(Vector3[] p)
+        {
+            float a = (p[1] - p[2]).Length, b = (p[2] - p[0]).Length, c = (p[0] - p[1]).Length, s = a + b + c;
+            Vector3 mid = s > 1e-6f ? (p[0] * a + p[1] * b + p[2] * c) / s : p[0];
+            float r = MathF.Max(0.01f, Vector3.Cross(p[1] - p[0], p[2] - p[0]).Length / MathF.Max(s, 1e-6f));
+            List<Vector3[]> faces = new();
+            for (float h = r; h < r * 40; h *= 1.25f)
+            {
+                Vector3 top = mid + Vector3.UnitY * h;
+                faces = Up(new List<Vector3[]> { new[] { p[0], p[1], top }, new[] { p[1], p[2], top }, new[] { p[2], p[0], top } });
+                if (Steep(faces)) break;
+            }
+            return faces;
+        }
+
         internal static CranePart? MagnetPart(CraneSpot spot) => spot.Parts?.FirstOrDefault(p => p.Bone.Contains("Magnet", StringComparison.OrdinalIgnoreCase));
 
         static readonly Dictionary<int, CraneSpot> _rooms = new();
@@ -594,6 +725,9 @@ namespace MphRecomp.Arenas
             _light = light;
             _wallLight = wallLight ?? light;
             _pivot = spot.Pivot.Length >= 3 ? new Vector3(spot.Pivot[0], spot.Pivot[1], spot.Pivot[2]) : Vector3.Zero;
+            // across the boom at rest: square to the line from the pivot out to where the rope hangs (the magnet's place)
+            Vector2 boom = MainQuarryCrane.MagnetPart(spot) is { } mag ? (EchoesTurret.PieceMatrix(mag.Left, 0).Row3.Xyz - _pivot).Xz : Vector2.Zero;
+            _across = boom.LengthSquared > 1e-4f ? new Vector2(-boom.Y, boom.X).Normalized() : Vector2.UnitX;
             Position = _pivot;
         }
 
@@ -605,7 +739,7 @@ namespace MphRecomp.Arenas
             Transform = Matrix4.Identity;
             if (_tris.Length > 0)
             {
-                SetCollision(MiningPlazaPillars.Shape(_tris, "quarry_crane", Terrain.Metal), 0);
+                SetCollision(MainQuarryCrane.Roof ? MainQuarryCrane.ArmShape(_tris) : MiningPlazaPillars.Shape(_tris, "quarry_crane", Terrain.Metal), 0);
                 UpdateCollisionTransform(0, Matrix4.Identity);
                 UpdateLinkedInverse(0);
             }
@@ -620,6 +754,28 @@ namespace MphRecomp.Arenas
         public override bool GetTargetable() => false;
 
         protected override bool EnemyGetDrawInfo() => true;
+
+        public override void HandleMessage(MessageInfo info)
+        {
+            if (info.Message == Message.PlayerCollideWith && MainQuarryCrane.Roof && info.Sender is PlayerEntity player) PushOff(player);
+            base.HandleMessage(info);
+        }
+
+        // (MainQuarryCrane.Roof) a player touching the crane above RoofFrom is pushed off sideways, away from the boom's middle
+        // line: the steep faces don't hold anyone, but a sphere balanced on an edge (a rail's ridge, a roof's ridge) is held up
+        // by the edge, so without this a player dropped square on one stayed up there
+        readonly Vector2 _across;
+        internal const float PushSpeed = 0.1f;
+        void PushOff(PlayerEntity player)
+        {
+            if (EntityCollision[0] is not { } col || player.Health == 0) return;
+            Vector3 local = Matrix.Vec3MultMtx4(player.Position, col.Inverse1);
+            if (local.Y < MainQuarryCrane.RoofFrom) return;
+            Vector2 side = Vector2.Dot(local.Xz - _pivot.Xz, _across) >= 0 ? _across : -_across;
+            Vector3 dir = Matrix.Vec3MultMtx3(new Vector3(side.X, 0, side.Y), col.Transform);
+            float along = player.Speed.X * dir.X + player.Speed.Z * dir.Z;
+            if (along < PushSpeed) player.Speed += new Vector3(dir.X, 0, dir.Z) * (PushSpeed - along);
+        }
 
         // the crane's yaw now (degrees, the left swing's way)
         public float Yaw

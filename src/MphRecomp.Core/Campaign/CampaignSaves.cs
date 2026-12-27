@@ -20,6 +20,20 @@ namespace MphRecomp.Campaign
         // the skin it wears; null (saves without the fields) = the hunter itself
         public string? Character { get; set; }
         public string? Skin { get; set; }
+
+        // the launch args a front end starts this file with, so the body, gun and colour load as its own from the start
+        // (GameActivity, DesktopApp): none for Samus in the default colour. Dark Samus's hunter is Samus: her character says so
+        public IEnumerable<(string Key, string Value)> LaunchArgs()
+        {
+            if (Hunter != Hunter.Samus || Character != null)
+            {
+                yield return ("hunter", Hunter.ToString());
+                if (Character != null) yield return ("character", Character);
+                if (Skin != null) yield return ("skin", Skin);
+            }
+            if (Colour > 0) yield return ("colour", Colour.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         // the colour the file plays in (the lobby's colours 0-7, picked on the file select's colour box: 0 = default,
         // 1-3 = MPH's palettes 2-4, 4-7 = Second Hunt's 5th-8th); saves without the field = 0
         public int Colour { get; set; }
@@ -142,16 +156,13 @@ namespace MphRecomp.Campaign
             {
                 File.Copy(path, path + ".bak", overwrite: true);
             }
-            File.Move(temp, path, overwrite: true);
+            MphRecomp.Profile.ProfilePack.MoveOver(temp, path); // (CLOUD SAVE's worker may be reading it)
             if (file.Cleared)
             {
                 MarkHuntersUnlocked();
             }
-            Saved?.Invoke(slot);
+            MphRecomp.Profile.CloudSync.Changed($"campaign file {slot} saved"); // (CLOUD SAVE: it goes up now)
         }
-
-        // after any slot's save (CLOUD SAVE pushes: FrontendSession)
-        public static event Action<int>? Saved;
 
         // Before a DS save import replaces a file: a copy of it in before_import/, named by slot and time, that no later save
         // touches (the .bak above goes with the slot's next save; 10-31, a player lost a file that way). Null = the slot
@@ -194,6 +205,7 @@ namespace MphRecomp.Campaign
             {
                 System.IO.Directory.CreateDirectory(Directory);
                 File.WriteAllText(UnlockMarkerPath, "");
+                MphRecomp.Profile.CloudSync.Changed("the campaign's hunters unlocked");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -230,7 +242,19 @@ namespace MphRecomp.Campaign
             string path = PathFor(slot);
             if (File.Exists(path))
             {
-                File.Move(path, path + ".bak", overwrite: true);
+                // (also kept in before_sync/ under the time of the delete, so APP > FILES > REPLACED FILES offers it on the
+                // device that deleted it as it does on the others CLOUD SAVE deletes it on; owner 2026-12-15: "i deleted 3
+                // but its offering file one". The .bak goes with the slot's next save.)
+                try
+                {
+                    MphRecomp.Profile.ProfilePack.KeepBeforeSync(Directory, Path.GetFileName(path), DateTime.Now.ToString("yyyy-MM-dd_HHmmss"));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine($"campaign saves: no kept copy of {Path.GetFileName(path)} ({ex.Message})");
+                }
+                lock (MphRecomp.Profile.ProfilePack.FileGate) File.Move(path, path + ".bak", overwrite: true); // (CLOUD SAVE's worker may be reading it)
+                MphRecomp.Profile.CloudSync.Changed($"campaign file {slot} deleted"); // (CLOUD SAVE: a delete goes up now, as a save does; 12-14 it waited for the app to close)
             }
         }
 
@@ -245,7 +269,8 @@ namespace MphRecomp.Campaign
             {
                 File.Copy(path, path + ".bak", overwrite: true);
             }
-            File.Move(temp, path, overwrite: true);
+            MphRecomp.Profile.ProfilePack.MoveOver(temp, path); // (CLOUD SAVE's worker may be reading it)
+            MphRecomp.Profile.CloudSync.Changed($"campaign file {from} copied to {to}"); // (CLOUD SAVE: so does a copy)
         }
 
         // One slot for a file-select screen; never throws (a damaged file comes back Exists, !Readable, Error).

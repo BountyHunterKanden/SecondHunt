@@ -39,7 +39,7 @@ namespace MphRead
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = args.Skip(1).Select(x => x.Split('=', 2)).Where(p => p.Length == 2)
                 .ToDictionary(p => p[0], p => p[1]);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            var uri = ToolServer.Of(a);
             Console.WriteLine($"migratemenutest: {uri}");
             var ids = new List<(OnlineIdentity Id, string Name)>
             {

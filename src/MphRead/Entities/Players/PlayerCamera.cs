@@ -446,7 +446,7 @@ namespace MphRead.Entities
                 margin = Fixed.ToFloat(Values.Field90);
                 candidates = CollisionDetection.GetCandidatesForLimits(point1, point2,
                     margin, null, Vector3.Zero, includeEntities: true, _scene);
-                var results = new CollisionResult[8];
+                CollisionResult[] results = CameraResults();
                 int count = CollisionDetection.CheckSphereBetweenPoints(candidates, point1, point2, margin,
                     limit: 8, includeOffset: true, TestFlags.Players, _scene, results);
                 bool v85 = false;
@@ -768,7 +768,7 @@ namespace MphRead.Entities
             float margin = 0.5f;
             IReadOnlyList<CollisionCandidate> candidates = CollisionDetection.GetCandidatesForLimits(point1, point2,
                 margin, null, Vector3.Zero, includeEntities: true, _scene);
-            var results = new CollisionResult[8];
+            CollisionResult[] results = CameraResults();
             int count = CollisionDetection.CheckSphereBetweenPoints(candidates, point1, point2, margin,
                 limit: 8, includeOffset: false, TestFlags.Players, _scene, results);
             for (int i = 0; i < count; i++)
@@ -785,6 +785,14 @@ namespace MphRead.Entities
             {
                 CameraInfo.Target = CameraInfo.Position + CameraInfo.Facing;
             }
+        }
+
+        // recomp: the camera checks' results, one array kept and emptied (a new one every step before)
+        private readonly CollisionResult[] _cameraResults = new CollisionResult[8];
+        private CollisionResult[] CameraResults()
+        {
+            System.Array.Clear(_cameraResults);
+            return _cameraResults;
         }
 
         private void UpdateCameraSpectator()

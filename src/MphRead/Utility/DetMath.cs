@@ -52,6 +52,20 @@ namespace MphRead
             return ((float)sin, (float)cos);
         }
 
+        // recomp: Sin(x) and Cos(x) (not System.MathF.SinCos, whose bits may differ from the two calls')
+        public static void SinAndCos(float x, out float sin, out float cos)
+        {
+            if (!HostDeterministic)
+            {
+                sin = System.MathF.Sin(x);
+                cos = System.MathF.Cos(x);
+                return;
+            }
+            DetMath.SinCos(x, out double s, out double c);
+            sin = (float)s;
+            cos = (float)c;
+        }
+
         public static float Tan(float x) => HostDeterministic ? (float)DetMath.Tan(x) : System.MathF.Tan(x);
         public static float Atan(float x) => HostDeterministic ? (float)DetMath.Atan(x) : System.MathF.Atan(x);
         public static float Atan2(float y, float x) => HostDeterministic ? (float)DetMath.Atan2(y, x) : System.MathF.Atan2(y, x);
@@ -219,10 +233,24 @@ namespace MphRead
             };
         }
 
+        // (the same bits as Sin and Cos: their one reduction, shared)
         public static void SinCos(double x, out double sin, out double cos)
         {
-            sin = Sin(x);
-            cos = Cos(x);
+            if (x == 0 || !Double.IsFinite(x))
+            {
+                sin = Sin(x);
+                cos = Cos(x);
+                return;
+            }
+            double r = Reduce(x, out int q);
+            double s = SinKernel(r), c = CosKernel(r);
+            switch (q)
+            {
+            case 0: sin = s; cos = c; break;
+            case 1: sin = c; cos = -s; break;
+            case 2: sin = -s; cos = -c; break;
+            default: sin = -c; cos = s; break;
+            }
         }
 
         public static double Tan(double x)

@@ -69,6 +69,22 @@ namespace MphRead
             }
             Check("CAMPAIGN's PLAYER section names the row", labels.Contains("hunter\ncolour"));
             Check("the section is PLAYER, no SAMUS section left (owner 2026-12-07)", headers.Contains("PLAYER") && !headers.Contains("SAMUS"));
+            // the Fusion Suit's disc palettes as SAMUS SUIT (owner 2026-12-26: their colour picker did nothing)
+            foreach (string suit in new[] { "MP1FusionSuit", "MP1FusionSuitVaria", "MP1FusionSuitGravity", "MP1FusionSuitPhazon" })
+            {
+                var looks = new List<string>();
+                for (int c = 0; c < MphRecomp.Multiplayer.LookAlikes.Colours; c++)
+                {
+                    var (id, k) = MphRecomp.Multiplayer.SuitColours.FileLook(suit, c);
+                    var v = CharacterPictures.VariantOf(k);
+                    string drawn = MphRecomp.Multiplayer.SuitColours.Palette(id, v);
+                    bool tinted = drawn == id && MphRecomp.Multiplayer.SuitColours.IsSuit(id) && MphRecomp.Multiplayer.SuitColours.For(id, v) != null;
+                    looks.Add(tinted ? $"{drawn}+{v}" : drawn);
+                }
+                Console.WriteLine($"  {suit}: {String.Join(", ", looks)}");
+                Check($"{suit}: colour 1 is the suit itself, the 8 colours are 8 looks", looks[0] == suit && new HashSet<string>(looks).Count == 8);
+            }
+            Check("another suit keeps its own colours", MphRecomp.Multiplayer.SuitColours.FileLook("MP1VariaSuit", 3) == ("MP1VariaSuit", 3));
             try { System.IO.File.Delete(settingsPath); } catch { }
             Console.WriteLine($"  {pass}/{pass + fail} passed");
         }

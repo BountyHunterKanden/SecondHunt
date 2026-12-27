@@ -69,7 +69,10 @@ namespace MphRecomp.Multiplayer.Net
                                          // 26: inputs carry the third-person true aim (NetInput.TrueAim, u16 after the
                                          //     input; MphRead PlayerHostAim.cs); snapshots the seats' (Snapshot.AimCams)
         private const byte MsgBeacon = 1, MsgJoin = 2, MsgWelcome = 3, MsgRefuse = 4, MsgInput = 5, MsgSnapshot = 6, MsgBye = 7,
-            MsgStart = 8, MsgLobby = 9, MsgLook = 10;
+            MsgStart = 8, MsgLobby = 9, MsgLook = 10,
+            // (server 0.13.6: the host's challenge to a joiner that can prove its hunter; an older
+            // joiner never says it can, so it never gets one)
+            MsgProve = 11;
         // SNAPSHOT: type, the joiner's input ack (u16), frames held on it (u8), then the snapshot (protocol 17)
         private const int SnapshotHeader = 4;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("MPHR");
@@ -171,6 +174,7 @@ namespace MphRecomp.Multiplayer.Net
             public byte[]? Lobby; // the last LOBBY it was sent (SendLobby: again only when it changes, or every LobbyResendMs)
             public long LobbyAt;
             public HashSet<string>? Arenas; // its extra arenas (ExtraArenas: JOIN's last field; null = an older joiner, none)
+            public string? Code; // the hunter it proved (JoinProof; null = an older joiner or one with no hunter key)
         }
 
         private MatchSettings? _template;
@@ -368,16 +372,23 @@ namespace MphRecomp.Multiplayer.Net
                     Thread.Sleep(250);
                     continue;
                 }
-                byte[] beacon = Beacon();
-                foreach (IPEndPoint t in targets)
+                try
                 {
-                    try
+                    byte[] beacon = Beacon();
+                    foreach (IPEndPoint t in targets)
                     {
-                        _beaconSocket!.Send(beacon, beacon.Length, t);
+                        try
+                        {
+                            _beaconSocket!.Send(beacon, beacon.Length, t);
+                        }
+                        catch (SocketException)
+                        {
+                        }
                     }
-                    catch (SocketException)
-                    {
-                    }
+                }
+                catch (Exception) when (!_running)
+                {
+                    return; // Dispose freed the sockets under it (unhandled on this thread, that ended the app)
                 }
                 Thread.Sleep(1000);
             }
@@ -433,6 +444,7 @@ namespace MphRecomp.Multiplayer.Net
             int rankLevel = r.ReadSByte();
             (string? character, string? skin, int colourPick) = ReadLook(r);
             HashSet<string>? arenas = ExtraArenas.Read(r);
+            (bool canProve, byte[]? proofKey, byte[]? proofSig) = ReadProof(r);
             Joiner? known;
             lock (_inputLock)
             {
@@ -521,6 +533,50 @@ namespace MphRecomp.Multiplayer.Net
                 SetStatus($"refused {from.Address}: no arena {_template!.Arena}");
                 return;
             }
+            // the joiner's hunter (owner 2026-12-15 "yes this design": one hunter, one seat; a LAN match's result is signed
+            // by every hunter in it): it signs the host's challenge with its key, the host refuses a second seat for it
+            string? code = null;
+            if (canProve)
+            {
+                byte[] nonce;
+                lock (_inputLock)
+                {
+                    if (!_proveNonces.TryGetValue(from, out nonce!))
+                    {
+                        nonce = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
+                        _proveNonces[from] = nonce;
+                        if (_proveNonces.Count > 64) _proveNonces.Remove(_proveNonces.Keys.First(k => !k.Equals(from)));
+                    }
+                }
+                if (proofKey == null || proofSig == null)
+                {
+                    Send(Prove(nonce), from);
+                    return;
+                }
+                if (!MphRecomp.Online.OnlineIdentity.Verify(proofKey, MphRecomp.Online.ResultSigning.JoinProof(nonce, RomKey), proofSig))
+                {
+                    Send(Refuse("this device couldn't prove its hunter: try joining again"), from);
+                    SetStatus($"refused {from.Address}: its hunter's proof didn't check");
+                    return;
+                }
+                code = MphRecomp.Online.FriendCodes.FromKey(proofKey);
+                string? mine = OwnHunter()?.FriendCode; // (the host's own hunter)
+                bool twice;
+                lock (_inputLock)
+                {
+                    twice = code == mine || _joiners.Any(j => !j.Left && j.Code == code);
+                    // (the challenge stays until this joiner is seated: a repeated JOIN with the same proof, the joiner's
+                    // resend, gets the same answer, never a new challenge its proof can't match; found on the owner's
+                    // devices 12-15: the refusal read "couldn't prove" instead of "already in this match")
+                    if (!twice) _proveNonces.Remove(from);
+                }
+                if (twice)
+                {
+                    Send(Refuse("this hunter is already in this match: each hunter plays one seat"), from);
+                    SetStatus($"refused {from.Address}: its hunter is already in the match");
+                    return;
+                }
+            }
             Joiner joiner;
             lock (_inputLock)
             {
@@ -534,6 +590,7 @@ namespace MphRecomp.Multiplayer.Net
                         ColourPick = colourPick
                     },
                     Arenas = arenas,
+                    Code = code,
                 };
                 _joiners.Add(joiner);
                 Settings = Build();
@@ -688,6 +745,55 @@ namespace MphRecomp.Multiplayer.Net
         }
 
         // (protocol: an older app's own number, so it can read the REFUSE: that message is the same in every protocol)
+        // this device's hunter (the menus' one: ResultSwap.Identity; tests: Hunter, one per session in one process)
+        public Func<MphRecomp.Online.OnlineIdentity?>? Hunter { get; set; }
+        // (tests: extra copies of the proven JOIN sent back to back, as a Wi-Fi resend crossing the first one does)
+        public static int ProofResends { get; set; }
+
+        private MphRecomp.Online.OnlineIdentity? OwnHunter() => (Hunter ?? MphRecomp.Replay.ResultSwap.Identity)?.Invoke();
+
+        // host: the challenge a joiner's hunter signs (JoinProof)
+        private readonly Dictionary<IPEndPoint, byte[]> _proveNonces = new();
+
+        private byte[] Prove(byte[] nonce)
+        {
+            var ms = new MemoryStream();
+            var w = new BinaryWriter(ms);
+            Header(w, MsgProve);
+            w.Write(nonce);
+            return ms.ToArray();
+        }
+
+        // JOIN's optional proof, after ExtraArenas: 'P', then 0 (this joiner can prove its hunter: challenge it) or 1 and its
+        // key (65 bytes) and signature (64) over JoinProof(the challenge, the ROM key). Nothing: an older joiner
+        private const byte ProofMark = (byte)'P';
+
+        private static (bool CanProve, byte[]? Key, byte[]? Sig) ReadProof(BinaryReader r)
+        {
+            if (r.BaseStream.Length - r.BaseStream.Position < 2 || r.ReadByte() != ProofMark) return (false, null, null);
+            if (r.ReadByte() != 1 || r.BaseStream.Length - r.BaseStream.Position < 65 + 64) return (true, null, null);
+            return (true, r.ReadBytes(65), r.ReadBytes(64));
+        }
+
+        private static byte[] WithProof(byte[] join, MphRecomp.Online.OnlineIdentity? id, byte[]? nonce, string romKey)
+        {
+            if (id == null) return join;
+            var ms = new MemoryStream();
+            ms.Write(join);
+            ms.WriteByte(ProofMark);
+            if (nonce == null)
+            {
+                ms.WriteByte(0);
+            }
+            else
+            {
+                ms.WriteByte(1);
+                ms.Write(id.PublicKey);
+                ms.Write(id.Sign(MphRecomp.Online.ResultSigning.JoinProof(nonce, romKey)));
+            }
+            return ms.ToArray();
+        }
+
         private byte[] Refuse(string reason, byte protocol = Protocol)
         {
             var ms = new MemoryStream();
@@ -943,6 +1049,7 @@ namespace MphRecomp.Multiplayer.Net
             string? character = null, string? skin = null, int colourPick = -1)
         {
             _peer = host;
+            _refused = null;
             SetStatus($"joining {host}...");
             var ms = new MemoryStream();
             var w = new BinaryWriter(ms);
@@ -954,11 +1061,14 @@ namespace MphRecomp.Multiplayer.Net
             w.Write((sbyte)rankLevel);
             WriteLook(w, character, skin, colourPick);
             ExtraArenas.Write(w); // (optional, last)
-            byte[] join = ms.ToArray();
+            // (then this player's hunter, when the host asks: MsgProve; a host that never asks admits it as before)
+            _joinHunter = OwnHunter();
+            _joinBase = ms.ToArray();
+            _join = WithProof(_joinBase, _joinHunter, null, RomKey);
             long end = Environment.TickCount64 + timeoutMs;
             while (Environment.TickCount64 < end && Settings == null && _running)
             {
-                Send(join, host);
+                Send(_join!, host);
                 for (int i = 0; i < 25 && Settings == null && _refused == null; i++)
                 {
                     Thread.Sleep(10);
@@ -981,6 +1091,10 @@ namespace MphRecomp.Multiplayer.Net
         }
 
         private volatile string? _refused;
+        // (joiner) JOIN as sent: without its proof, its hunter, and the packet the retries send (with the proof once asked)
+        private byte[]? _joinBase;
+        private MphRecomp.Online.OnlineIdentity? _joinHunter;
+        private volatile byte[]? _join;
         private bool _startHeard;
 
         public bool TryTakeSnapshot(out Snapshot snap)
@@ -1233,7 +1347,17 @@ namespace MphRecomp.Multiplayer.Net
             }
             else if (type == MsgRefuse && !IsHost)
             {
-                _refused = r.ReadString();
+                string reason = r.ReadString();
+                _refused ??= reason; // (the first answer: a resent JOIN's later one says nothing new)
+            }
+            else if (type == MsgProve && !IsHost && Settings == null && _joinBase != null && _joinHunter != null && _peer != null)
+            {
+                byte[] nonce = r.ReadBytes(16);
+                if (nonce.Length == 16)
+                {
+                    _join = WithProof(_joinBase, _joinHunter, nonce, RomKey);
+                    for (int i = 0; i <= ProofResends; i++) Send(_join, _peer); // (at once: the retry loop sends it again)
+                }
             }
             else if (type == MsgStart && !IsHost && Settings != null && !_startHeard)
             {
@@ -1317,6 +1441,21 @@ namespace MphRecomp.Multiplayer.Net
             return type;
         }
 
+        // a match's settings as START sends them, with this device's own part
+        public static byte[] SettingsBytes(MatchSettings s)
+        {
+            var ms = new MemoryStream();
+            var w = new BinaryWriter(ms);
+            WriteSettings(w, s);
+            w.Write(s.LocalSeat);
+            w.Write(s.IsClient);
+            w.Write(s.FruitySync);
+            w.Flush();
+            return ms.ToArray();
+        }
+
+        public static bool SameMatch(MatchSettings a, MatchSettings b) => SettingsBytes(a).AsSpan().SequenceEqual(SettingsBytes(b));
+
         // (internal: NetMatchSession sends the match in the same format)
         internal static void WriteSettings(BinaryWriter w, MatchSettings s)
         {
@@ -1331,11 +1470,13 @@ namespace MphRecomp.Multiplayer.Net
             WriteOpt(w, s.RadarPlayers);
             WriteOpt(w, s.AffinityWeapons);
             w.Write((byte)s.Players.Count);
-            foreach (MatchPlayer p in s.Players)
+            (int Team, int Recolor)[] teams = s.PackTeams();
+            for (int i = 0; i < s.Players.Count; i++)
             {
+                MatchPlayer p = s.Players[i];
                 w.Write((byte)p.Hunter);
-                w.Write((byte)p.Recolor);
-                w.Write((sbyte)p.Team);
+                w.Write((byte)teams[i].Recolor);
+                w.Write((sbyte)teams[i].Team);
                 w.Write(p.Bot);
                 w.Write(p.Remote);
                 w.Write((byte)p.BotLevel);
@@ -1403,6 +1544,7 @@ namespace MphRecomp.Multiplayer.Net
                 (p.Character, p.Skin, p.ColourPick) = ReadLook(r);
                 s.Players.Add(p);
             }
+            s.UnpackTeams();
             s.Abilities = ReadOptBool(r);
             s.PirateBlaster = ReadOptBool(r);
             s.ExtraCharacters = ReadOptBool(r);

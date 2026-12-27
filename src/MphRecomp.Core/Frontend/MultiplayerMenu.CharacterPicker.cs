@@ -63,8 +63,17 @@ namespace MphRecomp.Frontend
 
         private static Character? SlotCharacter(int slot) => slot switch
         {
-            0 => Characters.Samus, SyluxSlot => Characters.Sylux, TrooperSlot => Characters.Trooper, DarkSamusSlot => Characters.DarkSamus, _ => null
+            0 => Characters.Samus, SyluxSlot => Characters.Sylux, TrooperSlot => Characters.Trooper, DarkSamusSlot => Characters.DarkSamus,
+            _ => BrawlHunter(slot) // (Kanden, Noxus, Trace, Weavel and Spire: their HD Brawl skins)
         };
+        // a vanilla hunter's slot that has an HD Brawl skin (Characters.BrawlHunters)
+        private static Character? BrawlHunter(int slot)
+        {
+            if ((uint)slot >= (uint)HunterOrder.Length) return null;
+            foreach (Character c in Characters.BrawlHunters) if (c.Base == HunterOrder[slot] && Characters.Offered(c)) return c;
+            return null;
+        }
+        private static int SlotOf(Character c) => Array.IndexOf(HunterOrder, c.Base);
 
         private static Hunter SlotHunter(int slot) => slot < HunterOrder.Length ? HunterOrder[slot] : slot == GuardianSlot ? Hunter.Guardian : SlotCharacter(slot)!.Base;
 
@@ -101,10 +110,13 @@ namespace MphRecomp.Frontend
             }
         }
 
+        private static readonly List<string> s_noSkins = new();
+
         private List<string> SkinsOf(Character c)
         {
+            if (!Characters.Offered(c)) return s_noSkins; // (as Characters.Skins gives; Kanden in a public build isn't in Characters.All)
             if (!_skinLists.ContainsKey(c.Id)) RefreshSkins();
-            return _skinLists[c.Id];
+            return _skinLists.TryGetValue(c.Id, out List<string>? list) ? list : s_noSkins; // (Kanden in a public build: not in Characters.All)
         }
 
         // (an extra character also needs the ADVANCED box's EXTRA CHARACTERS: MultiplayerMenu.ExtraRules.cs)
@@ -277,7 +289,7 @@ namespace MphRecomp.Frontend
             if (page is not (HunterPage or JoinHunterPage or LobbyPage or JoinLobbyPage)) return;
             RefreshSkins();
             // the pictures this page can show, drawn now if they aren't yet (the new characters first)
-            foreach (Character c in new[] { Characters.Trooper, Characters.DarkSamus, Characters.Samus, Characters.Sylux })
+            foreach (Character c in new[] { Characters.Trooper, Characters.DarkSamus, Characters.Samus, Characters.Sylux, Characters.Kanden, Characters.Noxus, Characters.Trace, Characters.Weavel, Characters.Spire })
             {
                 foreach (string skin in SkinsOf(c)) CharacterPictures.For(PickerHdRoot, PickerPicturesDir, skin);
             }
@@ -296,25 +308,53 @@ namespace MphRecomp.Frontend
         // ---- the pictures, drawn ahead (at the menus' start and after each import) ----
 
         private int _picturesWarmed = -1;
+        // every skin looked up on a worker (a few hundred file checks: tens of ms in the menus' first frame)
+        private System.Threading.Tasks.Task<(Dictionary<string, List<string>> Skins, int Queued)>? _picturesWarming;
 
         private void WarmPictures(MenuEngine menu)
         {
-            if (!CharacterPictures.HostRenders || menu.Page == null || _picturesWarmed == CharacterPictures.Generation) return;
+            if (_picturesWarming is { IsCompleted: true } done)
+            {
+                _picturesWarming = null;
+                if (done.IsFaulted)
+                {
+                    Log?.Invoke("multiplayer: character pictures not queued ahead: " + done.Exception!.GetBaseException().Message);
+                    return;
+                }
+                if (_skinLists.Count == 0) // (else a page asked for them meanwhile)
+                {
+                    foreach (var (id, list) in done.Result.Skins) _skinLists[id] = list;
+                }
+                if (done.Result.Queued > 0) Log?.Invoke($"multiplayer: {done.Result.Queued} character picture(s) queued ahead of SELECT HUNTER");
+                BakeAllColours();
+            }
+            if (!CharacterPictures.HostRenders || menu.Page == null || _picturesWarming != null || _picturesWarmed == CharacterPictures.Generation) return;
             _picturesWarmed = CharacterPictures.Generation;
             if (PickerHdRoot == null || PickerPicturesDir == null) return;
-            RefreshSkins();
+            _skinLists.Clear(); // (an import ended: looked up again)
+            _picturesWarming = LookUpAhead(PickerHdRoot, PickerPicturesDir);
+        }
+
+        // (apart: its lambda is garbage per call)
+        private static System.Threading.Tasks.Task<(Dictionary<string, List<string>>, int)> LookUpAhead(string hd, string pictures) =>
+            System.Threading.Tasks.Task.Run(() => LookUpPictures(hd, pictures));
+
+        private static (Dictionary<string, List<string>> Skins, int Queued) LookUpPictures(string hd, string pictures)
+        {
+            var skins = new Dictionary<string, List<string>>();
+            foreach (Character c in Characters.All) skins[c.Id] = Characters.Skins(c, hd);
             int queued = 0;
-            foreach (Character c in new[] { Characters.Trooper, Characters.DarkSamus, Characters.Samus, Characters.Sylux })
+            foreach (Character c in new[] { Characters.Trooper, Characters.DarkSamus, Characters.Samus, Characters.Sylux, Characters.Kanden, Characters.Noxus, Characters.Trace, Characters.Weavel, Characters.Spire })
             {
-                foreach (string skin in SkinsOf(c))
+                if (!Characters.Offered(c) || !skins.TryGetValue(c.Id, out List<string>? list)) continue; // (as SkinsOf)
+                foreach (string skin in list)
                 {
-                    if (CharacterPictures.For(PickerHdRoot, PickerPicturesDir, skin) == null && CharacterPictures.Pending(skin)) queued++;
+                    if (CharacterPictures.For(hd, pictures, skin) == null && CharacterPictures.Pending(skin)) queued++;
                 }
             }
-            if (CharacterPictures.For(PickerHdRoot, PickerPicturesDir, StandinPictures.GuardianPicture) == null
+            if (CharacterPictures.For(hd, pictures, StandinPictures.GuardianPicture) == null
                 && CharacterPictures.Pending(StandinPictures.GuardianPicture)) queued++;
-            if (queued > 0) Log?.Invoke($"multiplayer: {queued} character picture(s) queued ahead of SELECT HUNTER");
-            BakeAllColours();
+            return (skins, queued);
         }
 
         // dev: a file named bake_colours in the pictures folder queues every hunter and skin in all 8 lobby colours (the
@@ -330,7 +370,7 @@ namespace MphRecomp.Frontend
             {
                 seats.Add(new MatchPlayer { Hunter = h });
             }
-            foreach (Character c in new[] { Characters.Samus, Characters.Trooper, Characters.DarkSamus, Characters.Sylux })
+            foreach (Character c in new[] { Characters.Samus, Characters.Trooper, Characters.DarkSamus, Characters.Sylux, Characters.Kanden, Characters.Noxus, Characters.Trace, Characters.Weavel, Characters.Spire })
             {
                 foreach (string skin in SkinsOf(c).Where(s => !Characters.IsOriginal(s)))
                 {
@@ -1136,6 +1176,8 @@ namespace MphRecomp.Frontend
             _rim ??= RimOf(menu, tris, start, pi.Icon[0]);
             _greyRim ??= RimOf(menu, tris, start, pi.Off[6]);
             _syluxIcon ??= RimOf(menu, tris, start, pi.Icon[SyluxSlot]);
+            foreach (Character c in Characters.BrawlHunters)
+                if (Characters.Offered(c) && !_devIcons.ContainsKey(c.Base) && RimOf(menu, tris, start, pi.Icon[SlotOf(c)]) is { } di) _devIcons[c.Base] = di;
             var icons = new HashSet<int>();
             for (int k = 0; k < ShownSlots; k++)
             {
@@ -1158,7 +1200,7 @@ namespace MphRecomp.Frontend
                 Body(menu, tris, start, pi.Portrait[slot], skin, fit: (73.9f, 113.4f, 73, 65));
             }
             // Samus's and Sylux's pictures show the skin the chooser is on (ORIGINAL: the ROM's)
-            if (choosing && _chooser!.Slot is 0 or SyluxSlot) Body(menu, tris, start, pi.Portrait[_chooser.Slot], _chooser.Skins[_chooser.Focus], fit: (73.9f, 113.4f, 73, 65));
+            if (choosing && (_chooser!.Slot is 0 or SyluxSlot || BrawlHunter(_chooser.Slot) != null)) Body(menu, tris, start, pi.Portrait[_chooser.Slot], _chooser.Skins[_chooser.Focus], fit: (73.9f, 113.4f, 73, 65));
             if (choosing) DrawChooser(menu, tris, pi.Layer, _chooser!);
         }
 
@@ -1172,6 +1214,8 @@ namespace MphRecomp.Frontend
             _rim ??= RimOf(menu, IdleLook(menu, page, pi.Icon[0]), 0, pi.Icon[0]);
             _greyRim ??= RimOf(menu, IdleLook(menu, page, pi.Off[6]), 0, pi.Off[6]);
             _syluxIcon ??= RimOf(menu, IdleLook(menu, page, pi.Icon[SyluxSlot]), 0, pi.Icon[SyluxSlot]);
+            foreach (Character c in Characters.BrawlHunters)
+                if (Characters.Offered(c) && !_devIcons.ContainsKey(c.Base) && RimOf(menu, IdleLook(menu, page, pi.Icon[SlotOf(c)]), 0, pi.Icon[SlotOf(c)]) is { } di) _devIcons[c.Base] = di;
             if (_rim == null && !_rimMissing) Log?.Invoke("multiplayer: no SELECT HUNTER icon rim: the skin icons can't be drawn");
             _rimMissing = _rim == null;
         }
@@ -1352,10 +1396,12 @@ namespace MphRecomp.Frontend
         // a hunter's own round icon (SELECT HUNTER's, for ORIGINAL in a lobby badge): Samus's is the lit rim; Sylux's his
         // own icon (a hunter with skins: Prime 4's)
         private (byte[] Rgba, int W, int H, float U0, float V0, float U1, float V1)? _syluxIcon;
+        // (the icons of the hunters with a Brawl trophy skin, Characters.BrawlHunters)
+        private readonly Dictionary<Hunter, (byte[] Rgba, int W, int H, float U0, float V0, float U1, float V1)> _devIcons = new();
 
         private int RomIconTexture(MenuEngine menu, Hunter hunter)
         {
-            var icon = hunter == Hunter.Samus ? _rim : hunter == Hunter.Sylux ? _syluxIcon : null;
+            var icon = hunter == Hunter.Samus ? _rim : hunter == Hunter.Sylux ? _syluxIcon : _devIcons.TryGetValue(hunter, out var devIcon) ? devIcon : null;
             if (icon is not { } rim) return -1;
             // (the key kept per hunter, and the texture looked up before a closure is made: no garbage per frame)
             if (!_romIconKeys.TryGetValue(hunter, out string? key))
@@ -1419,14 +1465,12 @@ namespace MphRecomp.Frontend
         {
             x0 = y0 = float.MaxValue;
             x1 = y1 = float.MinValue;
-            for (int t = start; t < tris.Count; t++)
+            // (in place, no copies and no array a triangle: the lobby asks for every picture of every seat on every tick)
+            foreach (ref WidgetTri t in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(tris)[start..])
             {
-                if (tris[t].Item != item) continue;
-                foreach (UiVertex v in new[] { tris[t].A, tris[t].B, tris[t].C })
-                {
-                    x0 = MathF.Min(x0, v.X); x1 = MathF.Max(x1, v.X);
-                    y0 = MathF.Min(y0, v.Y); y1 = MathF.Max(y1, v.Y);
-                }
+                if (t.Item != item) continue;
+                x0 = MathF.Min(x0, MathF.Min(t.A.X, MathF.Min(t.B.X, t.C.X))); x1 = MathF.Max(x1, MathF.Max(t.A.X, MathF.Max(t.B.X, t.C.X)));
+                y0 = MathF.Min(y0, MathF.Min(t.A.Y, MathF.Min(t.B.Y, t.C.Y))); y1 = MathF.Max(y1, MathF.Max(t.A.Y, MathF.Max(t.B.Y, t.C.Y)));
             }
             return x1 > x0;
         }
@@ -1628,21 +1672,24 @@ namespace MphRecomp.Frontend
             if (item < 0 || Characters.IsOriginal(skin)) return;
             int at = -1;
             float alpha = 1, z = 0;
-            for (int t = start; t < tris.Count; t++)
+            Span<WidgetTri> all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(tris);
+            for (int t = start; t < all.Length; t++)
             {
-                if (tris[t].Item != item) continue;
+                if (all[t].Item != item) continue;
                 at = t;
-                alpha = tris[t].A.A;
-                z = tris[t].Z;
+                alpha = all[t].A.A;
+                z = all[t].Z;
                 break;
             }
             List<WidgetTri> quad = _bodyQuad; // (kept, and no lambda: Body runs per seat per frame)
             quad.Clear();
             if (at < 0 || !BodyQuad(menu, item, skin!, fit, alpha, z, quad)) return;
             int kept = 0;
-            for (int t = 0; t < tris.Count; t++)
+            for (int t = 0; t < all.Length; t++)
             {
-                if (tris[t].Item != item) tris[kept++] = tris[t];
+                if (all[t].Item == item) continue;
+                if (kept != t) all[kept] = all[t];
+                kept++;
             }
             tris.RemoveRange(kept, tris.Count - kept);
             at = Math.Min(at, tris.Count);

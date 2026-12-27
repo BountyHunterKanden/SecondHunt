@@ -19,7 +19,6 @@ Anything on the menus that isn't in yet shows a WORK IN PROGRESS box when you pi
   timer, a few stats and the artifact flags.
 - The speaker setting on OPTIONS > AUDIO is saved, but SURROUND and HEADPHONES sound the same as STEREO for now.
 - ERASE ALL DATA on OPTIONS isn't in yet.
-- Samus's arm cannons from the Prime games aren't part of the import yet.
 
 ## Multiplayer
 
@@ -30,6 +29,7 @@ Anything on the menus that isn't in yet shows a WORK IN PROGRESS box when you pi
 - Bots still get stuck for a moment on some _Echoes_ arenas.
 - The Pirate Trooper's wall cling doesn't hold on curved walls.
 - The Pirate Blaster doesn't leave a mark on walls yet.
+- Spire can get stuck getting into the upper tunnel in Cortex CPU, and the camera there still needs work.
 
 ## Controls
 
@@ -65,15 +65,15 @@ Google has been asked to review it.
 
 
 So far Second Hunt has mostly been tested on Snapdragon 8 Gen 2 hardware (AYN Odin 2 Portal, Galaxy S23) and one
-Windows PC. Reports from other phones, handhelds and PCs are very welcome.
+Windows PC. The Linux version is new and hasn't been tried on many PCs yet. Reports from other phones, handhelds and PCs are very welcome.
 
 ## If it crashes
 
 On Android the main menu offers to share the crash report the next time you open the game. You can also go to SECOND
-HUNT SETTINGS > APP > HELP and pick SHARE CRASH LOG (on Windows, OPEN CRASH LOG shows the folder). Attach the report to
+HUNT SETTINGS > APP > HELP and pick SHARE CRASH LOG (on Windows and Linux, OPEN CRASH LOG shows the folder). Attach the report to
 a bug report on the [Issues](https://github.com/BountyHunterKanden/SecondHunt/issues) page, with your device and what
 you were doing. It has no personal data in it. For a bad online match or anything else that isn't a crash, SHARE LOG
-(SAVE LOG on Windows) on the same page sends the game's log, from this run and the one before.
+(SAVE LOG on Windows and Linux) on the same page sends the game's log, from this run and the one before.
 
 ## What's planned
 
@@ -95,5 +95,4 @@ you were doing. It has no personal data in it. For a bad online match or anythin
 - Unlocking the sound test the original way (after the true ending's results screen). For now it's always open.
 - European, Japanese and Korean ROMs
 - Dual-screen devices, with the DS's second screen on a handheld's second display
-- More HD content from games you own: each Prime game's arm cannon and the other hunters
 - The rest of [MphRead's to-do list](MPHREAD_TODO.md)

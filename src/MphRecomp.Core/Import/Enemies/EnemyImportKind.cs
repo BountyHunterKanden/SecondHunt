@@ -90,8 +90,32 @@ namespace MphRecomp.Import.Enemies
             {
                 string at = path.Length == 0 ? $"{c.Id:x8}" : $"{path}/{c.Id:x8}";
                 if (c.Children != null) Leaves(c, at, cfg);
-                else cfg.Append($"p {at} {Convert.ToHexString(c.Data).ToLowerInvariant()}\n");
+                else cfg.Append($"p {at} {Convert.ToHexString(UsaNudge(at, c.Data)).ToLowerInvariant()}\n");
             }
+        }
+
+        // A property the later Echoes discs (Japan, Europe, Trilogy) store a few float steps off the USA disc: when the disc's
+        // bytes are the later ones (by their SHA-1), that float is moved back by its step count, so every disc writes the USA
+        // enemy.cfg (owner 2026-12-11: one output per item whatever the disc). The Grenchler's editor transform: z 4 steps
+        // higher on the later discs (the runtime never reads editor properties). Hashes and step counts only.
+        static readonly (string Path, string Sha1, int Float, int Steps)[] UsaNudges =
+        {
+            ("255a4580/5846524d", "7fbdc640e65bc9655793c6c924dfed43e713729e", 2, -4),
+        };
+
+        static byte[] UsaNudge(string path, byte[] data)
+        {
+            foreach ((string p, string sha1, int f, int steps) in UsaNudges)
+            {
+                if (p != path || data.Length < (f + 1) * 4) continue;
+                if (Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(data)).ToLowerInvariant() != sha1) continue;
+                byte[] d = (byte[])data.Clone();
+                uint bits = (uint)((d[f * 4] << 24) | (d[f * 4 + 1] << 16) | (d[f * 4 + 2] << 8) | d[f * 4 + 3]);
+                bits = (uint)(bits + steps);
+                d[f * 4] = (byte)(bits >> 24); d[f * 4 + 1] = (byte)(bits >> 16); d[f * 4 + 2] = (byte)(bits >> 8); d[f * 4 + 3] = (byte)bits;
+                return d;
+            }
+            return data;
         }
 
         // Echoes' clip effects in BodyFx's fx.cfg shape (BodyFx.Config.Load reads it back)
@@ -176,7 +200,7 @@ namespace MphRecomp.Import.Enemies
                     Agsc.Rendered? r = groups.Select(x => x.Render((ushort)m)).FirstOrDefault(x => x != null && x.Pcm.Length > 0);
                     if (r == null) continue;
                     MusyX.WriteWav(Path.Combine(dir, BodyFx.SfxFile(id)), r.Pcm, r.Rate);
-                    cfg.Append(Inv($"sfx {id} {m}\n"));
+                    cfg.Append(Inv($"sfx {id} {(recipe.Game == "mp2" ? EchoesUsaSfx.Number(id, m) : m)}\n"));
                 }
             }
             File.WriteAllText(Path.Combine(dir, "fx.cfg"), cfg.ToString());

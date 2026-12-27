@@ -41,6 +41,8 @@ internal sealed partial class CampaignRenderer
         MphRead.Scene.SeeThroughDecalFixOff = !MphRecomp.Config.RecompSettings.PublicBuild && args.Get("decalfix") == "off";
         // dev: skip a draw phase, "decal" or "trans" (LayeredDraw.DevSkip)
         MphRead.Rendering.LayeredDraw<MphRead.RenderItem>.DevSkip = MphRecomp.Config.RecompSettings.PublicBuild ? null : args.Get("layerskip");
+        // dev: a perf saving turned off for the run, for ON/OFF checks (PerfOff, CampaignRenderer.ItemUniforms.cs)
+        if (!MphRecomp.Config.RecompSettings.PublicBuild) PerfOff.Set(args.Get("perfoff"));
         var layout = args.Get("layout") == "reference" ? ControlLayout.Reference : ControlLayout.Prime;
         Hunter hunter = Enum.TryParse(args.Get("hunter"), out Hunter h) ? h : Hunter.Samus;
         string gunsRoot = Path.Combine(dataDir, "guns");
@@ -55,8 +57,9 @@ internal sealed partial class CampaignRenderer
         string gunId = explicitGun ?? (hunter == Hunter.Samus ? RecompSettings.Load(settingsPath).SamusSuit : "MP1PowerSuit");
         // a file saved with a non-suit picked (MP4Sylux, a Dark Samus, before the 2026-11-01 fix) wears MPH's own Samus
         if (explicitGun == null && !MphRecomp.Multiplayer.Characters.IsSamusSuit(gunId)) gunId = "original";
-        // a public build wears the picked suit's body and morph ball but keeps MPH's own arm cannon (owner 2026-10-07: the
-        // Prime arm cannons are held, the suits are public; was no HD gear at all, Beta 1): CampaignRenderer.StartGearLoad
+        // Dark Samus's file is Samus's hunter too, but holds her own cannon and wears her own body, never Samus's suit
+        if (explicitGun == null && string.Equals(args.Get("character"), MphRecomp.Multiplayer.Characters.DarkSamus.Id, StringComparison.OrdinalIgnoreCase)) gunId = "original";
+        // (a public build too, the arm cannon with the suit once both are imported: CampaignRenderer.StartGearLoad)
         string? gunDir = gunId is "none" or "original" ? null : Path.Combine(gunsRoot, gunId);
         // RECOMP SETTINGS -> pause -> resume hot-swaps Samus's suit whenever the player changes it there, even over an
         // explicit arg (cheap: a small file load, no GL work until the next draw); see ReloadGunFromSettings
@@ -70,7 +73,7 @@ internal sealed partial class CampaignRenderer
         renderer.PauseMenu.Arena = () => renderer._matchSettings?.Arena; // (9.2 F: a custom map's pause has MAP INFO)
         renderer.SettingsPath = settingsPath; // CampaignAudio.cs: RecompSettings.Music
         renderer.ReloadAimFromSettings();
-        renderer.PauseMenu.Resumed += () => { renderer.ReloadGunFromSettings(); renderer.ReloadTrooperFromSettings(); renderer.ReloadSyluxFromSettings(); renderer.ReloadAimFromSettings(); };
+        renderer.PauseMenu.Resumed += () => { renderer.ReloadGunFromSettings(); renderer.ReloadTrooperFromSettings(); renderer.ReloadSyluxFromSettings(); renderer.ReloadDarkSamusFromSettings(); renderer.ReloadAimFromSettings(); };
         renderer.PauseMenu.PhotoModeRequested += renderer.OpenPhotoMode; // PAUSED > PHOTO MODE (CampaignRenderer.PhotoMode.cs)
         renderer.PauseMenu.ControlsClosed += renderer.ReloadAimFromSettings; // the customizer from the ship's OPTIONS
         renderer.PauseMenu.QuitToMenu += () => renderer.ExitSink?.Invoke();
@@ -137,7 +140,9 @@ internal sealed partial class CampaignRenderer
         // and a replay being played back run without them; CampaignRenderer.Shutdown takes them down
         string? noMods = !string.IsNullOrEmpty(args.Get("replay")) ? "replay"
             : !string.IsNullOrEmpty(args.Get("net")) || MphRecomp.Multiplayer.Net.OnlineMatch.Current != null
-                || (!t_leadInBuild && MphRecomp.Multiplayer.Net.LanSession.Current != null) ? "network game" : null;
+                || (!t_leadInBuild && MphRecomp.Multiplayer.Net.LanSession.Current != null) ? "network game"
+            // (dev: the replay self-test checks this device's wiring; a gameplay mod left on would only make it refuse)
+            : !RecompSettings.PublicBuild && args.Get("replayselftest") is { Length: > 0 } and not "0" ? "replay self-test" : null;
         // (a match's gameplay mods start with each match instead: MatchReplay.StartMatchReplayed, so its replay records them)
         MphRecomp.Mods.LiveMods.Attach(dataDir, noMods, line => Log.Info("MPHMods", line), match: renderer._matchSettings != null);
         renderer.CountAsGame(); // (until its Shutdown: the menus' arena background waits for it, FrontendRenderer)

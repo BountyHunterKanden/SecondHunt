@@ -54,7 +54,16 @@ namespace MphRecomp.Arenas
             }
         }
 
-        public static PropModel? Find(int roomId, string name) => For(roomId).FirstOrDefault(p => p.Name == name);
+        // (a plain loop: the placer asks ~30 times a frame, and a lambda here made 130 KB of garbage a second, 12-23)
+        public static PropModel? Find(int roomId, string name)
+        {
+            IReadOnlyList<PropModel> props = For(roomId);
+            for (int i = 0; i < props.Count; i++)
+            {
+                if (props[i].Name == name) return props[i];
+            }
+            return null;
+        }
 
         // the lighting sample nearest p (its centre)
         public static CrateLight? LightAt(PropModel m, Vector3 p)

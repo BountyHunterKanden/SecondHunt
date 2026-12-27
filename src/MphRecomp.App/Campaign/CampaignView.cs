@@ -97,11 +97,15 @@ internal sealed partial class CampaignRenderer
         _warpBroken = false;
         RenderScaleGlReset(); // RENDER SCALE's target (CampaignRenderScale.cs)
         TextureFilterGlReset(); // TEXTURE / HUD FILTER's samplers (CampaignRenderer.TextureFilter.cs)
+        GunFxGlReset();
         DisruptionGlReset(); // the disruption wobble's copy (CampaignRenderer.Disruption.cs)
     }
 
     // Render, after the frame's clear, before the 3D passes. Applies the mode (the projection and HUD hooks take effect in
     // the next sim step) and, for Panini, sends the 3D passes to the offscreen target. True = call EndViewWarp after them.
+    // (its own method: the closure was made every frame, 12-23)
+    static Func<Vector2, Vector2> WarpHook(Scene scene, float d) => ndc => PaniniWarp.FromProjection(scene.PerspectiveMatrix, d).RenderToOutput(ndc);
+
     bool BeginViewWarp(Scene scene)
     {
         ViewMode mode = ShipOpen ? ViewMode.Wide : CurrentViewMode;
@@ -111,7 +115,7 @@ internal sealed partial class CampaignRenderer
         {
             // the HUD's 3D-placed markers follow the picture; the warp is rebuilt from the projection each call, so the
             // Imperialist's zoom (a narrower view, a weaker warp) stays matched
-            Scene.HostScreenWarp = d > 0 ? ndc => PaniniWarp.FromProjection(scene.PerspectiveMatrix, d).RenderToOutput(ndc) : null;
+            Scene.HostScreenWarp = d > 0 ? WarpHook(scene, d) : null;
             _warpHookD = d;
             _warpHookScene = scene;
         }
@@ -234,7 +238,10 @@ internal sealed partial class CampaignRenderer
             // the offscreen target), as modern games draw viewmodels
             GLES30.GlDepthMask(true);
             GLES30.GlDepthFunc(GLES30.GlLess);
+            DrawPrimeGunFx(scene, over: true); // under the gun, as Prime draws them
             DrawPrimeGun(scene, GLES30.GlLess);
+            DrawPrimeGunBeams(scene, over: true); // out of it, while a Prime 1 cannon charges
+            DrawPrimeBloom(over: true); // (CampaignRenderer.PrimeBloom.cs)
         }
     }
 

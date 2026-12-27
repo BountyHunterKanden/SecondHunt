@@ -5,6 +5,7 @@ using System.Linq;
 using MphRead;
 using MphRecomp.Import;
 
+// (Super Smash Bros. Brawl is the sixth card since 0.7.0, the HD hunters: the five drawn narrower to make room.)
 // IMPORT GAMES as five game cards (owner 2026-10-08: "make the importer menu a bit more visually lively", like the
 // game-look REPLAYS page; picked mockup B, extract_out/import_mockups/mockups/B_cards_*.png). The rows page it was (page
 // IMPORT GAMES, RecompMenus.cs) stays the page: its back, B, title and DELETE ALL corner are kept, its rows and panel are
@@ -26,10 +27,10 @@ namespace MphRecomp.Frontend
         public static bool IsImportCardsPage(MenuPage page) => page.Index >= 0 && (page.Index == s_cardsPage || page.Index == s_gamePage);
 
         private const int ImportCardCall = 2200; // + the card
-        private const int Cards = 5;
+        private const int Cards = 6;
 
         // ---- geometry (menu units, Y up; MenuLayout.ImportCards shows x -60..316 at the setup pages' touch scale) ----
-        private const float CardX0 = -45.94f, CardW = 66.67f, CardGap = 3.64f, CardTop = -22.26f, CardH = 148.48f, CardEdge = 0.4f;
+        private const float CardX0 = -45.94f, CardW = 55.6f, CardGap = 2.86f, CardTop = -22.26f, CardH = 148.48f, CardEdge = 0.4f;
         private const float PlateInset = 3.64f, PlateH = 60.61f, Emblem = 42.42f;
         private const float TitleGap = 3.64f, TitlePitch = 8.08f, TitleBlock = 18.59f, PlatformPitch = 8.08f;
         private const float KindIcon = 8.08f, KindAfterIcon = 1.62f, KindAfterCount = 4.44f, KindPitch = 10.1f;
@@ -39,7 +40,7 @@ namespace MphRecomp.Frontend
         private static readonly (float R, float G, float B) Grey = (150 / 255f, 150 / 255f, 150 / 255f);
 
         // the card items on the page (-1 = none), the one focused last, the item whose look says the page has come in
-        private readonly int[] _cardItems = { -1, -1, -1, -1, -1 };
+        private readonly int[] _cardItems = { -1, -1, -1, -1, -1, -1 };
         private int _cardFocus, _cardsSettle = -1;
         private bool _cardsChained;
         private MenuSounds? _cardSounds;
@@ -65,6 +66,7 @@ namespace MphRecomp.Frontend
         private static string[] TitleLines(ImportGames.GameRow row)
         {
             if (row.Id == ImportGames.TrilogyId) return new[] { "metroid prime", "trilogy" };
+            if (row.Id == "ssbb") return new[] { "smash bros.", "brawl" };
             string t = row.Title.ToLowerInvariant();
             int colon = t.IndexOf(": ", StringComparison.Ordinal);
             return t.Length > 13 && colon > 0 ? new[] { t[..(colon + 1)], t[(colon + 2)..] } : new[] { t };
@@ -121,6 +123,7 @@ namespace MphRecomp.Frontend
                 {
                     before?.Invoke();
                     ImportRenders.Forget();
+                    ImportBanners.Forget();
                     OnCardsChanged();
                     OnGamePageChanged();
                 };
@@ -133,7 +136,9 @@ namespace MphRecomp.Frontend
             return (x0, x0 + CardW);
         }
 
-        private void ReadCards()
+        private void ReadCards() => Import.Once(ReadCardsNow);
+
+        private void ReadCardsNow()
         {
             var cards = new CardInfo[Cards];
             for (int k = 0; k < Cards && k < ImportGames.GameRows.Length; k++)
@@ -160,11 +165,11 @@ namespace MphRecomp.Frontend
                 }
                 Kind(ImportCardPictures.Suit, g.Items.Count(ImportGames.IsSuit));
                 Kind(ImportCardPictures.Ball, g.Items.Count(ImportGames.IsBall));
-                Kind(ImportCardPictures.Creature, g.Items.Count(i => i.Kind == "hd" && !ImportGames.IsSuit(i) && !ImportGames.IsBall(i)));
+                Kind(ImportCardPictures.Creature, g.Items.Count(i => i.Kind == "hd" && !ImportGames.IsSuit(i) && !ImportGames.IsBall(i) || ImportGames.IsBrawlHunter(i)));
                 Kind(ImportCardPictures.Radar, g.Items.Count(i => i.Kind == "arenas"));
                 Kind(ImportCardPictures.Music, g.Items.Count(i => i.Kind == "music"));
                 // the card's picture: the first imported suit's render, else a character's, a morph ball's, an arena's
-                var shown = g.Items.Where(ImportGames.Imported).OrderBy(i => ImportGames.IsSuit(i) ? 0 : i.Kind == "hd" && !ImportGames.IsBall(i) ? 1
+                var shown = g.Items.Where(ImportGames.Imported).OrderBy(i => ImportGames.IsSuit(i) ? 0 : i.Kind == "hd" && !ImportGames.IsBall(i) || ImportGames.IsBrawlHunter(i) ? 1
                     : ImportGames.IsBall(i) ? 2 : 3).ToList();
                 (int gDone, int gTotal) = ImportGames.TileCount(g);
                 cards[k] = new CardInfo(row, true, gDone, gTotal, kinds,
@@ -323,13 +328,17 @@ namespace MphRecomp.Frontend
             // emblem goes small in its corner
             float px0 = x0 + PlateInset, px1 = x1 - PlateInset, ptop = top - PlateInset, pbottom = ptop - PlateH;
             Fill(px0, ptop, px1, pbottom, 0, 0, 0, 0.47f, tag);
-            if (CardRender(info, px0, ptop, px1, pbottom, tag)) DrawEmblem(info.Row, px0 + CornerInset, ptop - CornerInset, CornerEmblem, true, tag);
+            if (CardRender(info, px0, ptop, px1, pbottom, tag))
+            {
+                // (not over Brawl's grid or the trilogy's stack: it would hide a hunter)
+                if (info.Row.Id != ImportGames.TrilogyId && info.Shown?.Any(ImportGames.IsBrawlHunter) != true) DrawEmblem(info.Row, px0 + CornerInset, ptop - CornerInset, CornerEmblem, true, tag);
+            }
             else DrawEmblem(info.Row, (px0 + px1) / 2 - Emblem / 2, ptop - (PlateH - Emblem) / 2, Emblem, !soon, tag);
             Box(px0, ptop, px1, pbottom, tag, greyed: soon);
 
             // name (the picked disc's own banner instead, once there is one: ImportBanners), discs
             float y = pbottom - TitleGap;
-            string? banner = ImportBanners.For(ImportRoot, info.Source);
+            string? banner = ImportBanners.For(ImportRoot, info.Source, info.Row.Id, Import);
             if (banner != null && DrawPng(banner, mid - BannerCardW / 2, y + BannerCardLift, mid + BannerCardW / 2, y + BannerCardLift - BannerCardH, tag))
             {
                 y -= BannerCardBlock;
@@ -337,10 +346,10 @@ namespace MphRecomp.Frontend
             else
             {
                 string[] lines = TitleLines(info.Row);
-                for (int i = 0; i < lines.Length && i < 2; i++) ScaledText(lines[i], mid, y - TitlePitch * i, 2, soon ? Grey : Orange, tag, 0.8f);
+                for (int i = 0; i < lines.Length && i < 2; i++) ScaledText(lines[i], mid, y - TitlePitch * i, 2, soon ? Grey : Orange, tag, 0.7f);
                 y -= TitleBlock;
             }
-            ScaledText(Platform(info.Row), mid, y, 2, Pale, tag, 0.5f);
+            ScaledText(Platform(info.Row), mid, y, 2, Pale, tag, 0.46f);
             y -= PlatformPitch;
 
             // what the disc makes: three to a row, each row centred
@@ -381,7 +390,7 @@ namespace MphRecomp.Frontend
         }
 
         // the banner on a card: 2.9 times its 96 x 32 (the mockup's 278 x 93 px), its top 6 px above the title's
-        private const float BannerCardW = 56.24f, BannerCardH = 18.75f, BannerCardLift = 1.21f, BannerCardBlock = 19.56f;
+        private const float BannerCardW = 50.4f, BannerCardH = 16.8f, BannerCardLift = 1.21f, BannerCardBlock = 19.56f;
 
         // the import-again badge: its centre this far inside the card's corner
         private const float AlertBadge = 11.31f, AlertIn = 1.21f;
@@ -394,7 +403,10 @@ namespace MphRecomp.Frontend
         // emblem meanwhile) rather than showing a later one
         private bool CardRender(CardInfo info, float x0, float top, float x1, float bottom, int tag)
         {
+            if (info.Row.Id == ImportGames.TrilogyId)
+                return SamusStack(x0, top, x1, bottom, tag);
             if (info.Shown == null) return false;
+            if (info.Shown.Any(ImportGames.IsBrawlHunter)) return HunterGrid(info.Shown.Where(ImportGames.IsBrawlHunter).ToList(), x0, top, x1, bottom, tag);
             foreach (ImportItemInfo item in info.Shown)
             {
                 string? png = ImportRenders.For(ImportRoot, item, out bool pending);
@@ -415,6 +427,62 @@ namespace MphRecomp.Frontend
                 return true;
             }
             return false;
+        }
+
+        // the trilogy's plate: the Samuses of Prime 1, 2 and 3's cards, helmet and shoulders, one under the other (owner
+        // 2026-12-25: "the three samuss to the left stacked", not the disc's own picture of her). A game with no suit imported has
+        // none; the emblem without any, or until they're all drawn
+        private bool SamusStack(float x0, float top, float x1, float bottom, int tag)
+        {
+            var suits = new List<UiTexture>();
+            foreach (string id in ImportGames.TrilogyGames)
+            {
+                CardInfo? card = _cardInfos?.FirstOrDefault(c => c != null && c.Row.Id == id);
+                foreach (ImportItemInfo item in card?.Shown?.Where(ImportGames.IsSuit) ?? Enumerable.Empty<ImportItemInfo>())
+                {
+                    string? png = ImportRenders.For(ImportRoot, item, out bool pending);
+                    if (pending) return false;
+                    if (png == null || PngTexture(png) is not UiTexture tex) continue;
+                    suits.Add(tex);
+                    break;
+                }
+            }
+            if (suits.Count == 0) return false;
+            float h = (top - bottom) / suits.Count;
+            for (int i = 0; i < suits.Count; i++)
+            {
+                float y = top - i * h, tall = h / (x1 - x0) * suits[i].Width / suits[i].Height;
+                float from = Math.Clamp(StackFrom * suits[i].Width / suits[i].Height, 0, MathF.Max(0, 1 - tall));
+                Quad(suits[i].Id, x0, y, x1, y - h, 0, from, 1, from + tall, 1, 1, 1, 1, tag);
+            }
+            return true;
+        }
+
+        // a stacked Samus starts this share of her picture's width down (just over her helmet)
+        private const float StackFrom = 0.23f;
+
+        // Brawl's plate: the busts of the hunters imported, all six as 3 rows of 2 (owner 2026-12-25; 2 rows of 3 cut the faces
+        // at the sides). The emblem until they're all drawn
+        private bool HunterGrid(List<ImportItemInfo> hunters, float x0, float top, float x1, float bottom, int tag)
+        {
+            var busts = new List<UiTexture>();
+            foreach (ImportItemInfo item in hunters)
+            {
+                string? png = ImportRenders.For(ImportRoot, item, out bool pending);
+                if (pending) return false;
+                if (png != null && PngTexture(png) is UiTexture tex) busts.Add(tex);
+            }
+            if (busts.Count == 0) return false;
+            int across = busts.Count > 2 ? 2 : 1, down = (busts.Count + across - 1) / across;
+            float w = (x1 - x0) / across, h = (top - bottom) / down;
+            for (int i = 0; i < busts.Count; i++)
+            {
+                float left = x0 + i % across * w, y = top - i / across * h;
+                // his height whole, the middle of the bust picture (it's a wide one: the game page's tile)
+                float cut = MathF.Max(0, (1 - w / h * busts[i].Height / busts[i].Width) / 2);
+                Quad(busts[i].Id, left, y, left + w, y - h, cut, 0, 1 - cut, 1, 1, 1, 1, 1, tag);
+            }
+            return true;
         }
 
         // a cached PNG (a disc's banner, an import's render) as a texture; null when it can't be read (then the base look
@@ -452,7 +520,7 @@ namespace MphRecomp.Frontend
             string name = row.Id == ImportGames.TrilogyId ? ImportCardPictures.Discs3 : row.Available ? ImportCardPictures.Disc : ImportCardPictures.Lock;
             Picture(name, x, top, d, off: !lit, tag);
             if (name != ImportCardPictures.Disc) return;
-            string digit = row.Id.Length > 2 && char.IsDigit(row.Id[2]) ? row.Id[2..] : "";
+            string digit = row.Id.Length > 2 && char.IsDigit(row.Id[2]) ? row.Id[2..] : row.Id == "ssbb" ? "B" : "";
             float scale = d * 3 / 64;
             var colour = lit ? (230 / 255f, 99 / 255f, 16 / 255f) : (90 / 255f, 90 / 255f, 90 / 255f);
             ScaledText(digit, x + d / 2 + scale * 0.5f, top - (d / 2 - 4 * scale), 2, colour, tag, scale);
@@ -464,7 +532,7 @@ namespace MphRecomp.Frontend
             int size = d > 20 ? 256 : 64, samples = d > 20 ? 2 : 4;
             (float, float)[]? suit = name == ImportCardPictures.Suit ? MedalS() : null;
             UiTexture tex = _drawMenu!.Widgets.Textures.GetOrAdd($"import card {name} {size}{(off ? " off" : "")}",
-                () => ImportCardPictures.Draw(name, size, samples, off, suit));
+                () => ImportCardPictures.Get(name, size, samples, off, suit));
             Quad(tex.Id, x, top, x + d, top - d, 0, 0, 1, 1, 1, 1, 1, 1, tag);
         }
 
@@ -475,11 +543,31 @@ namespace MphRecomp.Frontend
         {
             if (_medalSRead) return _medalS;
             _medalSRead = true;
+            if (ImportCardPictures.SuitAhead is { } ahead && ahead.Item1 == MphRead.Paths.FileSystem) return _medalS = ahead.Item2;
             int id = Still(@"results\medalgold").Select(t => t.TextureId).FirstOrDefault(t => t >= 0, -1);
             if (id < 0) return null;
             UiTexture medal = _drawMenu!.Widgets.Textures[id];
             _medalS = ImportCardPictures.SuitFromMedal(medal.Width, medal.Height, medal.Rgba);
             return _medalS;
+        }
+
+        // on a worker (WarmLists): the same medal, read by a widget reader of its own
+        private static void DrawSuitAhead(MenuFile file)
+        {
+            if (ImportCardPictures.SuitAhead != null) return; // (the menus back after a match)
+            try
+            {
+                string root = MphRead.Paths.FileSystem;
+                var textures = new UiTextureCache();
+                var widgets = new MenuWidgets(file, textures);
+                var tris = new List<WidgetTri>();
+                widgets.Evaluate(widgets.Instance(@"results\medalgold_Model.bin", null), 0, loop: true, alpha: 1, tris);
+                int id = tris.Select(t => t.TextureId).FirstOrDefault(t => t >= 0, -1);
+                if (id < 0) return;
+                UiTexture medal = textures[id];
+                ImportCardPictures.DrawSuitAhead(root, ImportCardPictures.SuitFromMedal(medal.Width, medal.Height, medal.Rgba));
+            }
+            catch (Exception) { /* a head start only: the cards read it themselves */ }
         }
 
         // the progress bar (ours): a black track in the setup boxes' outline, a cell per item, the imported ones orange

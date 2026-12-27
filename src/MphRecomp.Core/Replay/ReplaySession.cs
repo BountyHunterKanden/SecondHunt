@@ -190,14 +190,15 @@ namespace MphRecomp.Replay
             File = file;
         }
 
-        // refusals known before loading anything: a different sim, a different fixed AI aspect, an arena this device
-        // doesn't have (an imported arena not imported here)
-        public static string? CheckBeforeStart(ReplayFile file)
+        // refusals known before loading anything, for what can't play exactly whatever the steps hold: a file this build
+        // can't read whole (an older Trooper, Pipeline's older water, a network input this build doesn't have), a different
+        // fixed AI aspect, an arena or custom map this device doesn't have, gameplay mods not here. Not the version that
+        // recorded it (owner 2026-12-11: "any replay that can accurately be played back ... is always allowed ... regardless
+        // of game version"): whether one plays exactly on this build is settled by playing it (ReplayVerdict, ReplayProof).
+        // modsCheck: the menus' own check of the installed mods (LiveMods.InstalledCheck); null = ModsCheck. A headless
+        // playthrough passes none: it runs no mods, so a modded match must stay refused there
+        public static string? CheckBeforeStart(ReplayFile file, Func<IReadOnlyList<ReplayMod>, string?>? modsCheck = null)
         {
-            if (file.SimVersion != ReplayFile.CurrentSimVersion)
-            {
-                return $"recorded with game logic version {file.SimVersion}; this build plays version {ReplayFile.CurrentSimVersion}";
-            }
             if (file.OldTrooper)
             {
                 return "recorded with an older Trooper; this build's Trooper plays differently";
@@ -230,8 +231,15 @@ namespace MphRecomp.Replay
             }
             if (file.Mods.Count > 0)
             {
+                // (a modded match can't be played headless -- its mods' Lua runs in the app only -- so the menus' check can't
+                // prove one recorded by another build: it keeps the game logic version check it always had)
+                if (file.SimVersion != ReplayFile.CurrentSimVersion)
+                {
+                    return $"recorded with game logic version {file.SimVersion}; this build plays version {ReplayFile.CurrentSimVersion}";
+                }
                 // format 75: the gameplay mods the match ran with must be here, unchanged (Mods/LiveMods.CheckRecorded)
-                return ModsCheck != null ? ModsCheck(file.Mods) : $"missing mod {file.Mods[0].Id} {file.Mods[0].Version}";
+                modsCheck ??= ModsCheck;
+                return modsCheck != null ? modsCheck(file.Mods) : $"missing mod {file.Mods[0].Id} {file.Mods[0].Version}";
             }
             return null;
         }
@@ -276,7 +284,7 @@ namespace MphRecomp.Replay
         public string? CheckAfterStart()
         {
             if (File.Data.Length > 0
-                && ReplayData.Compare(File.Data, ReplayData.Fingerprint(File.Settings.Arena, File.Settings.Mode), File.Settings.Arena) is string why)
+                && ReplayData.Compare(File.Data, ReplayData.Fingerprint(File.Settings.Arena, File.Settings.Mode), File.Settings.Arena, File.Settings.Mode) is string why)
             {
                 return why;
             }

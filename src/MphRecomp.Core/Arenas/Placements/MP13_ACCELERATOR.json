@@ -2,7 +2,7 @@
   "Room": "MP13 ACCELERATOR",
   "RoomId": 106,
   "Arena": "Fuel Stack",
-  "Saved": "2026-10-10 14:03:48",
+  "Saved": "2026-12-27 01:47:54",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -12,9 +12,30 @@
         -15.926
       ],
       "RespawnSeconds": 5
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        9.958,
+        26,
+        8.052
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        8.779,
+        26,
+        6.927
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

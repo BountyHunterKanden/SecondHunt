@@ -272,6 +272,11 @@ namespace MphRecomp.Import.Bodies
 
         public IEnumerable<(string Path, string Sha1)> Sources(ImportRecipe recipe)
         {
+            if (recipe.Game == "ssbb")   // an HD Brawl hunter: the trophy file (BrawlBody/TrophyImporter.cs)
+            {
+                foreach ((string, string) f in BrawlBody.TrophyImporter.Sources(recipe)) yield return f;
+                yield break;
+            }
             HdRecipe h = HdRecipe.From(recipe);
             if (h.Game == "mp4") yield break;   // Prime 4: the assets themselves are checked as they're read (BeyondBody)
             foreach (HdRecipe.PakRef p in h.Paks) yield return (p.Name, p.Sha1);
@@ -279,6 +284,7 @@ namespace MphRecomp.Import.Bodies
 
         public void Run(ImportContext ctx, ImportRecipe recipe, string outDir, Action<float, string> progress, CancellationToken ct)
         {
+            if (recipe.Game == "ssbb") { BrawlBody.TrophyImporter.Run(ctx, recipe, outDir, progress, ct); return; }
             HdRecipe h = HdRecipe.From(recipe);
             if (h.Game == "mp4")
             {

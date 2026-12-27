@@ -73,6 +73,11 @@ namespace MphRecomp.Config
         // the IMPERIALIST RETICLE part's own reticle (the game's zoom reticle while the Imperialist is held; owner
         // 2026-11-29 "the imp reticle needs to be specifically editable ... in the hud editor"), kept like Reticles
         public Dictionary<string, HudReticle> SniperReticles { get; private set; } = new();
+        // the player's reticle LIBRARY (owner 2026-12-12, Config/HudReticle.cs SavedReticle): one list for every hunter and
+        // both reticle parts, saved with the editor's SAVE like the rest (so its UNDO and EXIT cover it too)
+        public List<SavedReticle> Library { get; private set; } = new();
+        public const int MaxLibrary = 32;
+        public const string LibraryPrefix = "SAVED ";
 
         // the two parts that are a reticle of layers: RETICLE and IMPERIALIST RETICLE
         public static bool IsReticle(string? id) => id is "reticle" or "sniper";
@@ -238,6 +243,34 @@ namespace MphRecomp.Config
             SniperReticles.Clear();
         }
 
+        // ---- the reticle library ----
+
+        // the entry this reticle is (-1: none)
+        public int LibraryIndexOf(HudReticle r)
+        {
+            for (int i = 0; i < Library.Count; i++)
+            {
+                if (Library[i].Reticle.Same(r)) return i;
+            }
+            return -1;
+        }
+
+        // a copy of the reticle into the library under the lowest free "SAVED n"; null when the library is full
+        public SavedReticle? AddToLibrary(HudReticle r)
+        {
+            if (Library.Count >= MaxLibrary) return null;
+            var used = new HashSet<int>();
+            foreach (SavedReticle e in Library)
+            {
+                if (e.Name.StartsWith(LibraryPrefix, StringComparison.Ordinal) && int.TryParse(e.Name.AsSpan(LibraryPrefix.Length), out int k)) used.Add(k);
+            }
+            int n = 1;
+            while (used.Contains(n)) n++;
+            var saved = new SavedReticle { Name = LibraryPrefix + n, Reticle = r.Copy() };
+            Library.Add(saved);
+            return saved;
+        }
+
         // whether a hunter has any change of its own (the settings page's hunter list)
         public bool HasOwn(string key) =>
             key != All && ((Layouts.TryGetValue(key, out var l) && l.Count > 0) || (Styles.TryGetValue(key, out var s) && s.Count > 0)
@@ -267,6 +300,7 @@ namespace MphRecomp.Config
             foreach ((string p, var map) in Styles) c.Styles[p] = new Dictionary<string, string>(map);
             foreach ((string p, HudReticle r) in Reticles) if (r != null) c.Reticles[p] = r.Copy();
             foreach ((string p, HudReticle r) in SniperReticles) if (r != null) c.SniperReticles[p] = r.Copy();
+            foreach (SavedReticle e in Library) if (e != null) c.Library.Add(e.Copy());
             return c;
         }
 
@@ -278,6 +312,7 @@ namespace MphRecomp.Config
                 Styles = s.HudStyles ?? new(),
                 Reticles = s.HudReticles ?? new(),
                 SniperReticles = s.HudSniperReticles ?? new(),
+                Library = s.HudReticleLibrary ?? new(),
                 PerHunter = s.HudPerHunter,
                 Shared = new HashSet<string>(s.HudSharedParts ?? new List<string>()),
             };
@@ -288,8 +323,55 @@ namespace MphRecomp.Config
             }
             foreach (HudReticle r in c.Reticles.Values) r.Clamp();
             foreach (HudReticle r in c.SniperReticles.Values) r.Clamp();
+            c.Library.RemoveAll(e => e.Reticle == null || e.Reticle.Layers == null);
+            if (c.Library.Count > MaxLibrary) c.Library.RemoveRange(MaxLibrary, c.Library.Count - MaxLibrary);
+            foreach (SavedReticle e in c.Library)
+            {
+                e.Name ??= "";
+                e.Reticle.Clamp();
+            }
             c.SplitMatchInfo();
+            c.SplitAltParts(s.DroneDialsSwapped);
             return c;
+        }
+
+        // the alt form's parts, split 2026-12-26 (owner: "the blaster and laser should be separate elements"; BOOST off BOMBS
+        // so BOMBS is the same part on every hunter): what was saved under "bombs" and "drone" goes to both halves, marked
+        // LayoutEdit.Pair so each still draws where it did. SWAP DRONE DIALS (dropped) becomes a mark too; SaveTo turns it off
+        static readonly (string Old, string[] Parts)[] AltParts =
+        {
+            ("bombs", new[] { "bomb", "boost" }), ("drone", new[] { "droneburst", "dronelaser" }),
+        };
+
+        void SplitAltParts(bool dialsSwapped)
+        {
+            foreach ((string old, string[] parts) in AltParts)
+            {
+                bool swapped = dialsSwapped && old == "drone", used = swapped;
+                int pair = swapped ? 2 : 1;
+                foreach (var map in Layouts.Values)
+                {
+                    if (!map.Remove(old, out LayoutEdit? e) || e == null) continue;
+                    used = true;
+                    foreach (string id in parts)
+                    {
+                        if (map.ContainsKey(id)) continue;
+                        LayoutEdit n = e.Copy();
+                        n.Pair = pair;
+                        map[id] = n;
+                    }
+                }
+                foreach (var map in Styles.Values)
+                {
+                    if (!map.Remove(old, out string? st) || st == null) continue;
+                    used = true;
+                    foreach (string id in parts) map.TryAdd(id, st);
+                }
+                if (Shared.Remove(old)) Shared.UnionWith(parts);
+                if (!used) continue;
+                // (a style with no edit has its old place too)
+                foreach (string id in parts) Map(Layouts, All).TryAdd(id, new LayoutEdit { Pair = pair });
+            }
         }
 
         // the parts MATCH INFO ("match") split into (owner 2026-11-29: "match info should be split i think it should be changed
@@ -364,17 +446,20 @@ namespace MphRecomp.Config
             s.HudStyles = c.Styles;
             s.HudReticles = c.Reticles;
             s.HudSniperReticles = c.SniperReticles;
+            s.HudReticleLibrary = c.Library;
             s.HudPerHunter = c.PerHunter;
             var shared = new List<string>(c.Shared);
             shared.Sort(StringComparer.Ordinal);
             s.HudSharedParts = shared;
+            s.DroneDialsSwapped = false; // (in the layouts now, SplitAltParts)
         }
 
         static LayoutEdit? Master(Dictionary<string, Dictionary<string, LayoutEdit>> layouts, string id) =>
             layouts.TryGetValue(All, out var all) && all.TryGetValue(id, out LayoutEdit? e) ? e : null;
 
         static bool Same(LayoutEdit a, LayoutEdit b) =>
-            a.X == b.X && a.Y == b.Y && a.Anchor == b.Anchor && a.Scale == b.Scale && a.Opacity == b.Opacity && a.Hidden == b.Hidden && a.Shown == b.Shown;
+            a.X == b.X && a.Y == b.Y && a.Anchor == b.Anchor && a.Scale == b.Scale && a.Opacity == b.Opacity && a.Hidden == b.Hidden && a.Shown == b.Shown && a.Pair == b.Pair
+            && (a.AtRest == b.AtRest || !a.Moved && a.Scale == 1);
 
         static string Json(HudReticle r) => JsonSerializer.Serialize(r);
 
@@ -384,7 +469,7 @@ namespace MphRecomp.Config
             var s = new RecompSettings();
             SaveTo(s);
             return JsonSerializer.Serialize(s.HudLayouts) + JsonSerializer.Serialize(s.HudStyles) + JsonSerializer.Serialize(s.HudReticles) + JsonSerializer.Serialize(s.HudSniperReticles)
-                + s.HudPerHunter + string.Join(",", s.HudSharedParts ?? new List<string>());
+                + JsonSerializer.Serialize(s.HudReticleLibrary) + s.HudPerHunter + string.Join(",", s.HudSharedParts ?? new List<string>());
         }
 
         static void RemoveEmpty<T>(Dictionary<string, Dictionary<string, T>> maps)

@@ -30,6 +30,11 @@ namespace MphRecomp.App;
 // Before the jump pad, "Invisible wall" (owner 2026-12-02, Phendrana Shorelines): the first D-up / Select marks one end on
 // the floor, the second the other end; the wall between them stops players only (shots pass), 20 units over the higher end.
 // It shows here as a see-through force field (never in a match); D-down deletes the wall nearest you.
+// Before the invisible wall, "Max height" (owner 2026-12-25, "make a max height so i can make it so players cant jump above
+// where i want"): one for the room, players only. SELECT sets it at the height of the spot you aim at (a wall, a ledge, a
+// ceiling), D-up at your head right now (press it mid-jump), D-down clears it. A jump or a pad's throw stops there, head
+// first; nobody is pushed down and a floor above it can still be walked on. The blue grid shows it while it's picked.
+// (The "Bot paths" HEIGHT LIMIT is the bots' own: it only cuts their path nodes.)
 // The last choice, "Off in a mode" (owner 2026-12-03, "a way to remove elements per game mode ... some jump pads in main
 // gyro chamber for capture only"): D-up / Select step through the modes (Battle, Survival, Capture, Bounty, Nodes,
 // Defender, Prime Hunter; a Teams mode counts as its plain one); D-down switches the nearest jump pad (yours or the
@@ -67,11 +72,11 @@ internal sealed partial class CampaignRenderer
         _placeStartBotPaths = args.Get("place") == "botpaths";
     }
 
-    // the choices: every placeable pickup, then (Echoes arenas) the affinity crate, the prop, the modes' elements, an
-    // invisible wall, a jump pad, then a player spawn
+    // the choices: every placeable pickup, then (Echoes arenas) the affinity crate, the prop, the modes' elements, the max
+    // height, an invisible wall, a jump pad, then a player spawn
     int PlaceChoices => BotStart + (BotPathsOffered ? 3 : 0);   // (Bot paths: no bots here, bots can stand here, height limit)
-    // the three "Bot paths" choices come last (PickupPlacer.BotPaths.cs); the five before them are counted back from here
-    int BotStart => ModeStart + Modes.Length + 5;
+    // the three "Bot paths" choices come last (PickupPlacer.BotPaths.cs); the six before them are counted back from here
+    int BotStart => ModeStart + Modes.Length + 6;
     int ModeStart => PropIndex + (CanPlaceProp ? 1 : 0);
     int PropIndex => PickupPlacement.Placeable.Length + (_placer?.CanPlaceCrate == true ? 1 : 0);
     bool CanPlaceProp => _placer?.CanPlaceProp(PlacedProps.CliffCrate) == true;
@@ -84,6 +89,7 @@ internal sealed partial class CampaignRenderer
     (string Kind, int Team)? PlacingMode => _placeIndex >= ModeStart && _placeIndex < ModeStart + Modes.Length
         ? Modes[_placeIndex - ModeStart] : null;
     bool PlacingCrate => _placer?.CanPlaceCrate == true && _placeIndex == PickupPlacement.Placeable.Length;
+    bool PlacingMaxHeight => _placeIndex == BotStart - 6;
     bool PlacingWall => _placeIndex == BotStart - 5;
     bool PlacingPad => _placeIndex == BotStart - 4;
     bool PlacingSpawn => _placeIndex == BotStart - 3;
@@ -100,6 +106,8 @@ internal sealed partial class CampaignRenderer
         if (PlacingPad) return _padStart is Vector3 ps
             ? $"Jump pad: now mark WHERE IT LANDS (pad at {ps.X:0.0}, {ps.Y:0.0}, {ps.Z:0.0})"
             : $"Jump pad ({_placer?.PadCount ?? 0} placed): mark the pad first";
+        if (PlacingMaxHeight) return _placer?.MaxHeight is float top
+            ? $"Max height: {top:0.0}, the blue grid (no player's head rises past it)" : "Max height: none set (players only)";
         if (PlacingWall) return _wallStart is Vector3 ws
             ? $"Invisible wall: now mark ITS OTHER END (first end at {ws.X:0.0}, {ws.Y:0.0}, {ws.Z:0.0})"
             : $"Invisible wall ({_placer?.WallCount ?? 0} placed; stops players, not shots): mark one end";
@@ -170,6 +178,12 @@ internal sealed partial class CampaignRenderer
         if (PlacingBotPaths)
         {
             changed = BotPathsStep(placer, p, pressUp, pressSelect, pressDown);
+            if (pressUp || pressSelect || pressDown) _statusCountdown = 0;
+            pressUp = pressSelect = pressDown = false;
+        }
+        if (PlacingMaxHeight)
+        {
+            changed = MaxHeightStep(placer, p, pressUp, pressSelect, pressDown);
             if (pressUp || pressSelect || pressDown) _statusCountdown = 0;
             pressUp = pressSelect = pressDown = false;
         }
@@ -290,6 +304,44 @@ internal sealed partial class CampaignRenderer
         return dpadHeld;
     }
 
+    // the "Max height" choice: true when the file changed
+    bool MaxHeightStep(PickupPlacement placer, PlayerEntity p, bool pressUp, bool pressSelect, bool pressDown)
+    {
+        if (pressUp || pressSelect)
+        {
+            float? y = pressUp ? p.Position.Y + p.BodyTop : placer.AimHit(p.CameraInfo.Position, p.NetAimVector)?.Y;
+            if (y is not float top)
+            {
+                _placeNote = "your aim reaches nothing: no max height set";
+                return false;
+            }
+            placer.SetMaxHeight(top);
+            int pads = placer.PadsOverMaxHeight(p.BodyTop);
+            _placeNote = $"max height {top:0.0}" + (pads > 0 ? $"; {pads} placed jump pad{(pads == 1 ? " lands" : "s land")} above it and will fall short" : "");
+            return true;
+        }
+        if (!pressDown) return false;
+        if (placer.MaxHeight == null)
+        {
+            _placeNote = "no max height to clear";
+            return false;
+        }
+        placer.SetMaxHeight(null);
+        _placeNote = "max height cleared";
+        return true;
+    }
+
+    // DrawSkins (MatchSkins.cs): the max height's grid, only while it's picked
+    void DrawMaxHeight(Scene scene, SuitPass pass)
+    {
+        if (pass != SuitPass.Additive || !_placing || !PlacingMaxHeight || _host == null || scene != _host.Scene
+            || _placer?.MaxHeight is not float top || !FxGl()) return;
+        int n = 0;
+        BotLimitSheet(ref n, scene.ViewMatrix * scene.PerspectiveMatrix, scene.CameraPosition, top,
+            new Vector4(0.1f, 0.5f, 1f, 0.12f), new Vector4(0.2f, 0.65f, 1f, 0.7f));
+        BotFlush(n);
+    }
+
     // D-up with the prop: on the floor just in front of you, clear of you (its half depth, your width and a little more)
     static Vector3? PropInFront(PickupPlacement placer, PlayerEntity p, float yaw)
     {
@@ -317,6 +369,8 @@ internal sealed partial class CampaignRenderer
         if (PlacingCarry && NearestFor(_placer, at) is PickupPlacement.Target c && c.Entity is JumpPadEntity cp)
             near += _placer.CarrierRides(cp) ? ", carrier rides" : ", carrier too heavy";
         string controls = PlacingBotPaths ? BotPathsControls(at)
+            : PlacingMaxHeight ? $"\nSELECT: at the spot you aim at{(_placer.AimHit(_host.Player.CameraInfo.Position, _host.Player.NetAimVector) is Vector3 hit ? $" ({hit.Y:0.0})" : "")}"
+                + $"   D-UP: at your head now, mid-jump too ({at.Y + _host.Player.BodyTop:0.0})   D-DOWN: clear it"
             : PlacingCarry ? $"\nD-DOWN: switch the nearest pad: carrier rides / too heavy ({near})"
             : PlacingOff ? $"\nD-UP / SELECT: next mode   D-DOWN: switch the nearest off/on in {OffMode} ({near})"
             : $"\nD-UP: at your feet{facing}   SELECT: where you aim   D-DOWN: delete nearest ({near})";

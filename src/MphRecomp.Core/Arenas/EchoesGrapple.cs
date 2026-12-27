@@ -192,7 +192,7 @@ namespace MphRecomp.Arenas
                     }
                     short[] pcm = loop ? x.Loop : x.Pcm;
                     MusyX.WriteWav(Path.Combine(dir, SoundFile(role)), pcm, x.Rate);
-                    look.Sounds.Add(new GrappleSound { Role = role, Id = id, Sfx = m, Loop = loop, Seconds = MathF.Round(pcm.Length / (float)x.Rate, 3) });
+                    look.Sounds.Add(new GrappleSound { Role = role, Id = id, Sfx = EchoesUsaSfx.Number(id, m), Loop = loop, Seconds = MathF.Round(pcm.Length / (float)x.Rate, 3) });
                 }
                 notes.Add($"grapple sounds: {string.Join(", ", look.Sounds.Select(s => $"{s.Role} (sfx {s.Sfx}, {s.Seconds:0.00} s)"))}");
             }

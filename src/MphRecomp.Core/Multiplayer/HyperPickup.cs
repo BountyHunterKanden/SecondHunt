@@ -14,12 +14,13 @@ namespace MphRecomp.Multiplayer
     // 2026-11-16 picked Y1: PlayerEntity._hyperIconMask), flat, at the emblem's own depth and in its own colour. No
     // game data in the code: every quad, texture and material comes from the user's ROM at load (Read.HostBuildModel).
     // Drawing only: the item, its pickup and the sim are MPH's.
-    // Item 24's model (Metadata.Items): the owner picked look E, the Magmaul's kit (2026-11-16).
+    // Item 24's model (Metadata.Items): the owner picked look F, the Shock Coil's kit, in a richer blue (2026-12-23; look E,
+    // the Magmaul's, before that).
     public static class HyperPickup
     {
         public const string ModelName = "pick_wpn_hyper";
 
-        public const Look Current = Look.E;
+        public const Look Current = Look.F;
 
         // the looks (mockups for the owner's pick), the blaster's set: the copy of A = the Judicator's pickup, B = the
         // Imperialist's, C = the Battlehammer's, D = the Volt Driver's, E = the Magmaul's, F = the Shock Coil's, G = the
@@ -83,7 +84,7 @@ namespace MphRecomp.Multiplayer
         // null: the kit isn't the shape this expects (MphRead then loads plain pick_wpn_all)
         static Model? Build(Look look)
         {
-            // dev pictures: MPH_DEV_HYPER_GLOW=r,g,b tries another glow colour
+            // dev pictures: MPH_DEV_HYPER_GLOW=r,g,b tries another glow colour (not on F, whose halo has its own blues)
             string[]? rgb = MphRecomp.Config.RecompSettings.PublicBuild ? null : Environment.GetEnvironmentVariable("MPH_DEV_HYPER_GLOW")?.Split(',');
             if (rgb is { Length: 3 } && int.TryParse(rgb[0], out int r) && int.TryParse(rgb[1], out int g) && int.TryParse(rgb[2], out int b))
             {
@@ -136,6 +137,7 @@ namespace MphRecomp.Multiplayer
                 lists[mesh.DlistId] = lists[mesh.DlistId].Select(ins => ins.Code == InstructionCode.COLOR
                     ? new RenderInstruction(InstructionCode.COLOR, glow) : ins).ToList();
             }
+            if (look == Look.F) EnrichHalo(model, glows, lists);
             if (emblem < 0) return null;
             Mesh em = model.Meshes[emblem];
             Material material = model.Materials[em.MaterialId];
@@ -149,6 +151,37 @@ namespace MphRecomp.Multiplayer
             RenderInstruction? color = lists[em.DlistId].FirstOrDefault(ins => ins.Code is InstructionCode.DIF_AMB or InstructionCode.COLOR);
             lists[em.DlistId] = Emblem(faceZ, color, texture.Width, texture.Height);
             return model;
+        }
+
+        // the Shock Coil kit's glow from its thin outside to its middle: the blues of phazon (owner 2026-12-23: "a little
+        // richer like this image of phazon"), dark and saturated first, pale only where it's densest. One blue family (hue
+        // ~216), never cyan
+        static readonly (int R, int G, int B)[] _phazon =
+        {
+            (4, 36, 110), (6, 50, 145), (8, 65, 180), (12, 84, 218), (20, 104, 246), (45, 132, 255), (85, 160, 255), (135, 195, 255),
+        };
+        const float HaloDensity = 2.4f;
+
+        // the Shock Coil's pickup is a black see-through ring with one white halo over it, solid only at its middle, so a
+        // single blue washes out in whatever is behind it. Here the halo gets denser (1 - (1 - alpha)^HaloDensity:
+        // thicker inside the ring, its outer edge as soft as before) and its palette becomes the ramp above, each texel's
+        // entry by how dense it was
+        static void EnrichHalo(Model model, List<Mesh> glows, List<IReadOnlyList<RenderInstruction>> lists)
+        {
+            Recolor recolor = model.Recolors[0];
+            if (recolor.TextureData is not List<IReadOnlyList<TextureData>> textures
+                || recolor.PaletteData is not List<IReadOnlyList<PaletteData>> palettes) return;
+            foreach (Mesh mesh in glows)
+            {
+                Material m = model.Materials[mesh.MaterialId];
+                if (m.TextureId < 0 || m.PaletteId < 0 || recolor.Textures[m.TextureId].Format != TextureFormat.PaletteA5I3) continue;
+                textures[m.TextureId] = textures[m.TextureId].Select(t => new TextureData(
+                    (uint)Math.Min(t.Alpha * _phazon.Length / 256, _phazon.Length - 1),
+                    (byte)MathF.Round(255 * (1 - MathF.Pow(1 - t.Alpha / 255f, HaloDensity))))).ToList();
+                palettes[m.PaletteId] = _phazon.Select(c => new PaletteData((ushort)Rgb15(c))).ToList();
+                lists[mesh.DlistId] = lists[mesh.DlistId].Select(ins => ins.Code == InstructionCode.COLOR
+                    ? new RenderInstruction(InstructionCode.COLOR, Rgb15((255, 255, 255))) : ins).ToList();
+            }
         }
 
         // a coloured palette, not a white or grey one: these glows' textures are one colour (their shape is in the alpha)

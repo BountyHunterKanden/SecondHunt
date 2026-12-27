@@ -25,7 +25,8 @@ namespace MphRecomp.Holiday
     //     took one height at each 1.5-unit cell's middle, and under a sloped or curved ceiling flakes showed in the band
     //     below the ceiling's high side, then vanished on falling past the middle's height (Data Shrine, owner
     //     2026-11-21: "falling through a ceiling, realizing it shouldnt be there, then disappears")
-    //   - over nothing (out in space past Head Shot's arms) or past the room's walls, none
+    //   - over nothing (out in space past Head Shot's arms) or past the room's walls, none; but the empty gap between two
+    //     separate outdoor areas (Spires' two islands) snows, as you fly across it (FindGaps, owner 2026-12-23)
     //   - a room with no cell open to the sky (all indoors) gets no snow at all, falling or on the ground, and its bells
     //     play everywhere (HolidayBells)
     // Built whole when the room loads. The ground snow (HolidayGround) and the bells (HolidayBells) ask this same map.
@@ -51,6 +52,10 @@ namespace MphRecomp.Holiday
             public short[] Top = Array.Empty<short>();
             public bool[] Open = Array.Empty<bool>();
             public int OpenCells;
+            // the empty space between two outdoor areas of the room (FindGaps; empty when the room has none): snow falls
+            // through it at any height, though nothing is drawn there
+            public bool[] Gap = Array.Empty<bool>();
+            public int GapCells;
             // the lava and acid the ground snow keeps off (HolidayGround.Hazards): their tops, and how far under each a
             // floor is still in it
             public List<(Vector3 A, Vector3 B, Vector3 C, float Deep)> Hazards = new();
@@ -69,6 +74,14 @@ namespace MphRecomp.Holiday
             {
                 int i = CellAt(at);
                 return i >= 0 && Open[i] && at.Y * 8 >= Top[i];
+            }
+
+            // a flake may be here: where the sky is seen, or in the gap between two outdoor areas. The falling snow and the
+            // bells ask this; the ground snow asks SeesSky, so a gap changes nothing it lays down
+            public bool SnowsAt(Vector3 at)
+            {
+                int i = CellAt(at);
+                return i >= 0 && (Open[i] && at.Y * 8 >= Top[i] || Gap.Length > 0 && Gap[i]);
             }
 
             // the edge of the room's solid middle: the outermost ring (a unit wide, round the map's middle) with something
@@ -196,6 +209,7 @@ namespace MphRecomp.Holiday
         public static void Apply(string? mode)
         {
             Enabled = IsOn(mode);
+            if (Enabled) HolidayPresentModels.Preload(); // Limoki's present models read on a worker, ready before a match
             Scene.HostCosmeticFrame = Frame;
             Scene.HostCosmeticAfter = HolidayBreath.After;
             RoomEntity.HostTransitionLoadStart = PrepareCrossing; // a door's room load: its snow made beside it
@@ -224,7 +238,7 @@ namespace MphRecomp.Holiday
             {
                 return;
             }
-            if ((scene != _scene || scene.RoomId != _roomId) && _early != null && _earlyRoom == scene.RoomId)
+            if ((scene != _scene || scene.RoomId != _roomId) && _early != null && _earlyRoom == scene.RoomId && !_earlyForMenus)
             {
                 Prepare(scene); // a crossing's sky map and ground snow, made beside its load (PrepareCrossing)
             }
@@ -246,6 +260,7 @@ namespace MphRecomp.Holiday
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var task = _early;
             _early = null;
+            _earlyForMenus = false;
             Early? early = null;
             if (task != null)
             {
@@ -287,7 +302,15 @@ namespace MphRecomp.Holiday
         // before the backdrop's worker loads meta's room (Battle, 4 players: StartMenuBackdrop's layers)
         public static void PrepareEarly(RoomMetadata? meta)
         {
+            // begun as the game's pause menu opened (PrepareAhead): it's further along than starting over
+            if (meta != null && _early != null && _earlyForMenus && _earlyRoom == meta.Id && Enabled)
+            {
+                // (its ground snow read went with it: its MakeEarly takes that read, so reading again here only did the
+                // same 70-84 ms of work twice beside the backdrop's load, Monitor Station on the Odin)
+                return;
+            }
             _early = null;
+            _earlyForMenus = false;
             if (!Enabled || meta == null || Environment.GetEnvironmentVariable("MPH_HOLIDAY_EARLY") == "0") // (0: the old way, timing tests)
             {
                 return;
@@ -299,6 +322,35 @@ namespace MphRecomp.Holiday
             StartEarly(meta, mask);
         }
 
+        // ---- the game's pause menu opened: the menus' next backdrop's snow made while it's up ----
+        // Back from a game the backdrop's build starts at QUIT's YES and the menus' first frame comes ~0.4 s later; a big
+        // outdoor room's sky map alone is more than that (Alinos Landfall 711-766 ms, Headshot ~275 on the Odin), so the
+        // menus' first frame waited for it (490 ms of work, 2026-12-12). It needs no MphRead scene (the room's own
+        // copies, as a door crossing's is made beside a running game), so it starts when the pause opens
+        // (MenuArenaBackdrop.ReadAhead, with the ground snow's cache read) and PrepareEarly keeps it at YES. Never taken by
+        // the game's own rooms (Frame, PrepareCrossing, WaitCrossing skip it); the pause closing drops it (DropAhead)
+        static volatile bool _earlyForMenus;
+
+        public static void PrepareAhead(RoomMetadata? meta)
+        {
+            if (!Enabled || meta == null || Environment.GetEnvironmentVariable("MPH_HOLIDAY_EARLY") == "0"
+                || (_early != null && _earlyForMenus && _earlyRoom == meta.Id))
+            {
+                return;
+            }
+            int mask = SceneSetup.GetNodeLayer(GameMode.Battle, meta.NodeLayer, 4); // (StartMenuBackdrop's layers, as PrepareEarly)
+            HolidayGround.ReadAheadOnce(meta);
+            _earlyForMenus = true; // (before it's there: the game's Frame never sees it unmarked)
+            StartEarly(meta, mask);
+        }
+
+        public static void DropAhead()
+        {
+            if (!_earlyForMenus) return;
+            _early = null;
+            _earlyForMenus = false;
+        }
+
         // ---- a campaign door crossing: the same, beside the incoming room's load ----
         // Ready built the sky map on the game thread in the crossing's last frame: Helm Room's was 115 ms of a 162 ms frame on
         // the Odin (owner 2026-12-03: "just had a hitch and frame drop when loading helm room"). Started when the crossing
@@ -306,12 +358,13 @@ namespace MphRecomp.Holiday
         // crossing loads it in (RoomEntity's SetUpRoom call: nodeLayerMask 0), and Frame takes it as Prepare does
         public static void PrepareCrossing(RoomMetadata? meta)
         {
-            if (!Enabled || meta == null || (_early != null && _earlyRoom == meta.Id)
+            if (!Enabled || meta == null || (_early != null && _earlyRoom == meta.Id && !_earlyForMenus)
                 || Environment.GetEnvironmentVariable("MPH_HOLIDAY_EARLY") == "0")
             {
                 return;
             }
             int mask = SceneSetup.GetNodeLayer(GameState.Mode, meta.NodeLayer, Features.MaxRoomDetail ? 2 : 0);
+            _earlyForMenus = false;
             StartEarly(meta, mask);
         }
 
@@ -322,7 +375,7 @@ namespace MphRecomp.Holiday
         static void WaitCrossing(System.Threading.CancellationToken token)
         {
             var task = _early;
-            if (task == null || task.IsCompleted)
+            if (task == null || task.IsCompleted || _earlyForMenus)
             {
                 return;
             }
@@ -563,12 +616,113 @@ namespace MphRecomp.Holiday
             {
                 if (map.Open[i]) map.OpenCells++;
             }
+            if (map.AnyOpen && FallsIn(roomId))
+            {
+                FindGaps(map);
+            }
             Console.WriteLine($"Holiday snow sky map: room {roomId}, {w}x{h} cells of {cell:0.00} from ({lo.X:0.0}, {lo.Z:0.0}), "
                 + $"{covered} with a surface, {map.OpenCells} open to the sky ({map.OpenCells * cell * cell:0} sq units)"
                 + $"{(ownerIndoors ? ", indoors per the owner" : drawsSky ? "" : ", draws no sky")}{(map.AnyOpen ? "" : ", none: indoors, no snow")}, {stray} stray, {filled} closed by the ceiling, "
-                + $"{(wells > 0 ? $"{wells} in light wells, " : "")}{tris.Count} triangles, "
+                + $"{(wells > 0 ? $"{wells} in light wells, " : "")}"
+                + $"{(map.GapCells > 0 ? $"{map.GapCells} in the gaps between its areas ({map.GapCells * cell * cell:0} sq units), " : "")}{tris.Count} triangles, "
                 + $"{sw.ElapsedMilliseconds} ms");
             return map;
+        }
+
+        const float MinArea = 500; // sq units of open sky an area needs before the gap beside it counts (Spires' islands ~2000
+                                   // and ~2800; a mountain drawn past Alinos Gateway, scenery, 314)
+
+        // the empty space between two outdoor areas that nothing drawn joins: the void a jump pad throws you across. Echoes'
+        // Spires is two islands ~93 units apart, and a flake is drawn to ~34, so the snow stopped as you left one and
+        // came back as you landed on the other (owner 2026-12-23: "when you take a bounce pad its not snowing as you fly
+        // over"). An area is drawn cells that touch, with MinArea of them open to the sky; a gap is the empty cells straight
+        // between two different areas along X or Z. A room in one piece has none, so a hole inside a room stays empty
+        static void FindGaps(RoofMap map)
+        {
+            int w = map.W, h = map.H;
+            short[] top = map.Top;
+            // the drawn cells as runs along X, joined to the runs they touch in the row before
+            var runs = new List<(int Start, int End)>(); // cell numbers, End not in it
+            var parent = new List<int>();
+            var openIn = new List<int>();
+            int Root(int r)
+            {
+                while (parent[r] != r) r = parent[r] = parent[parent[r]];
+                return r;
+            }
+            int before = 0;
+            for (int z = 0; z < h; z++)
+            {
+                int row = z * w, first = runs.Count, prev = before;
+                for (int x = 0; x < w;)
+                {
+                    if (top[row + x] == NoRoof)
+                    {
+                        x++;
+                        continue;
+                    }
+                    int from = x, opened = 0;
+                    for (; x < w && top[row + x] != NoRoof; x++)
+                    {
+                        if (map.Open[row + x]) opened++;
+                    }
+                    int me = runs.Count;
+                    runs.Add((row + from, row + x));
+                    parent.Add(me);
+                    openIn.Add(opened);
+                    while (prev < first && runs[prev].End + w < row + from) prev++; // (touching at a corner is touching)
+                    for (int k = prev; k < first && runs[k].Start + w <= row + x; k++)
+                    {
+                        int a = Root(k), b = Root(me);
+                        if (a == b) continue;
+                        parent[b] = a;
+                        openIn[a] += openIn[b];
+                    }
+                }
+                before = first;
+            }
+            int need = (int)MathF.Ceiling(MinArea / (map.Cell * map.Cell)), areas = 0;
+            for (int r = 0; r < runs.Count; r++)
+            {
+                if (parent[r] == r && openIn[r] >= need) areas++;
+            }
+            if (areas < 2)
+            {
+                return;
+            }
+            // each cell's area (0: nothing drawn, or a piece too small to be one)
+            var area = new int[w * h];
+            for (int r = 0; r < runs.Count; r++)
+            {
+                int root = Root(r);
+                if (openIn[root] >= need) Array.Fill(area, root + 1, runs[r].Start, runs[r].End - runs[r].Start);
+            }
+            var gap = new bool[w * h];
+            void Line(int start, int step, int count)
+            {
+                int last = 0, lastAt = -1;
+                for (int k = 0; k < count; k++)
+                {
+                    int a = area[start + k * step];
+                    if (a == 0) continue;
+                    if (last != 0 && a != last)
+                    {
+                        for (int m = lastAt + 1; m < k; m++)
+                        {
+                            if (top[start + m * step] == NoRoof) gap[start + m * step] = true;
+                        }
+                    }
+                    last = a;
+                    lastAt = k;
+                }
+            }
+            for (int z = 0; z < h; z++) Line(z * w, 1, w);
+            for (int x = 0; x < w; x++) Line(x, w, h);
+            foreach (bool g in gap)
+            {
+                if (g) map.GapCells++;
+            }
+            if (map.GapCells > 0) map.Gap = gap;
         }
 
         // every triangle onto every cell it covers any part of: its highest point there (the triangle clipped to the cell; a

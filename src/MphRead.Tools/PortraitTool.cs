@@ -57,12 +57,12 @@ namespace MphRead
             for (int a = 2; a < args.Length; a++)
             {
                 string[] f = args[a].Split('=', 2);
-                if (f.Length != 2 || !Enum.TryParse(f[0], ignoreCase: true, out Hunter hunter))
+                if (f.Length != 2 || !Enum.TryParse(f[0], ignoreCase: true, out Hunter _))
                 {
                     continue;
                 }
                 byte[] head = PngOut.Read(f[1], out int hw, out int hh);
-                WriteSprite(PortraitPath(outDir, f[1]), HudPortraits.Compose(hunter, head, hw, hh));
+                WriteSprite(PortraitPath(outDir, f[1]), HudPortraits.Compose(head, hw, hh));
             }
         }
 

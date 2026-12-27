@@ -57,6 +57,13 @@ internal sealed partial class CampaignRenderer
         DrawArenaReady(scene, hd, pass, restoreDepthFunc);
     }
 
+    // after a replay's jump (MatchReplay.AfterRestore), before its first step builds a draw list: else the stand-in room was
+    // drawn over the HD arena for one picture (owner 2026-12-26, "it would redraw the map")
+    void HideArenaStandIn()
+    {
+        if (_arenaHd is { Failed: false } hd && hd.Warm(0) && _host?.Scene.Room is RoomEntity room) room.Hidden = true;
+    }
+
     // the room's HD bundle read started on a worker (once per room)
     void BeginArenaHd()
     {
@@ -120,7 +127,10 @@ internal sealed partial class CampaignRenderer
         }
         if (_arenaHd == null) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        _arenaHd.Warm(30_000);
+        using (MphRecomp.Diagnostics.CrashCrumb.Step($"arena HD GL warm-up before the first frame ({_host?.Scene.Room?.Meta.Name ?? "?"})")) // (12-10)
+        {
+            _arenaHd.Warm(30_000);
+        }
         if (!_arenaHd.Failed && _host?.Scene.Room is RoomEntity room) room.Hidden = true;
         Log.Info("MPHArena", $"arena: ready before the first frame (GL warm-up {sw.ElapsedMilliseconds} ms)");
     }
@@ -131,8 +141,10 @@ internal sealed partial class CampaignRenderer
         // the sky only with the frame's first opaque pass (the one restoring LESS); the depth rebuild has colour masked
         bool first = pass == 0 && restoreDepthFunc == GLES30.GlLess;
         if (first) ArenaPerfFrame();
+        // (dev: the PC host's held ON/OFF shots, FramePacing.DevHold: the textures' clock held too, so redraws match)
+        if (FramePacing.DevHold) _clock.Stop(); else if (!_clock.IsRunning) _clock.Start();
         hd.Draw(scene.ViewMatrix, scene.PerspectiveMatrix, pass, _clock.Elapsed.TotalSeconds, sky: first);
-        if (pass == 0) DrawCrates(scene, hd);
+        if (pass == 0) DrawCrates(scene, hd, depthOnly: !first);
         // the props' blended and additive parts (Mining Plaza's lens glass, the lore hologram, glowing crate parts) after
         // every opaque thing: drawn with the opaque pass and writing no depth, the holiday snow and the players painted
         // over them (owner 11-21)
@@ -205,22 +217,52 @@ internal sealed partial class CampaignRenderer
     // how much of Echoes' underwater fog colour covers the view under water
     const float UnderwaterTint = 0.35f;
 
-    // with the camera inside Pipeline's water (Echoes movement's boxes, PlayerEntity.HostWater) the view takes Echoes'
-    // underwater fog colour (WATR UnderwaterFogColor): after everything in the room, under the HUD. The map maker's water
-    // volumes (PlayerEntity.HostSwimWater, no Echoes look of their own) take the same tint
-    void DrawArenaUnderwater(Scene scene)
+    // the camera is inside Pipeline's water (Echoes movement's boxes, PlayerEntity.HostWater) or a map maker water volume
+    // (PlayerEntity.HostSwimWater): the view is tinted (DrawArenaUnderwater)
+    bool ArenaUnderwater(Scene scene)
     {
         bool swim = PlayerEntity.HostSwimWater;
-        if (_host == null || scene != _host.Scene || !swim && (_arenaHd == null || _arenaHd.Failed)) return;
-        if (!(PlayerEntity.HostEchoesMoves || swim) || PlayerEntity.HostWater is not { } water) return;
-        Vector3 c = scene.CameraPosition;
-        bool inside = false;
-        foreach ((Vector3 min, Vector3 max) in water)
-        {
-            if (c.X >= min.X && c.X <= max.X && c.Z >= min.Z && c.Z <= max.Z && c.Y >= min.Y && c.Y < max.Y) { inside = true; break; }
-        }
-        if (!inside) return;
+        if (_host == null || scene != _host.Scene || !swim && (_arenaHd == null || _arenaHd.Failed)) return false;
+        return (PlayerEntity.HostEchoesMoves || swim) && PlayerEntity.HostWater is { } water && InWater(water, scene.CameraPosition);
+    }
 
+    // the player's middle is on the other side of the water's surface from the camera (in it with the camera out, or the
+    // other way round); false without water. The solid parts write depth, so what's drawn before the surface is covered
+    // where the surface is in front of the body and kept where the body is in front of it
+    bool AcrossWater(Scene scene, PlayerEntity p)
+    {
+        if (PlayerEntity.HostWater is not { } water || !(PlayerEntity.HostEchoesMoves || PlayerEntity.HostSwimWater)) return false;
+        Vector3 mid = p.Position;
+        if (!p.IsAltForm) mid.Y += (Fixed.ToFloat(p.Values.MinPickupHeight) + Fixed.ToFloat(p.Values.MaxPickupHeight)) / 2;
+        return InWater(water, mid) != InWater(water, scene.CameraPosition);
+    }
+
+    // the suits' and skins' see-through and glowing parts of the seats across the surface (AcrossWater), before the arena's
+    // blended surfaces: drawn after them with the other seats' they stayed whole over the water while the body faded into
+    // it (owner 12-23, Dark Samus's shoulders in Pipeline). In the back layer's state, left as it was
+    void DrawSeatsAcrossWater(Scene scene)
+    {
+        if (PlayerEntity.HostWater == null || _host == null || scene != _host.Scene) return;
+        bool any = false;
+        foreach (PlayerEntity p in PlayerEntity.Players) any |= p != null && AcrossWater(scene, p);
+        if (!any) return;
+        DrawSuit(scene, SuitPass.Translucent, across: true);
+        DrawSuit(scene, SuitPass.Additive, across: true);
+        if (_skins.Count > 0 || _bodies.Count > 0)
+        {
+            bool drew = DrawSkinSeats(scene, SuitPass.Translucent, across: true);
+            drew |= DrawSkinSeats(scene, SuitPass.Additive, across: true);
+            if (drew) RestoreMphGl();
+        }
+        GLES30.GlDepthMask(false);
+        GLES30.GlDepthFunc(GLES30.GlLequal);
+    }
+
+    // under water (ArenaUnderwater) the view takes Echoes' underwater fog colour (WATR UnderwaterFogColor): after everything
+    // in the room, the suits' and skins' see-through parts too, under the HUD. The map maker's water volumes (no Echoes look
+    // of their own) take the same tint
+    void DrawArenaUnderwater()
+    {
         if (DrawPrime1Underwater()) return; // Prime 1 rooms: their own fog colour + multiply filter (CampaignRenderer.Prime1Fx.cs)
 
         float[] fog = EchoesArena.WaterFog;
@@ -335,14 +377,14 @@ internal sealed partial class CampaignRenderer
     // Echoes' weapon crates that are up, spinning about the vertical (EchoesCrateEntity.Spin), and the breakables that
     // are up (their models placed already), red while just hit, lit as Echoes lights them there; with both opaque
     // passes (the depth rebuild has colour masked: depth only)
-    void DrawCrates(Scene scene, ArenaHdDraw hd)
+    void DrawCrates(Scene scene, ArenaHdDraw hd, bool depthOnly = false)
     {
         if (!hd.HasProps && !hd.HasPlaced) return;
         _crates.Clear();
         _seatShell.Clear();
         _turretFxProps.Clear();
         _presents.Clear();
-        bool turret = false;
+        bool turret = false, crates = false;
         bool holiday = MphRecomp.Holiday.HolidaySnow.Enabled;
         foreach (EnemyInstanceEntity e in scene.GetEnemyInstanceEntities())
         {
@@ -352,10 +394,12 @@ internal sealed partial class CampaignRenderer
                 turret = true;
                 continue;
             }
+            crates |= e is EchoesCrateEntity or MiningPlazaCrateEntity;
             if (e is EchoesCrateEntity { Up: true } c && hd.HasProps)
             {
                 // HOLIDAY MODE: a present in its place (CampaignRenderer.HolidayPresents.cs)
-                if (holiday) AddPresent(hd, Matrix4.CreateRotationY(c.Spin) * Matrix4.CreateTranslation(c.Position), ArenaHdWriter.PropPass, c.Flash, c.Light, 1, c.Position);
+                if (holiday) AddPresent(hd, Matrix4.CreateRotationY(c.Spin) * Matrix4.CreateTranslation(c.Position), ArenaHdWriter.PropPass, c.Flash, c.Light, 1, c.Position,
+                    MphRecomp.Holiday.HolidayPresentModels.EchoesCrate);
                 else _crates.Add((Matrix4.CreateRotationY(c.Spin) * Matrix4.CreateTranslation(c.Position), c.Flash, c.Light, ArenaHdWriter.PropPass, 1, null));
             }
             else if (e is EchoesBreakableEntity { Up: true } br && hd.HasPlaced)
@@ -403,13 +447,13 @@ internal sealed partial class CampaignRenderer
                     // (only Mining Plaza's swaying sand plants, the crates with flinch frames, become the regular cube; Prime
                     // 1's crates keep their own box, so Main Quarry's tall crate is a tall present: owner 2026-12-01)
                     if (holiday) AddPresent(hd, m, sc.Spot.Ready.Length > 0 ? sc.Spot.Ready[0] : pass, sc.Flash, light, fade,
-                        sc.Spot.Center.Length == 3 ? MiningPlazaCrates.V(sc.Spot.Center) : sc.Origin, regular: sc.Spot.Flinch.Length > 0);
+                        sc.Spot.Center.Length == 3 ? MiningPlazaCrates.V(sc.Spot.Center) : sc.Origin, PresentKind(sc.Spot), regular: sc.Spot.Flinch.Length > 0);
                     else _crates.Add((m, sc.Flash, light, pass, fade, null));
                 }
             }
         }
         // the arena's static actor models (Spires' pillars: solid in the collision, not in the render mesh; T6 N3)
-        if (hd.HasPlaced && _host != null)
+        if (hd.HasPlaced && _host != null && !PerfOff.SkipStatics)
         {
             foreach ((int pass, CrateLight? light, EchoesArena.StaticSpot? spin) in EchoesStatics.For(_host.RoomId))
             {
@@ -424,10 +468,12 @@ internal sealed partial class CampaignRenderer
         if (hd.HasPlaced) AddTurretModels(_crates, _turretFxProps);
         // the sand crates' flying pieces (CampaignRenderer.SandCrateFx.cs)
         if (hd.HasPlaced) AddSandBits(_crates);
-        if (_crates.Count > 0) hd.DrawProps(scene.ViewMatrix, scene.PerspectiveMatrix, _clock.Elapsed.TotalSeconds, _crates,
-            ArenaHdDraw.PropParts.Opaque); // (the blended parts draw later, see the draw pass; every build since 0.6.0-beta)
+        // (dev measuring, PerfOff skipprops: the colour pass left out)
+        if (_crates.Count > 0 && !(PerfOff.SkipPropColour && !depthOnly)) hd.DrawProps(scene.ViewMatrix, scene.PerspectiveMatrix, _clock.Elapsed.TotalSeconds, _crates,
+            ArenaHdDraw.PropParts.Opaque, depthOnly); // (the blended parts draw later, see the draw pass; every build since 0.6.0-beta)
         if (holiday) AddPresentBits(scene, _presents);
         if (_presents.Count > 0) hd.DrawPresents(scene.ViewMatrix, scene.PerspectiveMatrix, _presents);
+        else if (holiday && crates && !depthOnly) hd.WarmPresents(); // (its crates aren't up yet: they come later)
     }
 
     // the turret's parts in its state's clip: lowered while free (the hologram spinning over it), rising as a player gets
@@ -591,9 +637,17 @@ internal sealed partial class ArenaHdDraw
         public int Prog, Mvp, ViewRot, SceneAmb, ColCtrl, AlpCtrl, Attn, ChanMat, ChanAmb, TgMode, TexMtx, Reg, Konst;
         public int Tint = -1, Exposure = -1, NumLights = -1, LightDir = -1, LightCol = -1; // (a prop's)
         public int[] Units = Array.Empty<int>();
-        public long Stamp = -1;
+        public long Stamp = -1, PropStamp = -1;
         public bool Sky;
         public Batch? Last;
+        // (perfoff propfast off: the material last sent, and a prop's uniforms last sent in this DrawProps call, so props
+        // that share them (the statics: one view, often one lighting) don't send them again)
+        public GxMaterial? LastGx;
+        public long PropCall = -1;
+        public bool PropIdent;
+        public CrateLight? PropLight;
+        public Vector4 PropTint;
+        public float PropExp;
     }
 
     readonly string _dir;
@@ -604,6 +658,11 @@ internal sealed partial class ArenaHdDraw
     // each pass's box in its model's space (DrawProps skips a prop whose box is out of the view: Mining Plaza's ~170 prop
     // draws a frame were all drawn wherever the camera looked)
     readonly Dictionary<int, (Vector3 Lo, Vector3 Hi)> _passBox = new();
+    // each pass's parts: opaque, blended, opaque alpha-tested (DrawProps skips a prop with nothing for its call)
+    readonly Dictionary<int, (bool Opaque, bool Blended, bool HoledOpaque)> _passParts = new();
+    // the depth rebuild's still props (identity model: the statics), their opaque ranges drawn together at the call's end
+    readonly List<(int Start, int Count)> _depthRanges = new();
+    long _propCall;
     public int PropsDrawn, PropsCulled; // since the last MPHArena line
     float[] _verts = Array.Empty<float>();
     int _floats;
@@ -619,6 +678,13 @@ internal sealed partial class ArenaHdDraw
     readonly float[] _m16 = new float[16], _viewRot = new float[9], _identity = new float[16], _skyMvp = new float[16];
     int _skyTriangles;
     int _fastProg, _fastMvp, _fastGlow, _depthProg, _depthMvp;
+    // the depth rebuild's depth-only program for the GX-shaded surfaces (the props, the world's own-program batches): the
+    // same vertex program (Vert, so the same depths as their colour pass and the blended parts drawn over them) and no
+    // shading. The rebuild has colour masked, so a full TEV program there only cost time: Main Gyro Chamber's ~70 props
+    // (42 static actors, the doors' seals) shaded a second time took ~2.4 ms of a Redmi 15's GL thread a frame (AB, 12-07)
+    int _gxDepthProg, _gxDepthMvp;
+    // (MPH_ARENA_DEPTHONLY=0: the rebuild shades them all again, as before 12-11, for the perf ON/OFF check)
+    static readonly bool s_gxDepthOff = Environment.GetEnvironmentVariable("MPH_ARENA_DEPTHONLY") == "0";
     bool _fastOk;
     readonly List<(int Start, int Count)> _fastRanges = new();
     // the blended pass's batches in Retro's order (Read): the see-through world surfaces without Retro's depth-sort flag
@@ -638,7 +704,7 @@ internal sealed partial class ArenaHdDraw
     long _stamp;
     int _curProg;
     // GL state this Draw call has set (MPH's passes change it between calls); wrap modes stay with the texture objects
-    long _progStamp = -1;
+    long _progStamp = -1, _propStamp;
     bool _progSky;
     int _active, _blend, _blendSrc, _blendDst, _depthMask, _depthFunc;
     readonly int[] _unitTex = new int[8];
@@ -832,6 +898,8 @@ internal sealed partial class ArenaHdDraw
             _batches.Add(b);
         }
         foreach (IGrouping<int, Batch> g in _batches.GroupBy(b => b.Pass)) _byPass[g.Key] = g.ToArray();
+        foreach (var (pass, bs) in _byPass)
+            _passParts[pass] = (bs.Any(b => !b.P.Blend), bs.Any(b => b.P.Blend), bs.Any(b => !b.P.Blend && b.P.AlphaTest[3] != 0));
         _allBatches = _batches.ToArray();
         // the fast batches' vertex ranges, neighbours merged, for the depth-only passes
         foreach (Batch b in _batches)
@@ -979,6 +1047,14 @@ internal sealed partial class ArenaHdDraw
                 GLES30.GlUniform1i(GLES30.GlGetUniformLocation(_fastProg, "uGlowTex"), 2);
                 _depthMvp = GLES30.GlGetUniformLocation(_depthProg, "uMvp");
             }
+            _gxDepthProg = CampaignGlCache.Program(Vert, DepthFrag, "arena depth (GX positions)");
+            if (_gxDepthProg != 0)
+            {
+                GLES30.GlUseProgram(_gxDepthProg);
+                GLES30.GlUniform1i(GLES30.GlGetUniformLocation(_gxDepthProg, "uSkin"), 0);
+                _gxDepthMvp = GLES30.GlGetUniformLocation(_gxDepthProg, "uMvp");
+                GLES30.GlUseProgram(_curProg);
+            }
         }
         else if (_step == 1)
         {
@@ -1089,10 +1165,25 @@ internal sealed partial class ArenaHdDraw
         }
         // (the camera under the fluid's plane: the sorted surfaces over it first)
         Batch[] blended = pass != 0 && !float.IsNaN(_fluidY) && Matrix4.Invert(view).Row3.Y < _fluidY ? _blendOrderUnder : _blendOrder;
+        // (the depth rebuild, colour masked: the opaque own-program batches' depth only, alpha-tested ones keep their
+        // program for their holes)
+        bool depthOnly = pass == 0 && !sky && _gxDepthProg != 0 && !s_gxDepthOff && PerfOff.GxDepth;
+        bool depthMvpSet = false;
         foreach (Batch b in pass == 0 ? _allBatches : blended)
         {
             // the blended pass: the world's blended materials and the fluid surfaces (in Retro's order: _blendOrder)
             if (pass == 0 && (b.Pass != 0 || fast && b.Fast)) continue;
+            if (pass == 0 && PerfOff.SkipNonFast) continue; // (dev measuring: the opaque batches off the fast path left out)
+            if (depthOnly && !b.P.Blend && b.P.AlphaTest[3] == 0)
+            {
+                Use(_gxDepthProg);
+                if (!depthMvpSet) { ArenaGl.UniformMatrix4(_gxDepthMvp, 1, _m16); depthMvpSet = true; }
+                Blend(null);
+                DepthMask(true);
+                DepthFunc(GLES30.GlLequal);
+                ArenaGl.DrawArrays(GLES30.GlTriangles, b.Start, b.Count);
+                continue;
+            }
             Bind(b, seconds, sky: false);
             Blend(b.P);
             DepthMask(!b.P.Blend);
@@ -1119,7 +1210,7 @@ internal sealed partial class ArenaHdDraw
     public enum PropParts { All, Opaque, Blended }
 
     public void DrawProps(Matrix4 view, Matrix4 proj, double seconds, List<(Matrix4 Model, bool Flash, CrateLight? Light, int Pass, float Fade, Vector3? Tint)> props,
-        PropParts parts = PropParts.All)
+        PropParts parts = PropParts.All, bool depthOnly = false)
     {
         if (!_glReady || Failed) return;
         _curProg = _active = _blend = _blendSrc = _blendDst = _depthMask = _depthFunc = -1;
@@ -1132,16 +1223,59 @@ internal sealed partial class ArenaHdDraw
         // it's compared whole
         Vector4 tintNow = new(-1);
         bool exposed = false; // the interpreter's uExposure left below 1 (a fading prop)
+        // (propfast, 12-11: the statics are 42 props of ~3 batches in Main Gyro Chamber, ~0.5 ms of the Odin's
+        // arena CPU; a still one (identity model) takes the view's own matrices, one with no part for this call is passed
+        // over before any math, its depth-rebuild ranges go out together, and its uniforms aren't sent again when the
+        // program holds them)
+        bool quick = PerfOff.PropFast;
+        long call = ++_propCall;
+        Matrix4 viewProj = view * proj;
+        _depthRanges.Clear();
         foreach ((Matrix4 model, bool flash, CrateLight? light, int pass, float fade, Vector3? tint) in props)
         {
-            Matrix4 mv = model * view, mvp = mv * proj;
+            bool ident = quick && model == Matrix4.Identity;
+            if (quick && tint == null && fade >= 0 && parts != PropParts.All
+                && !(_passParts.TryGetValue(pass, out var pp) && (parts == PropParts.Blended ? pp.Blended : pp.Opaque)))
+                continue;
+            Matrix4 mv = ident ? view : model * view, mvp = ident ? viewProj : mv * proj;
             if (_passBox.TryGetValue(pass, out var box) && OutOfView(mvp, box.Lo, box.Hi))
             {
                 PropsCulled++;
                 continue;
             }
             PropsDrawn++;
+            long propStamp = ++_propStamp; // (this prop's uniforms on a program: Spec.PropStamp)
             HunterRig.ToArray(mvp, _propMvp);
+            // (the depth rebuild: colour masked, so the opaque parts' depth only, on the GX vertex program: see _gxDepthProg)
+            bool propDepth = depthOnly && _gxDepthProg != 0 && !s_gxDepthOff && PerfOff.GxDepth && tint == null && fade >= 0;
+            if (propDepth && ident && _passParts.TryGetValue(pass, out var dp) && !dp.HoledOpaque && _byPass.TryGetValue(pass, out Batch[]? still))
+            {
+                foreach (Batch b in still)
+                {
+                    if (b.P.Blend) continue;
+                    if (_depthRanges.Count > 0 && _depthRanges[^1].Start + _depthRanges[^1].Count == b.Start)
+                        _depthRanges[^1] = (_depthRanges[^1].Start, _depthRanges[^1].Count + b.Count);
+                    else _depthRanges.Add((b.Start, b.Count));
+                }
+                continue;
+            }
+            if (propDepth)
+            {
+                if (!_byPass.TryGetValue(pass, out Batch[]? depthBatches)) continue;
+                bool mvpSet = false;
+                foreach (Batch b in depthBatches)
+                {
+                    if (b.P.Blend) continue;
+                    if (b.P.AlphaTest[3] != 0) { propDepth = false; break; } // (holes: the whole prop on its programs below)
+                    Use(_gxDepthProg);
+                    if (!mvpSet) { ArenaGl.UniformMatrix4(_gxDepthMvp, 1, _propMvp); mvpSet = true; }
+                    Blend(null);
+                    DepthMask(true);
+                    DepthFunc(GLES30.GlLequal);
+                    ArenaGl.DrawArrays(GLES30.GlTriangles, b.Start, b.Count);
+                }
+                if (propDepth) continue;
+            }
             // the normal's way to the camera through the model's turn (as _viewRot holds the view's)
             _propRot[0] = mv.M11; _propRot[1] = mv.M12; _propRot[2] = mv.M13;
             _propRot[3] = mv.M21; _propRot[4] = mv.M22; _propRot[5] = mv.M23;
@@ -1171,18 +1305,51 @@ internal sealed partial class ArenaHdDraw
                 if ((want.W != 0 ? b.PropTintSpec : b.PropSpec) is Spec s)
                 {
                     // its own TEV program: this prop's uniforms on every draw (a program can serve several props a frame)
+                    // (once per prop and program: a prop's other parts on the same program found them set, 12-11;
+                    // perfoff propstamp sends them for every part as before)
                     Use(s.Prog);
-                    ArenaGl.UniformMatrix4(s.Mvp, 1, _propMvp);
-                    ArenaGl.UniformMatrix3(s.ViewRot, 1, _propRot);
-                    ArenaGl.Uniform3f(s.SceneAmb, amb.X, amb.Y, amb.Z);
-                    ArenaGl.Uniform1i(s.NumLights, n);
-                    if (n > 0)
+                    if (quick && s.PropStamp != propStamp)
                     {
-                        ArenaGl.Uniform3fv(s.LightDir, 4, _propDir);
-                        ArenaGl.Uniform3fv(s.LightCol, 4, _propCol);
+                        s.PropStamp = propStamp;
+                        bool fresh = s.PropCall != call;
+                        s.PropCall = call;
+                        if (fresh || !ident || !s.PropIdent)
+                        {
+                            ArenaGl.UniformMatrix4(s.Mvp, 1, _propMvp);
+                            ArenaGl.UniformMatrix3(s.ViewRot, 1, _propRot);
+                        }
+                        s.PropIdent = ident;
+                        if (fresh || !ReferenceEquals(light, s.PropLight))
+                        {
+                            ArenaGl.Uniform3f(s.SceneAmb, amb.X, amb.Y, amb.Z);
+                            ArenaGl.Uniform1i(s.NumLights, n);
+                            if (n > 0)
+                            {
+                                ArenaGl.Uniform3fv(s.LightDir, 4, _propDir);
+                                ArenaGl.Uniform3fv(s.LightCol, 4, _propCol);
+                            }
+                            s.PropLight = light;
+                        }
+                        if (s.Tint >= 0 && (fresh || want != s.PropTint)) GLES30.GlUniform4f(s.Tint, want.X, want.Y, want.Z, want.W);
+                        s.PropTint = want;
+                        if (fresh || exposure != s.PropExp) GLES30.GlUniform1f(s.Exposure, exposure);
+                        s.PropExp = exposure;
                     }
-                    if (s.Tint >= 0) GLES30.GlUniform4f(s.Tint, want.X, want.Y, want.Z, want.W);
-                    GLES30.GlUniform1f(s.Exposure, exposure);
+                    else if (!quick && (s.PropStamp != propStamp || !PerfOff.PropStamp))
+                    {
+                        s.PropStamp = propStamp;
+                        ArenaGl.UniformMatrix4(s.Mvp, 1, _propMvp);
+                        ArenaGl.UniformMatrix3(s.ViewRot, 1, _propRot);
+                        ArenaGl.Uniform3f(s.SceneAmb, amb.X, amb.Y, amb.Z);
+                        ArenaGl.Uniform1i(s.NumLights, n);
+                        if (n > 0)
+                        {
+                            ArenaGl.Uniform3fv(s.LightDir, 4, _propDir);
+                            ArenaGl.Uniform3fv(s.LightCol, 4, _propCol);
+                        }
+                        if (s.Tint >= 0) GLES30.GlUniform4f(s.Tint, want.X, want.Y, want.Z, want.W);
+                        GLES30.GlUniform1f(s.Exposure, exposure);
+                    }
                     SpecMaterial(b, s, seconds);
                 }
                 else
@@ -1229,6 +1396,17 @@ internal sealed partial class ArenaHdDraw
                 DepthFunc(GLES30.GlLequal);
                 ArenaGl.DrawArrays(GLES30.GlTriangles, b.Start, b.Count);
             }
+        }
+        if (_depthRanges.Count > 0)
+        {
+            // (the still props' depth, as each would have drawn it: the GX depth program at the view's own matrices)
+            HunterRig.ToArray(viewProj, _propMvp);
+            Use(_gxDepthProg);
+            ArenaGl.UniformMatrix4(_gxDepthMvp, 1, _propMvp);
+            Blend(null);
+            DepthMask(true);
+            DepthFunc(GLES30.GlLequal);
+            foreach ((int start, int count) in _depthRanges) ArenaGl.DrawArrays(GLES30.GlTriangles, start, count);
         }
         Use(_prog);
         if (exposed) GLES30.GlUniform1f(U("uExposure"), 1);
@@ -1403,8 +1581,11 @@ internal sealed partial class ArenaHdDraw
     void SpecMaterial(Batch b, Spec s, double seconds)
     {
         GxShader.Params P = b.P;
-        if (s.Last != b || P.Scrolls)
+        // (propfast: another batch of the same material finds its uniforms set; its params are packed from the material
+        // alone, Load)
+        if ((PerfOff.PropFast ? s.LastGx != b.Gx : s.Last != b) || P.Scrolls)
         {
+            s.LastGx = b.Gx;
             ArenaGl.Uniform4iv(s.ColCtrl, 2, P.ColCtrl); ArenaGl.Uniform4iv(s.AlpCtrl, 2, P.AlpCtrl);
             ArenaGl.Uniform2iv(s.Attn, 2, P.Attn);
             ArenaGl.Uniform4fv(s.ChanMat, 2, P.ChanMat); ArenaGl.Uniform4fv(s.ChanAmb, 2, P.ChanAmb);
@@ -1591,7 +1772,7 @@ internal sealed partial class ArenaHdDraw
     public void ResetGl()
     {
         _prog = _vao = _vbo = _white = 0;
-        _fastProg = _depthProg = _curProg = 0;
+        _fastProg = _depthProg = _curProg = _gxDepthProg = 0;
         _fastOk = false;
         _specs.Clear();
         foreach (Batch b in _batches) b.Spec = b.PropSpec = b.PropTintSpec = null;

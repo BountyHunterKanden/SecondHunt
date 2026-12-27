@@ -111,6 +111,19 @@ namespace MphRead
                 oldOff.HolidayMode = "off";
                 oldOff.Save(hol);
                 Check("holiday: off picked after the switch stays off", RecompSettings.Load(hol).HolidayMode == "off");
+
+                // 9) PREPARE REPLAYS is "during" on a PC too since 0.7.0: a file from before (no PrepareDefault) switches its
+                // saved "after" once; "off" stays; a file saved since keeps a player's AFTER
+                string prep = Path.Combine(dir, "prepare.json");
+                Check("prepare: a fresh file is during", new RecompSettings().PrepareReplays == "during");
+                File.WriteAllText(prep, "{ \"PrepareReplays\": \"after\", \"Music\": \"plain\" }");
+                RecompSettings oldAfter = RecompSettings.Load(prep);
+                Check("prepare: an old file's after becomes during", oldAfter.PrepareReplays == "during" && oldAfter.Music == "plain");
+                File.WriteAllText(prep, "{ \"PrepareReplays\": \"off\" }");
+                Check("prepare: an old file's off stays off", RecompSettings.Load(prep).PrepareReplays == "off");
+                oldAfter.PrepareReplays = "after";
+                oldAfter.Save(prep);
+                Check("prepare: after picked since the switch stays after", RecompSettings.Load(prep).PrepareReplays == "after");
             }
             catch (Exception e)
             {

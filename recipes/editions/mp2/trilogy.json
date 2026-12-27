@@ -22,6 +22,7 @@
     { "name": "Audio/Enp-ing-type1-3-32.dsp", "sha1": "3860670006ff97c3cc9870660fde402118f339b6", "editionSha1": "3860670006ff97c3cc9870660fde402118f339b6" },
     { "name": "Audio/Enp-ing-type2-3-32.dsp", "sha1": "e37aa04b6a44f889d7f95620c8454838803a2596", "editionSha1": "e37aa04b6a44f889d7f95620c8454838803a2596" },
     { "name": "Audio/escape3-1a-32.dsp", "sha1": "c4e16db5039ef0a9b5e4b453fc03702afcab80ed", "editionSha1": "c4e16db5039ef0a9b5e4b453fc03702afcab80ed" },
+    { "name": "Audio/evt_x_event_00.dsp", "sha1": "accd2e39ae119bcedd660608930dfe330e079e4e", "editionSha1": "accd2e39ae119bcedd660608930dfe330e079e4e" },
     { "name": "Audio/heishi32.dsp", "sha1": "f8f04f53524c5825f65fd55b21611c9540eb05b6", "editionSha1": "f8f04f53524c5825f65fd55b21611c9540eb05b6" },
     { "name": "Audio/ing_Large.dsp", "sha1": "068f26edf44f9188ce79c4585c468fac1c011999", "editionSha1": "068f26edf44f9188ce79c4585c468fac1c011999" },
     { "name": "Audio/Moth-Temple-intro32.dsp", "sha1": "0c1d327c76ad2a6aeba3787a49dac0c28e813ff8", "editionSha1": "0c1d327c76ad2a6aeba3787a49dac0c28e813ff8" },
@@ -49,16 +50,32 @@
     { "name": "Audio/swanp-chika-dark32.dsp", "sha1": "322c57e598c5154c66816dd28595a29992fa2463", "editionSha1": "322c57e598c5154c66816dd28595a29992fa2463" },
     { "name": "Audio/swanp-chika32.dsp", "sha1": "d8ecdcda8a034f427c16ab056355aa13ab6eca94", "editionSha1": "d8ecdcda8a034f427c16ab056355aa13ab6eca94" },
     { "name": "Audio/swanp-mae32.dsp", "sha1": "e00b1ec8eacf04c5dbfc2bbda79b1c46665a7d3b", "editionSha1": "e00b1ec8eacf04c5dbfc2bbda79b1c46665a7d3b" },
+    { "name": "Audio/zonbihei32-2.dsp", "sha1": "5573ec08dfb47f7c9539be1a4c47ce60ad319aaf", "editionSha1": "56b18dd13d8934411c88cee9397a43b0490cf5bf", "editionName": "Audio/zonbihei-japan32.dsp" },
+    { "name": "AudioGrp.pak", "sha1": "8d0282eec11ea74288772bd4b7ee795ca913bab1", "editionSha1": "c25b56b9373f95c478d504be0194ecd9a665336e" },
     { "name": "LogBook.pak", "sha1": "590207df97d73575c7c3c59a821d908438214616", "editionSha1": "5c7d93b0e61593c1354d521411517aea5fa354f0" },
     { "name": "Metroid1.pak", "sha1": "6b9a47578f41b2c64a12f1a0bf4e5cd783692124", "editionSha1": "f2fa484833f6031d9641e2ca4d635c3738c567fd" },
+    { "name": "Metroid3.pak", "sha1": "3fe80043934f16d7fd496ba1c975930ff06375b0", "editionSha1": "bb907939ddbe4a753b088945b89f047d047e14a2" },
     { "name": "Metroid4.pak", "sha1": "c215ec11904d67ff9d239f154a8fafaaeea84568", "editionSha1": "fde784795517f8d03953c4be525140975b0555da" },
     { "name": "Metroid5.pak", "sha1": "b3375e83c5290d35d6c83f35b04b7f60f6fb8ea7", "editionSha1": "f892520c8363e743dbede2836379326262089af5" },
+    { "name": "Metroid6.pak", "sha1": "b8b92af37dc772ecd8234fb1ce664be0493188f6", "editionSha1": "8b5933edba3f81f482bb95efa548d0d1b0353c39" },
+    { "name": "NoARAM.pak", "sha1": "ea5665c7657e5f7ec9d4de344e4f719ad0882dd1", "editionSha1": "9528955cfbc61c42c5326daedd7ac07813fdaf54" },
+    { "name": "SamGunFx.pak", "sha1": "6cae1837a26c63336f14148e25ecd218007dab8b", "editionSha1": "18f6f53866cbc1d4c451d9520a7630bda8e47787" },
     { "name": "SamusGun.pak", "sha1": "1712cadada7be9658ca81156027352caed2e93f9", "editionSha1": "e6dd5656ec7a9b7acdbecfac38100247266dffe1" },
     { "name": "TestAnim.pak", "sha1": "e258890ddd904ce38a0680e2e02795775851914d", "editionSha1": "e258890ddd904ce38a0680e2e02795775851914d" }
   ],
   "items": [
+    "arenas/M01_SidehopperStation",
+    "arenas/M02_Spires",
+    "arenas/M03_CrossfireChaos",
+    "arenas/M04_Pipeline",
+    "arenas/M05_SpiderComplex",
+    "arenas/M06_ShootingGallery",
+    "arenas/M07_MiningPlaza",
+    "arenas/M08_MainGyroChamber",
     "bodies/MP2DarkSamus",
     "bodies/MP2DarkSamusFinal",
+    "enemies/MP2Grenchler",
+    "enemies/MP2Splinter",
     "guns/MP2DarkSuit",
     "guns/MP2LightSuit",
     "guns/MP2VariaSuit",
@@ -76,6 +93,7 @@
     "hd/MP2PirateTrooper",
     "hd/MP2VariaSuit",
     "hd/MP2VariaSuitBall",
+    "music/EchoesArenaMusic",
     "tracks/MP2AgonWastes",
     "tracks/MP2Amorbis",
     "tracks/MP2BattleTheme",
@@ -90,6 +108,7 @@
     "tracks/MP2DarkTemple",
     "tracks/MP2DarkTorvusBog",
     "tracks/MP2DarkTorvusCatacombs",
+    "tracks/MP2DarkTrooper",
     "tracks/MP2EchoesTitle",
     "tracks/MP2EmperorIngChrysalis",
     "tracks/MP2EmperorIngSpider",
@@ -118,5 +137,8 @@
     "tracks/MP2TheLuminoth",
     "tracks/MP2TorvusBog",
     "tracks/MP2TorvusCatacombs"
-  ]
+  ],
+  "labelled": {
+    "tracks/MP2DarkTrooper": "Trilogy mix"
+  }
 }

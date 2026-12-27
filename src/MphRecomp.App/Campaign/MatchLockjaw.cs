@@ -53,7 +53,7 @@ internal sealed partial class CampaignRenderer
         {
             if (b.DrawLockjaw(p, SmoothView(p, scene), scene.PerspectiveMatrix, pass, p.HostDamageFlash, p.CurAlpha) is Vector3 core)
             {
-                _lockjawOrbs.Add((Vector3.TransformPosition(core, SmoothCarry(p, scene)), p.HostSyluxBombColor ?? LockjawOrbColour)); // carried as the body (smooth frames)
+                _lockjawOrbs.Add((Vector3.TransformPosition(core, SmoothCarry(p, scene)), p.HostSyluxBombColor ?? LockjawOrbColour, 1f, 1f)); // carried as the body (smooth frames)
             }
         }
         finally { b.DdTex = 0; (b.SeatTint, b.SeatTint2) = (Vector4.Zero, Vector4.Zero); }

@@ -156,6 +156,8 @@ internal sealed class FrontendRenderer : IGlScreen
     MenuHudPreview? _hudPreview;
     static bool _devMenuHudDone; // (static: once per run, not again in the renderer the menus get back after a match)
 
+    MenuHeadStart? _menusAhead; // what FrontendSession.Load reads, begun with the renderer
+
     // settingsPath: the recomp settings (RECOMP SETTINGS under Options); modsDir: the installed mods (MODS);
     // savesDir: the campaign's saves (the file select's files A/B/C)
     public FrontendRenderer(string filesDir, string settingsPath, string modsDir, string savesDir)
@@ -164,12 +166,14 @@ internal sealed class FrontendRenderer : IGlScreen
         _settingsPath = settingsPath;
         _modsDir = modsDir;
         ImportRenders.HostRenders = true;
+        ImportBanners.DecodeImage = AppPlatform.DecodeImage;
         CharacterPictures.HostRenders = true;
         _savesDir = savesDir;
         // shared maps' lobby summaries read (and any missing one made) in the background now, so LOCAL PLAY never waits
         // on them (MapShare.WarmUp; the import root as MenuArenaBackdrop sets it)
         MphRecomp.Arenas.EchoesArena.ImportRoot ??= Path.GetDirectoryName(settingsPath);
         MphRecomp.Arenas.Editor.MapShare.WarmUp();
+        _menusAhead = MenuHeadStart.Begin(settingsPath, modsDir); // the recipes, mods and suits the menus list, meanwhile
     }
 
     public void Post(Action<FrontendSession> action) => _input.Enqueue(action);
@@ -202,15 +206,27 @@ internal sealed class FrontendRenderer : IGlScreen
                 Directory.SetCurrentDirectory(_filesDir);
                 Paths.UpdatePaths();
                 Paths.ChooseMphPath();
-                _session = FrontendSession.Load(Paths.FileSystem, settingsPath: _settingsPath, modsDir: _modsDir, savesDir: _savesDir);
+                // the sound device opened and the sound tables read beside the menus' own load (up to ~150 ms on the Odin)
+                Task<GameSfxPlayer> sound = Task.Run(OpenSound);
+                try
+                {
+                    _session = FrontendSession.Load(Paths.FileSystem, settingsPath: _settingsPath, modsDir: _modsDir, savesDir: _savesDir, ahead: _menusAhead);
+                    _menusAhead = null;
+                }
+                catch
+                {
+                    sound.ContinueWith(t => t.Result.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion); // (nothing plays it)
+                    throw;
+                }
+                double sessionMs = sw.Elapsed.TotalMilliseconds;
                 _session.Log = m => Log.Info("MPHFrontend", m);
                 _session.Request = OnRequest;
-                // START's lead-in: a local match builds on a worker meanwhile (Campaign/MatchPrebuild.cs)
+                // START's lead-in: the match builds on a worker meanwhile (Campaign/MatchPrebuild.cs)
                 _session.Multiplayer.LeadInSetup = OnLeadIn;
                 _session.Multiplayer.LeadInFinish = MatchPrebuild.Wait;
                 _session.Recomp.EditTouchLayout = EditTouchLayout;
-                _sfx = new GameSfxPlayer();
-                _sfx.LoadTables();
+                _sfx = sound.GetAwaiter().GetResult();
+                double soundMs = sw.Elapsed.TotalMilliseconds;
                 // the front end steps sound scripts every DS frame (60 Hz; BizHawk, USA rev 1: ADVENTURE_MODE_SCR's
                 // entries at delays 1/5/9/13/17/18 start 2/6/10/14/18/19 frames after the press), the game proper
                 // every other frame -- the script delays MphRead reads are in 30 Hz units. Its sound call (ov0
@@ -227,6 +243,7 @@ internal sealed class FrontendRenderer : IGlScreen
                 // they stay immediate
                 _music = new GameMusicPlayer(_session.Settings.Music, MenuBufferSeconds);
                 Log.Info("MPHFrontend", $"audio ready (music {_session.Settings.Music})");
+                double musicMs = sw.Elapsed.TotalMilliseconds;
                 if (_session.Audio != null) _session.Audio.SfxTest = PlaySfxTest;
                 _session.Start(StartPage);
                 if (StartPage == 0 && FirstLogoSeq(_session) is SeqId logoSeq)
@@ -241,6 +258,9 @@ internal sealed class FrontendRenderer : IGlScreen
                         new MenuWidgets(romFile, new UiTextureCache()), $"ROM {Paths.MphKey} (device)"));
                     Log.Info("MPHFrontend", "menu dump -> " + DumpPath);
                 }
+                MphRecomp.App.Platform.SoundLog.WarmUp();
+                _backFrames = 4; // (the first frames, timed)
+                Log.Info("MPHFrontend", $"front end load: menus {sessionMs:0}, waited for the sound {soundMs - sessionMs:0}, music {musicMs - soundMs:0}, first page {sw.Elapsed.TotalMilliseconds - musicMs:0} ms");
                 Log.Info("MPHFrontend", $"front end loaded in {sw.ElapsedMilliseconds} ms (ROM {Paths.MphKey}, " +
                     $"{_session.Menu.File.Pages.Count} pages, page 5 has {_session.Menu.File.Pages[5].Items.Count} items)");
             }
@@ -253,6 +273,13 @@ internal sealed class FrontendRenderer : IGlScreen
         }
         _clock.Restart();
         _last = 0;
+    }
+
+    static GameSfxPlayer OpenSound()
+    {
+        var player = new GameSfxPlayer();
+        player.LoadTables();
+        return player;
     }
 
     public void OnSurfaceChanged(int width, int height)
@@ -282,7 +309,7 @@ internal sealed class FrontendRenderer : IGlScreen
     // menu frame pacing, one line per 10 s (MPHMenuPace): how many frames, how many over 17 / 33 / 50 ms and the worst, with
     // what ran beside the menus (holiday snow build, an import). The "slow frame" line only shows frames over 100 ms, so the
     // menu map's smaller dips went unmeasured (owner 2026-12-06 "major frame dips on the main menu with the map",)
-    int _paceFrames, _pace17, _pace33, _pace50;
+    int _paceFrames, _pace17, _pace33, _pace50, _paceBuilds;
     double _paceWorst, _paceFrom = -1;
     // each drawn frame's CPU work (12-07 thread: settings pages ran ~36 ms a frame): the backdrop's and models'
     // steps, the menus' Update + Build, the backdrop's draw, the menus' draw; ms summed over the line's frames
@@ -305,9 +332,9 @@ internal sealed class FrontendRenderer : IGlScreen
         Log.Info("MPHMenuPace", $"menus {now - _paceFrom:0.0} s: {_paceFrames} frames, over 17 ms {_pace17}, over 33 ms {_pace33}, "
             + $"over 50 ms {_pace50}, worst {_paceWorst * 1000:0} ms; beside it: snow build {(_paceSnow ? "on" : "off")}, "
             + $"import {(_paceImport ? "on" : "off")}; cpu a frame: steps {_paceStep / wf:0.0}, menus {_paceBuild / wf:0.0}, "
-            + $"backdrop draw {_paceBack / wf:0.0}, menu draw {_paceDraw / wf:0.0} ms, worst {_paceWorkWorst:0} ms (page {_session?.Menu.Page?.Index})");
+            + $"backdrop draw {_paceBack / wf:0.0}, menu draw {_paceDraw / wf:0.0} ms, worst {_paceWorkWorst:0} ms, lists built {_paceBuilds} (page {_session?.Menu.Page?.Index})");
         _paceFrom = now;
-        _paceFrames = _pace17 = _pace33 = _pace50 = 0;
+        _paceFrames = _pace17 = _pace33 = _pace50 = _paceBuilds = 0;
         _paceWorst = 0;
         _paceWorkFrames = 0;
         _paceStep = _paceBuild = _paceBack = _paceDraw = _paceWorkWorst = 0;
@@ -320,6 +347,7 @@ internal sealed class FrontendRenderer : IGlScreen
         GLES30.GlClear(GLES30.GlColorBufferBit);
         FrontendSession? session = _session;
         if (session == null) return;
+        FpsCounter.Settings = session.Settings;
         ThreadAllocProbe.Report("render"); // dev probe: allocations by thread, every 10 s (Diagnostics/ThreadAllocProbe.cs)
         double now = _clock.Elapsed.TotalSeconds;
         double dt = now - _last;
@@ -330,6 +358,7 @@ internal sealed class FrontendRenderer : IGlScreen
         if (_backFrames > 0) _backFrameDt = dt;
         // (as OnSurfaceCreated: a build a game began as it left is done before the queued page start reads MphRead)
         if (MenuArenaBackdrop.EarlyPending) MphRecomp.Campaign.CampaignHost.WaitMenuBackdrop();
+        long waitEnd = Stopwatch.GetTimestamp();
         if (_movie != null)
         {
             UpdateMenuMusic(null, session); // never overlap the intro movie's own audio
@@ -339,6 +368,7 @@ internal sealed class FrontendRenderer : IGlScreen
         while (_input.TryDequeue(out var action))
         {
             _idleSince = -1; // any input restarts the title's idle count (StepAttract)
+            session.Touch(); // (what it changed shows in this picture)
             try { action(session); }
             catch (Exception ex) { Log.Error("MPHFrontend", "input: " + ex); }
         }
@@ -375,7 +405,9 @@ internal sealed class FrontendRenderer : IGlScreen
         long buildStart = Stopwatch.GetTimestamp();
         try
         {
+            long updStart = Stopwatch.GetTimestamp();
             session.Update(dt);
+            _backUpdMs = Stopwatch.GetElapsedTime(updStart).TotalMilliseconds; // (for the timing lines below)
             // nothing else drives the front end's sound player: without this, sound scripts (every 0x4000 id: touch to
             // start, the menu icons, back, create/cancel) never got past their first Update and stayed silent, and
             // finished instances were never cleared
@@ -384,7 +416,7 @@ internal sealed class FrontendRenderer : IGlScreen
             if (dt > 0.1) Log.Info("MPHFrontend", $"slow frame: {dt * 1000:F0} ms (page {session.Menu.Page?.Index})");
             _sfx?.Update((float)Math.Min(dt, 1.0 / 30));
             if (_hudPreview == null) CatchUpArenaBackdrop(session); // (the title reached in this Update: no Samus frame)
-            session.Build(_width, _height);
+            if (session.BuildIfChanged(_width, _height)) _paceBuilds++;
         }
         catch (Exception ex)
         {
@@ -441,17 +473,37 @@ internal sealed class FrontendRenderer : IGlScreen
         _paceDraw += Ms(drawStart, drawEnd);
         _paceWorkWorst = Math.Max(_paceWorkWorst, Ms(frameStart, drawEnd));
         if (_touchTry) DrawTouchShot(session); // (the touch editor's TRY IT: its picture, the pop-up over it)
+        int shown = session.Menu.Page?.Index ?? -1;
+        if (shown != _shownPage)
+        {
+            _shownPage = shown;
+            if (_backFrames == 0 && Ms(frameStart, drawEnd) > 17)
+            {
+                LogSlowPage(shown, Ms(frameStart, drawEnd), Ms(stepStart, buildStart), Ms(buildStart, backStart), _backUpdMs, Ms(backStart, drawStart), Ms(drawStart, drawEnd));
+            }
+        }
         if (_backFrames > 0)
         {
             _backFrames--;
-            Log.Info("MPHMenu", $"back from a game, frame {4 - _backFrames}: {_backFrameDt * 1000:0} ms since the last,"
-                + $" {Stopwatch.GetElapsedTime(frameStart).TotalMilliseconds:0} ms of work");
+            Log.Info("MPHMenu", $"first menu frames, frame {4 - _backFrames}: {_backFrameDt * 1000:0} ms since the last,"
+                + $" {Stopwatch.GetElapsedTime(frameStart).TotalMilliseconds:0} ms of work (wait {Ms(frameStart, waitEnd):0}, input"
+                + $" {Ms(waitEnd, stepStart):0}, step {Ms(stepStart, buildStart):0}, build {Ms(buildStart, backStart):0} (update {_backUpdMs:0}), arena"
+                + $" {Ms(backStart, drawStart):0}, menus {Ms(drawStart, drawEnd):0})");
+            if (_backFrames == 0) session.Recomp.WarmLists(); // (the first pictures are out)
         }
     }
 
-    // the menus' first frames back from a game, timed (where a hitch on the way back goes, owner 11-21)
+    // a page's first frame, when it took more than a 60 Hz frame of work: its pieces read and its pictures made (a freeze as
+    // a page opens; the line above has the first frames'). Out of the frame: its text is garbage
+    int _shownPage = -1;
+
+    static void LogSlowPage(int page, double work, double step, double build, double update, double arena, double menus) =>
+        Log.Info("MPHMenu", $"page {page} opened in {work:0} ms of work (step {step:0}, build {build:0} (update {update:0}), arena {arena:0}, menus {menus:0})");
+
+    // the menus' first frames, at launch and back from a game, timed (where a hitch on the way back goes, owner 11-21)
     int _backFrames;
     double _backFrameDt;
+    double _backUpdMs;
 
     // Boot/logo music the way the game picks it: each page's music comes from the ROM's page table (IDS.DAT +0,
     // MenuSounds.PageMusic), id 0 = keep what plays. The logos: P0/P1 (the Nintendo logo) have none, P2 (PRESENTS)
@@ -940,7 +992,7 @@ internal sealed class FrontendRenderer : IGlScreen
     // GL thread, START's tap (MultiplayerMenu.LeadInSetup; null: that start failed): the match builds on a worker while the
     // lead-in plays (MatchPrebuild). MphRead is the worker's from here: the hunters' read-ahead stops, and the arena
     // background's scene goes, its last blurred picture held still under the lead-in (MenuArenaBackdrop.Freeze)
-    void OnLeadIn(string? line)
+    void OnLeadIn(string? line, MphRecomp.Multiplayer.MatchSettings? settings)
     {
         if (line == null)
         {
@@ -951,7 +1003,7 @@ internal sealed class FrontendRenderer : IGlScreen
         if (MatchPrebuild.Dirs == null) return; // (a shell that doesn't take one)
         StopPrewarm("START's lead-in");
         _arenaBackdrop?.Freeze();
-        MatchPrebuild.Begin(line, _width, _height);
+        MatchPrebuild.Begin(line, _width, _height, settings);
     }
 
     // on the GL thread (the session raises requests from inside its tick)
@@ -1095,6 +1147,7 @@ internal sealed class FrontendRenderer : IGlScreen
             _movie?.Dispose();
             _movie = MoviePlayer.Open(name);
             _presenter ??= new MoviePresenter();
+            _presenter.DualLayout = MoviePresenter.LayoutOf(_session?.Settings.CutsceneLayout); // (the campaign's cutscenes' choice)
             Log.Info("MPHFrontend", $"movie {name}: {_movie.FrameCount} frames, {_movie.Duration:0.0} s");
             while (_input.TryDequeue(out _)) { } // a button that skipped the logos doesn't also skip the movie
             return true;
@@ -1166,6 +1219,14 @@ internal sealed class FrontendRenderer : IGlScreen
             session.MovieUp = false;
             skip = session.SkipMovieAsked;
             session.SkipMovieAsked = false;
+            if (session.MovieLayoutAsked && movie.DualScreen && !skip) // (a one-screen movie has no layout: Y does nothing)
+            {
+                _presenter!.DualLayout = MoviePresenter.Next(_presenter.DualLayout);
+                try { session.SetCutsceneLayout(MoviePresenter.NameOf(_presenter.DualLayout)); }
+                catch (Exception ex) { Log.Warn("MPHFrontend", "cutscene layout not saved: " + ex.Message); }
+                Log.Info("MPHFrontend", $"movie layout: {_presenter.DualLayout}");
+            }
+            session.MovieLayoutAsked = false;
         }
         else if (!_input.IsEmpty)
         {

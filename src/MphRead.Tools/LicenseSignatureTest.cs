@@ -35,9 +35,14 @@ namespace MphRead
             static HunterLicense.FileCheck CheckOf(string file) => HunterLicense.Check(File.ReadAllText(file));
             static string LogOf(string d) => File.Exists(Path.Combine(d, "settings_changes.log")) ? File.ReadAllText(Path.Combine(d, "settings_changes.log")) : "";
             static string[] Aside(string d, string kind) => Directory.GetFiles(d, HunterLicense.FileName + "." + kind + "-*");
+            // FavoriteHunter must be the hunter with the most OWN matches (HunterLicense.OwnMatches: the matches of a character
+            // with no original, like trooper or darksamus, come off its base hunter's):
+            // HunterLicense.Load corrects any other favourite (owner 2026-11-18), which would make a re-save differ from the
+            // first save. Here: Samus 1-1 (darksamus) = 0, Kanden 2, Trace 3, Sylux 4, Noxus 5, Spire 6, Weavel 7-2 (trooper) = 5,
+            // so Spire (5) leads. Change HunterMatches/CharacterMatches => recheck FavoriteHunter.
             static HunterLicense Sample() => new()
             {
-                Name = "KANDEN", NoticeSeen = true, LastAddress = "10.0.0.7", Arenas = 0x7FF, Hunters = 0x3F,
+                Name = "KANDEN", NoticeSeen = true, LastAddress = "10.0.0.7", Arenas = 0x7FF, Hunters = 0x3F, FavoriteHunter = 5,
                 RankPoints = 234, RankLevel = 2, WifiWins = 17, OnlineMatches = 40, BipedKills = 321, HeadshotKills = 12,
                 WirelessSeconds = 1234.5678901, WifiSeconds = 0.1 + 0.2, TotalSeconds = 98765.4321,
                 WifiBestKillStreak = 9, PendingLosses = new[] { 2 }, HunterMatches = new[] { 1, 2, 3, 4, 5, 6, 7 },

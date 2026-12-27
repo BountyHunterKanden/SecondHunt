@@ -32,6 +32,15 @@ internal sealed class MenuSamusRender
     CampaignSuit? _suit;
     string? _suitId;
     readonly System.Diagnostics.Stopwatch _clock = new();
+    // The GL draw's crash guard (12-10, player AB: Overcharged Dark Samus as menu art killed a Xiaomi/Adreno 6xx public app
+    // on every launch, no crash log; the Odin's Adreno 740 draws it fine). The suit's id goes in this file before its GL
+    // warm-up and draw and is deleted once the draw returns, so a driver crash (native: no C# catch sees it) leaves it behind.
+    // The process's first menu art then skips that suit (the DS art stays) instead of crashing again; a pick made in the
+    // menus later in the run (a new MenuSamusRender) draws it anyway, as the player asked for it again.
+    const string DrawingFile = "menu_samus_drawing.txt";
+    static bool _launchDone;
+    readonly bool _launch;
+    bool _marked;
 
     public bool Done { get; private set; }
 
@@ -43,6 +52,34 @@ internal sealed class MenuSamusRender
         _want = want;
         _w = Math.Clamp(canvasWidth, 512, 1536) & ~3;
         _h = (int)MathF.Round(_w / MenuSamus.Aspect);
+        _launch = !_launchDone;
+        _launchDone = true;
+    }
+
+    string DrawingPath => System.IO.Path.Combine(_cacheDir, DrawingFile);
+
+    // the suit whose GL draw a crashed run left unfinished (null: none, or the file is gone)
+    string? CrashedSuit()
+    {
+        try { return File.Exists(DrawingPath) ? File.ReadAllText(DrawingPath).Trim() : null; }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    void Mark(string suit)
+    {
+        try { Directory.CreateDirectory(_cacheDir); File.WriteAllText(DrawingPath, suit); _marked = true; }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    void Unmark()
+    {
+        if (!_marked) return;
+        _marked = false;
+        try { File.Delete(DrawingPath); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     // GL thread, every frame until Done: the picture (RGBA, top row first) once it is ready, else null
@@ -71,6 +108,17 @@ internal sealed class MenuSamusRender
                     return null;
                 }
                 _cache = System.IO.Path.Combine(_cacheDir, _recipe.CacheName(CacheId(suit), _w, _h));
+                if (_launch && CrashedSuit() is string crashed)
+                {
+                    if (crashed.Equals(suit, StringComparison.OrdinalIgnoreCase) && !File.Exists(_cache))
+                    {
+                        Log.Warn(Tag, $"menu samus: {suit}'s draw didn't finish last run (the app crashed or closed in it): "
+                            + "skipped this start, the DS art stays (pick it again in the menus to try again)");
+                        Done = true;
+                        return null;
+                    }
+                    try { File.Delete(DrawingPath); } catch (IOException) { } catch (UnauthorizedAccessException) { } // another suit's
+                }
                 if (File.Exists(_cache)) _cached = Task.Run(() => ReadPng(_cache));
                 else if (!Start(suit)) return null;
                 Log.Info(Tag, $"menu samus: {suit} ({(_cached != null ? "cached" : "rendering")} {_w}x{_h})");
@@ -118,15 +166,26 @@ internal sealed class MenuSamusRender
                     Done = true;
                     return null;
                 }
+                Mark(_suit.Id); // the GL work starts: its warm-up, then the draw (the crash guard above)
             }
             if (_suit != null)
             {
-                if (!_suit.Warm(4)) return null; // its program, buffers and textures, a few ms a frame
+                bool warm;
+                using (MphRecomp.Diagnostics.CrashCrumb.Step($"menu art {_suit.Id}: GL warm-up")) // (12-10, crash breadcrumbs)
+                {
+                    warm = _suit.Warm(4);
+                }
+                if (!warm) return null; // its program, buffers and textures, a few ms a frame
                 Done = true;
-                byte[]? px = Render(_suit, _recipe);
+                byte[]? px;
+                using (MphRecomp.Diagnostics.CrashCrumb.Step($"menu art {_suit.Id}: drawing it once"))
+                {
+                    px = Render(_suit, _recipe);
+                }
                 string id = _suit.Id;
                 _suit.DeleteGl(); // drawn once: its textures and buffers go (the GX program is CampaignGlCache's)
                 _suit = null;
+                Unmark();
                 if (px == null) return null;
                 if (Blank(px))
                 {
@@ -145,6 +204,7 @@ internal sealed class MenuSamusRender
         {
             Log.Error(Tag, "menu samus failed (the DS art stays): " + ex);
             Done = true;
+            Unmark(); // a C# failure, not a crash: the next start tries again
         }
         return null;
     }

@@ -97,7 +97,7 @@ internal sealed class StreamMusicPlayer : ArenaMusic.IOutput, IMusicOutput, Syst
                 LoopStart = stream.Loops ? stream.LoopStart : 0,
                 LoopEnd = stream.Loops ? stream.LoopEnd : int.MaxValue,
                 Bells = (HolidayBells.For(stream) ?? (stream is Rs03Music rs ? HolidayBells.For(rs.Stream) : null)) is HolidayBells.Song song
-                    ? new HolidayBells.Voices(song) : null,
+                    ? new HolidayBells.Voices(song, loopStart: (stream.Loops ? stream.LoopStart : 0) / (double)rate) : null,
             });
             if (!_hostPaused) _track?.Play();
             _wake.Set();

@@ -2,7 +2,7 @@
   "Room": "PRIME MAIN QUARRY",
   "RoomId": 1008,
   "Arena": "Main Quarry",
-  "Saved": "2026-12-06 19:09:53",
+  "Saved": "2026-12-27 01:28:38",
   "Pickups": [
     {
       "Item": "Imperialist",
@@ -316,6 +316,24 @@
         81.591,
         13.683,
         -30.197
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        70.893,
+        17.387,
+        -56.779
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        69.224,
+        17.387,
+        -56.758
       ],
       "RespawnSeconds": 10
     }

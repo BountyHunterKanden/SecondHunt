@@ -2,7 +2,7 @@
   "Room": "UNIT2 LANDING BAY",
   "RoomId": 115,
   "Arena": "Celestial Gateway",
-  "Saved": "2026-10-10 12:58:41",
+  "Saved": "2026-12-27 01:39:20",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -12,9 +12,21 @@
         -9.831
       ],
       "RespawnSeconds": 5
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        -0.143,
+        -10.5,
+        10.013
+      ],
+      "RespawnSeconds": 5
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

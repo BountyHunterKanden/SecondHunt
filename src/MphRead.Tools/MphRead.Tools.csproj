@@ -22,6 +22,11 @@
     <ProjectReference Include="..\MphRecomp.Core\MphRecomp.Core.csproj" />
   </ItemGroup>
 
+  <!-- files saved by a past release, for the upgrade test (UpgradeTest.Saves) -->
+  <ItemGroup>
+    <EmbeddedResource Include="UpgradeSamples\**\*.json" LogicalName="UpgradeSamples.$([System.String]::Copy('%(RecursiveDir)').Replace('\','').Replace('/','')).%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Update="paths.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

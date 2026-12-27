@@ -12,6 +12,11 @@ namespace MphRead.Entities
 {
     public partial class PlayerEntity
     {
+        // recomp: SPAWNING IN's text for its second (ProcessPlayer)
+        [System.ThreadStatic] private static string? _spawnInText;
+        [System.ThreadStatic] private static string? _spawnInFormat;
+        [System.ThreadStatic] private static int _spawnInSeconds;
+
         // host hook: the main player stays unspawned (no spawn effect / PLAYER_SPAWN) until the host clears it -- the
         // gunship cockpit view, where vanilla spawns her only when she steps out of the ship. Default off.
         public static bool HostHoldMainSpawn { get; set; }
@@ -234,7 +239,14 @@ namespace MphRead.Entities
                                 {
                                     string message = Text.Strings.GetHudMessage(246); // SPAWNING IN %d...
                                     int seconds = (time + 30 * 2) / (30 * 2); // todo: FPS stuff
-                                    QueueHudMessage(128, 152, 1 / 1000f, 0, message.Replace("%d", seconds.ToString()));
+                                    // recomp: the text is made once a second, not every step
+                                    if (_spawnInText == null || _spawnInSeconds != seconds || !ReferenceEquals(_spawnInFormat, message))
+                                    {
+                                        _spawnInText = message.Replace("%d", seconds.ToString());
+                                        _spawnInSeconds = seconds;
+                                        _spawnInFormat = message;
+                                    }
+                                    QueueHudMessage(128, 152, 1 / 1000f, 0, _spawnInText);
                                 }
                             }
                         }
@@ -756,9 +768,10 @@ namespace MphRead.Entities
                         _scene.UnlinkEffectEntry(_chargeEffect);
                         _chargeEffect = null;
                     }
-                    int effectId = Metadata.ChargeEffectIds[PirateBlaster.BaseIndex(CurrentWeapon)];
+                    int effectId = Metadata.ChargeEffectIds[ChargeFxIndex];
                     _chargeEffect = _scene.SpawnEffectGetEntry(effectId, _gunVec2, _gunVec1, FxMuzzlePos); // recomp: HostFxMuzzle
-                    if ((!IsMainPlayer || HostOwnBeamLook(CurrentWeapon)) && _chargeEffect != null) // recomp
+                    if ((!IsMainPlayer || HostOwnBeamLook(CurrentWeapon) || CurrentWeapon == BeamType.HyperBeam) // recomp: DrawHyperCharge
+                        && _chargeEffect != null)
                     {
                         _chargeEffect.SetDrawEnabled(false);
                     }
@@ -773,13 +786,13 @@ namespace MphRead.Entities
                             _scene.UnlinkEffectEntry(_chargeEffect);
                             _chargeEffect = null;
                         }
-                        int effectId = Metadata.ChargeLoopEffectIds[PirateBlaster.BaseIndex(CurrentWeapon)];
+                        int effectId = Metadata.ChargeLoopEffectIds[ChargeFxIndex];
                         _chargeEffect = _scene.SpawnEffectGetEntry(effectId, _gunVec2, _gunVec1, FxMuzzlePos); // recomp: HostFxMuzzle
                         if (_chargeEffect != null)
                         {
                             _chargeEffect.SetElementExtension(true);
                             Flags2 |= PlayerFlags2.ChargeEffect;
-                            if (!IsMainPlayer || HostOwnBeamLook(CurrentWeapon)) // recomp: Brawl / Corruption look
+                            if (!IsMainPlayer || HostOwnBeamLook(CurrentWeapon) || CurrentWeapon == BeamType.HyperBeam) // recomp: Brawl / Corruption look, DrawHyperCharge
 
                             {
                                 _chargeEffect.SetDrawEnabled(false);
@@ -881,8 +894,17 @@ namespace MphRead.Entities
                 {
                     swayStart *= 4;
                 }
-                if (_timeSinceInput == swayStart)
+                // recomp: the sway also starts here when the pitch comes into this window after swayStart has passed (gyro moves
+                // the aim without counting as input). The cart's aim only moves by input, so it always starts on that step; here
+                // the start was skipped and the view swayed from vectors never set (facing NaN: the match went black and silent
+                // until a respawn, owner 12-05) or left from an earlier idle (-idleswaytest)
+                if (_timeSinceInput < swayStart)
                 {
+                    _swayRunning = false;
+                }
+                if (_timeSinceInput == swayStart || _timeSinceInput > swayStart && !_swayRunning)
+                {
+                    _swayRunning = true;
                     _field40C = 0;
                     float factor1 = (Rng.GetRandomInt2(Values.SwayLimit) - Values.SwayLimit / 2) / 4096f;
                     float factor2 = (Rng.GetRandomInt2(Values.SwayLimit) - Values.SwayLimit / 2) / 4096f;
@@ -908,6 +930,10 @@ namespace MphRead.Entities
                     _facingVector = _field410 + (_field41C - _field410) * factor;
                     _facingVector = _facingVector.Normalized();
                 }
+            }
+            else
+            {
+                _swayRunning = false;
             }
             if (AttachedEnemy != null && !IsAltForm && (_bipedModel2.AnimInfo.Index[0] != (int)PlayerAnimation.Unmorph
                 || _bipedModel2.AnimInfo.Flags[0].TestFlag(AnimFlags.Ended)))
@@ -2266,7 +2292,7 @@ namespace MphRead.Entities
                     continue;
                 }
                 if (GameState.Mode == GameMode.Capture && candidate.Data.TeamIndex != -1
-                    && candidate.Data.TeamIndex != TeamIndex)
+                    && CaptureTeams.Of(candidate.Data.TeamIndex) != TeamIndex)
                 {
                     limit++;
                     continue;
@@ -2335,7 +2361,7 @@ namespace MphRead.Entities
             foreach (EntityBase entity in _scene.Entities)
             {
                 if (entity is OctolithFlagEntity octolith && octolith.AtBase
-                    && (GameState.Mode != GameMode.Capture || octolith.Data.TeamId != TeamIndex)
+                    && (GameState.Mode != GameMode.Capture || octolith.HostTeam != TeamIndex)
                     && Vector3.DistanceSquared(candidate.Position, octolith.BasePosition) < clearSqr)
                 {
                     return true;

@@ -220,6 +220,16 @@ namespace MphRecomp.Multiplayer
         static Recolor Recolored(string model, Recolor src, Look look, Variant variant, int phase)
         {
             Scheme s = SchemeOf(look, variant) with { Phase = SetsOf(look) > 1 ? phase / (float)SetsOf(look) : -1 };
+            // each colour mapped once (a stand-in's painted textures hold a few hundred different ones over 100,000s of texels)
+            var mapped = new Dictionary<ushort, ushort>();
+            ushort last = 0, lastMapped = Map(0, s);
+            ushort MapOnce(ushort c)
+            {
+                if (c == last) return lastMapped;
+                if (!mapped.TryGetValue(c, out ushort to)) mapped[c] = to = Map(c, s);
+                last = c;
+                return lastMapped = to;
+            }
             int[] kept = KeptPalettes.TryGetValue(model, out int[]? k0) ? k0 : Array.Empty<int>();
             var palettes = new List<IReadOnlyList<PaletteData>>(src.PaletteData.Count);
             for (int k = 0; k < src.PaletteData.Count; k++)
@@ -236,7 +246,7 @@ namespace MphRecomp.Multiplayer
                     continue;
                 }
                 var p = new PaletteData[pal.Count];
-                for (int i = 0; i < pal.Count; i++) p[i] = new PaletteData(Map(pal[i].Data, s));
+                for (int i = 0; i < pal.Count; i++) p[i] = new PaletteData(MapOnce(pal[i].Data));
                 palettes.Add(p);
             }
             var textures = new List<IReadOnlyList<TextureData>>(src.TextureData.Count);
@@ -248,8 +258,9 @@ namespace MphRecomp.Multiplayer
                     textures.Add(data);
                     continue;
                 }
-                var d = new TextureData[data.Count];
-                for (int i = 0; i < data.Count; i++) d[i] = new TextureData(Map((ushort)data[i].Data, s), data[i].Alpha);
+                TextureData[] from = data as TextureData[] ?? data.ToArray();
+                var d = new TextureData[from.Length];
+                for (int i = 0; i < d.Length; i++) d[i] = new TextureData(MapOnce((ushort)from[i].Data), from[i].Alpha);
                 textures.Add(d);
             }
             string name = variant == Variant.First ? $"look_{look}" : $"look_{look}_{variant}";

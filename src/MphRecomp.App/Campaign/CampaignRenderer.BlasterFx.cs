@@ -167,6 +167,9 @@ internal sealed partial class CampaignRenderer
     }
 
     // TickSkins (MatchSkins.cs), before TickDroneFx (which steps the systems in _fxLive): the bolts one 60 Hz frame on
+    Action<BeamProjectileEntity, CollisionResult, bool>? _blasterImpact;
+    Action<BeamProjectileEntity>? _blasterHitSfx;
+
     void TickBlasterFx()
     {
         bool on = BlasterFxReady();
@@ -177,8 +180,8 @@ internal sealed partial class CampaignRenderer
         DevBlasterHands();
         RetroParticles lib = _blasterLib!;
         BodyFx.Config cfg = _blasterCfg!;
-        BeamProjectileEntity.HostImpact = OnHostShotHit;
-        BeamProjectileEntity.HostHitSfx = OnBlasterHitSfx;
+        BeamProjectileEntity.HostImpact = _blasterImpact ??= OnHostShotHit; // (made once: set every step)
+        BeamProjectileEntity.HostHitSfx = _blasterHitSfx ??= OnBlasterHitSfx;
         // where bolts hit this step, the sound (MphRead's hit-sound spots)
         if (_sfx != null)
         {

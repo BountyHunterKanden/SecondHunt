@@ -43,6 +43,9 @@ namespace MphRecomp.Import
         public bool New;   // not imported and added since the game's last import: UPDATE ALL takes it, a red badge marks it
         public string Message = "";
         public double Seconds;
+        // a map or hunter item this run made: the print of what it wrote (OutputPrints; "" for other kinds)
+        public string Print = "";
+        public int PrintFiles;
     }
 
     public sealed class ImportSources
@@ -71,6 +74,8 @@ namespace MphRecomp.Import
         string Kind { get; }
         // the files each recipe reads from the source, with the SHA-1 each was authored against
         IEnumerable<(string Path, string Sha1)> Sources(ImportRecipe recipe);
+        // another exact version of a source file (another region's disc) the recipe names as making the same item
+        bool Accepts(ImportRecipe recipe, string path, string sha1) => false;
         // make the item into outDir (an empty staging folder); progress: (fraction of this item, message)
         void Run(ImportContext ctx, ImportRecipe recipe, string outDir, Action<float, string> progress, CancellationToken ct);
         // import retention: files of the source related to the item that no asset id links to, kept whole with its family
@@ -160,19 +165,21 @@ namespace MphRecomp.Import
             public string FolderMarker = "";
         }
 
+        // the US discs (GM8E01, G2ME01) the recipes were made from; other regions' discs (Europe GM8P01 / G2MP01) are
+        // editions (recipes/editions/<game>/europe.json), so their changed files are checked against their own hashes
         static readonly GameDef[] KnownGames =
         {
-            new() { Id = "mp1", Title = "Metroid Prime", Platform = "GameCube", DiscPrefixes = new[] { "GM8" }, Extensions = new[] { ".iso", ".gcm", ".rvz", ".wia" } },
-            new() { Id = "mp2", Title = "Metroid Prime 2: Echoes", Platform = "GameCube", DiscPrefixes = new[] { "G2M" }, Extensions = new[] { ".iso", ".gcm", ".rvz", ".wia" } },
+            new() { Id = "mp1", Title = "Metroid Prime", Platform = "GameCube", DiscPrefixes = new[] { "GM8E" }, Extensions = new[] { ".iso", ".gcm", ".rvz", ".wia", ".zip" } },
+            new() { Id = "mp2", Title = "Metroid Prime 2: Echoes", Platform = "GameCube", DiscPrefixes = new[] { "G2ME" }, Extensions = new[] { ".iso", ".gcm", ".rvz", ".wia", ".zip" } },
             // Prime 3 from Metroid Prime Trilogy (Wii): its ROM -- RVZ/WIA need no key (Dolphin stores partition
             // data decrypted); a plain .iso/.wbfs needs the user's own key file (WiiKeys) -- or, for development, the
             // disc's extracted file tree (Dolphin: Extract Entire Disc -> DATA/files, holding MP3/*.pak)
             new() { Id = "mp3", Title = "Metroid Prime 3: Corruption (Metroid Prime Trilogy)", Platform = "Wii", DiscPrefixes = new[] { "R3M" },
-                Extensions = new[] { ".rvz", ".wia", ".iso", ".wbfs" }, Folder = true, FolderMarker = "MP3" },
+                Extensions = new[] { ".rvz", ".wia", ".iso", ".wbfs", ".zip" }, Folder = true, FolderMarker = "MP3" },
             // Super Smash Bros. Brawl (Wii): Zero Suit's Paralyzer effects (docs/BRAWL_PARALYZER.md); RVZ/WIA need no key, a
             // plain .iso/.wbfs needs the user's key file; or the extracted tree (DATA/files, holding effect/)
             new() { Id = "ssbb", Title = "Super Smash Bros. Brawl", Platform = "Wii", DiscPrefixes = new[] { "RSB" },
-                Extensions = new[] { ".rvz", ".wia", ".iso", ".wbfs" }, Folder = true, FolderMarker = "effect" },
+                Extensions = new[] { ".rvz", ".wia", ".iso", ".wbfs", ".zip" }, Folder = true, FolderMarker = "effect" },
             // Metroid Prime 4: Beyond (Switch): the user's own game file (.xci / .nsp, read with their own prod.keys: SwitchKeys)
             // or extracted RomFS folder; its root holds Preload/.
             // Sylux (recipes/hd/MP4Sylux.json) imports through the clean-room Beyond readers (Import/Beyond, CR6). TODO: its
@@ -187,6 +194,8 @@ namespace MphRecomp.Import
         public RecipeStore Recipes { get; }
         // other discs a game's files are on (Trilogy's MP1/ and MP2/, the original Prime 3 disc): Import/Editions.cs
         public List<ImportEdition> Editions { get; }
+        // the USA disc's output prints of the maps and hunters (Import/OutputPrints.cs): a differing one from another disc is refused
+        public OutputPrints Prints { get; }
         // the user's own Wii common key file, loaded by the app (WiiCommonKeys.FromFile) -- only plain Wii .iso/.wbfs
         // images need it; the app never contains a key (docs/IMPORT_PIPELINE.md section 6)
         public WiiCommonKeys? WiiKeys { get; set; }
@@ -198,6 +207,8 @@ namespace MphRecomp.Import
             OutputRoot = outputRoot;
             Recipes = recipes ?? RecipeStore.Embedded();
             Editions = Directory.Exists(Recipes.Origin) ? ImportEdition.FromDirectory(Recipes.Origin) : ImportEdition.Embedded();
+            Prints = OutputPrints.Load(Recipes.Origin);
+            Retro.CollisionRebuild.RecipesDir = Directory.Exists(Recipes.Origin) ? Recipes.Origin : null;
             Register(new GunImportKind());
             Register(new Hd.HdImportKind());   // HD model folders (docs/CLEANROOM_QUEUE.md CR1)
             Register(new Bodies.BodyImportKind());   // native Retro bodies for multiplayer characters (docs/CHARACTERS_AND_SKINS.md)
@@ -232,8 +243,29 @@ namespace MphRecomp.Import
             _kinds.TryGetValue(r.Kind, out IImportKind? kind) ? kind.Sources(r) : Enumerable.Empty<(string, string)>();
 
         // the edition a disc that isn't the game's own disc carries the game as (Trilogy for Prime 1 / Echoes, ...), or null
-        ImportEdition? EditionFor(GameDef def, string discId) =>
-            discId.Length == 0 ? null : Editions.FirstOrDefault(e => e.Game == def.Id && e.Matches(discId));
+        ImportEdition? EditionFor(GameDef def, string discId, int revision = 0) =>
+            discId.Length == 0 ? null : Editions.Where(e => e.Game == def.Id && e.Matches(discId, revision))
+                .OrderByDescending(e => e.Closeness(discId, revision)).FirstOrDefault();
+
+        // the disc carries the game's own id but is another revision (an edition): USA Rev 1 / Rev 2, Korea
+        public bool IsRevisionEdition(string gameId, IFileSource disc) => RevisionEdition(Def(gameId), disc) != null;
+
+        // the edition Import would read this disc through (its id, "mp1/korea"), or null for the game's own disc
+        public string? EditionOf(string gameId, IFileSource disc)
+        {
+            GameDef def = Def(gameId);
+            return def.DiscPrefixes.Any(p => disc.GameId.StartsWith(p, StringComparison.Ordinal))
+                ? RevisionEdition(def, disc)?.Id : EditionFor(def, disc.GameId, DiscImage.RevisionOf(disc))?.Id;
+        }
+
+        // a disc carrying the game's own id at another revision (Metroid Prime USA Rev 1 / Rev 2 and Korea are GM8E01 like USA
+        // 1.0, told apart by the header's revision byte): the edition listing that revision, or null (the game's own disc)
+        ImportEdition? RevisionEdition(GameDef def, IFileSource disc)
+        {
+            int rev = DiscImage.RevisionOf(disc);
+            return Editions.Where(e => e.Game == def.Id && e.Revisions.Length > 0 && e.Matches(disc.GameId, rev))
+                .OrderByDescending(e => e.Closeness(disc.GameId, rev)).FirstOrDefault();
+        }
 
         // every importable game, with its status from the last import and the recipes it has now
         public IReadOnlyList<ImportGameInfo> Games
@@ -332,10 +364,15 @@ namespace MphRecomp.Import
             {
                 if (!def.DiscPrefixes.Any(p => disc.GameId.StartsWith(p, StringComparison.Ordinal)))
                 {
-                    ImportEdition edition = EditionFor(def, disc.GameId)
+                    ImportEdition edition = EditionFor(def, disc.GameId, DiscImage.RevisionOf(disc))
                         ?? throw new InvalidDataException($"this disc is {disc.GameId} ({disc.Title}), not {def.Title}");
                     using IFileSource mapped = edition.Map(disc);
                     return ImportFrom(def, mapped, progress, ct, only, clock, edition);
+                }
+                if (RevisionEdition(def, disc) is { } revision)
+                {
+                    using IFileSource mapped = revision.Map(disc);
+                    return ImportFrom(def, mapped, progress, ct, only, clock, revision);
                 }
                 return ImportFrom(def, disc, progress, ct, only, clock);
             }
@@ -354,10 +391,15 @@ namespace MphRecomp.Import
             var clock = Stopwatch.StartNew();
             if (source.GameId.Length > 0 && !def.DiscPrefixes.Any(p => source.GameId.StartsWith(p, StringComparison.Ordinal)))
             {
-                ImportEdition edition = EditionFor(def, source.GameId)
+                ImportEdition edition = EditionFor(def, source.GameId, DiscImage.RevisionOf(source))
                     ?? throw new InvalidDataException($"these files are {source.GameId} ({source.Title}), not {def.Title}");
                 using IFileSource mapped = edition.Map(source);
                 return ImportFrom(def, mapped, progress, ct, only, clock, edition);
+            }
+            if (source.GameId.Length > 0 && RevisionEdition(def, source) is { } revision)
+            {
+                using IFileSource mapped = revision.Map(source);
+                return ImportFrom(def, mapped, progress, ct, only, clock, revision);
             }
             if (def.FolderMarker.Length > 0 && source is FolderSource fs
                 && !fs.Paths.Any(p => p.StartsWith(def.FolderMarker + "/", StringComparison.OrdinalIgnoreCase) || p.Equals(def.FolderMarker, StringComparison.OrdinalIgnoreCase)))
@@ -371,6 +413,7 @@ namespace MphRecomp.Import
             CancellationToken ct, IReadOnlyCollection<string>? only, Stopwatch clock, ImportEdition? edition = null)
         {
             string gameId = def.Id;
+            if (gameId == "ssbb" && disc is not KeptSource) disc = Brawl.BrawlDiscSource.For(disc);   // Europe / Korea: effect archives packed in others
             var report = new ImportReport { GameId = gameId, DiscId = disc.GameId.Length > 0 ? disc.GameId : "folder" };
             // import retention: every read of the source is noted, and what the importers read is kept afterwards
             RecordingSource? recorder = KeepSources && disc is not KeptSource ? new RecordingSource(disc) : null;
@@ -421,8 +464,45 @@ namespace MphRecomp.Import
                     try
                     {
                         kind.Run(ctx, r, staging, Report, ct);
-                        Commit(r, staging, final);
-                        item.Status = ItemImportStatus.Complete; item.Message = "done";
+                        // a song this disc makes in its own mix: made and labelled (owner 2026-12-11 "Import, labelled")
+                        string? mix = edition != null && edition.Labelled.TryGetValue(r.Id, out string? lab) && lab.Length > 0 ? lab : null;
+                        if (mix != null) File.WriteAllText(Path.Combine(staging, PrimeMusic.TrackCatalog.LabelFile), mix);
+                        // a map or hunter: what it wrote must be what the USA disc makes (OutputPrints, owner 2026-12-11). From
+                        // another disc a differing one is refused (the item keeps whatever it had); from the game's own disc it
+                        // stays (that is the USA output: a stale print or this device's maths) and the log says so
+                        string? differs = null;
+                        if (Array.IndexOf(OutputPrints.Kinds, r.Kind) >= 0)
+                        {
+                            (item.Print, item.PrintFiles) = OutputPrints.Of(staging);
+                            differs = Prints.Check(r.Id, Stamp(r), item.Print, item.PrintFiles);
+                        }
+                        if (differs != null && edition != null)
+                        {
+                            Directory.Delete(staging, true);
+                            item.Status = ItemImportStatus.HashMismatch;
+                            item.Message = $"{r.Name} came out different from the {(def.Id == "mp3" ? "Metroid Prime Trilogy" : "US " + def.Title)} disc's ({differs}): import it from that disc";
+                            Console.WriteLine($"import {r.Id}: refused, {item.Message}");
+                        }
+                        else
+                        {
+                            if (differs != null) Console.WriteLine($"import {r.Id}: differs from the shipped print ({differs})");
+                            else if (item.Print.Length > 0 && Prints.Items.TryGetValue(r.Id, out OutputPrints.Entry? pe) && pe.Stamp == Stamp(r) && pe.Made != OutputPrints.Platform)
+                            {
+                                Console.WriteLine($"import {r.Id}: print {(pe.Print == item.Print ? "matches" : "differs from")} the shipped one (made on {pe.Made}, not checked on {OutputPrints.Platform})");
+                                // which files: compare with -importeditions prints --files on the platform that made it
+                                if (pe.Print != item.Print)
+                                {
+                                    foreach ((string f, string sha1) in OutputPrints.FileHashes(staging)) Console.WriteLine($"import {r.Id}: file {f} {sha1}");
+                                    // dev app only: a copy of the item where adb can read it (Android's logs/ folder; the item's own
+                                    // folder isn't readable), to compare its files with the PC's
+                                    if (!MphRecomp.Config.RecompSettings.PublicBuild) CopyForCompare(r, staging);
+                                }
+                            }
+                            Commit(r, staging, final);
+                            item.Status = ItemImportStatus.Complete;
+                            item.Message = mix != null ? $"done: the {edition!.Title} disc's own mix, labelled \"{mix}\"" : "done";
+                            if (r.Kind == PrimeMusic.TrackCatalog.Kind) PrimeMusic.TrackCatalog.LabelsChanged();
+                        }
                     }
                     catch (OperationCanceledException)
                     {
@@ -511,7 +591,7 @@ namespace MphRecomp.Import
         {
             if (edition != null && !edition.Items.Contains(r.Id))
             {
-                return $"{r.Name} isn't made from the {edition.Title} disc: it needs the {(def.Id == "mp3" ? "Metroid Prime Trilogy" : def.Title)} disc ({def.Platform}); import it from that one";
+                return $"{r.Name} isn't made from the {edition.Title} disc: it needs the {(def.Id == "mp3" ? "Metroid Prime Trilogy" : "US " + def.Title)} disc ({def.Platform}); import it from that one";
             }
             foreach ((string path, string sha1) in kind.Sources(r))
             {
@@ -522,7 +602,7 @@ namespace MphRecomp.Import
                 }
                 string h = ctx.Sha1(path);
                 sourceHashes[path] = h;
-                if (!String.Equals(h, sha1, StringComparison.OrdinalIgnoreCase) && !(edition?.Accepts(path, sha1, h) ?? false))
+                if (!String.Equals(h, sha1, StringComparison.OrdinalIgnoreCase) && !(edition?.Accepts(path, sha1, h) ?? false) && !kind.Accepts(r, path, h))
                 {
                     return $"{path} is a different revision (SHA-1 {h}, the recipe was made from {sha1})";
                 }
@@ -538,6 +618,9 @@ namespace MphRecomp.Import
 
         // the recipes the app offers a game's player (ImportGames.Offered); the kept files cover those. null = every recipe
         public Func<ImportRecipe, bool>? KeepFilter { get; set; }
+
+        // files of a game's disc (by path) kept along with those, whole, for a later version's items; null = none
+        public Func<string, string, bool>? KeepAlso { get; set; }
 
         // the kept set is whole files when they total at most this (owner 2026-10-23), else the byte ranges the importers read
         public const long KeepWholeLimit = 500L * 1024 * 1024;
@@ -647,6 +730,7 @@ namespace MphRecomp.Import
                 // whole files when they fit, else the family's ranges
                 bool whole = def.Id != "mp4" && TouchedBytes(inner, reads.Keys) <= KeepWholeLimit;   // Prime 4: only the reads (owner 10-29)
                 if (whole) foreach (string p in reads.Keys.ToList()) reads[p] = null;
+                if (KeepAlso != null) foreach (string p in inner.Paths.Where(p => KeepAlso(def.Id, p)).ToList()) reads[rec.Canon(p)] = null;
                 progress?.Report((report.Items.Count > 0 ? report.Items[^1].Id : "", 1f, "copying the import files"));
                 var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (KeyValuePair<string, string> kv in sourceHashes) hashes[rec.Canon(kv.Key)] = kv.Value;
@@ -825,9 +909,27 @@ namespace MphRecomp.Import
         // delete what the item's imports wrote; its folder too once nothing else is in it. An item imported before the lists
         // (2026-10-07) loses every file but hand-pushed trophy rig variants (TrophyRigIO's straight/clean/tpose/hinge .mphrig,
         // the dev rig files): an import writes only the .rigid and .retro ones
+        void CopyForCompare(ImportRecipe r, string staging)
+        {
+            try
+            {
+                string to = Path.Combine(OutputRoot, "logs", "print-diff", r.Kind + "_" + r.Name);
+                if (Directory.Exists(to)) Directory.Delete(to, true);
+                foreach (string f in Directory.GetFiles(staging, "*", SearchOption.AllDirectories))
+                {
+                    string dest = Path.Combine(to, Path.GetRelativePath(staging, f));
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    File.Copy(f, dest);
+                }
+                Console.WriteLine($"import {r.Id}: copy for comparing in {to}");
+            }
+            catch (Exception e) { Console.WriteLine($"import {r.Id}: copy for comparing failed ({e.Message})"); }
+        }
+
         void DeleteMade(ImportRecipe r)
         {
             string dir = ItemDir(r);
+            if (r.Kind == PrimeMusic.TrackCatalog.Kind) PrimeMusic.TrackCatalog.LabelsChanged();   // (a labelled song's mark goes too)
             if (Directory.Exists(dir))
             {
                 IEnumerable<string> files = File.Exists(MadePath(r))
@@ -878,8 +980,19 @@ namespace MphRecomp.Import
         {
             Dictionary<string, (string Status, string RecipeSha1, string Message, int Importer)> old = ReadState(report.GameId, out _, out _, out _);
             string path = StatePath(report.GameId);
+            Dictionary<string, (string RecipeSha1, int Importer)> kept = KeptImports(path);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var ms = new MemoryStream();
+            // an item whose try failed keeps the import it had (its folder is only replaced by a finished one): the stamp of
+            // that one is recorded beside the failure, so the game goes on using it (ImportedContent) while IMPORT GAMES
+            // shows what went wrong. Before 0.7.0 a failed UPDATE ALL took a working item away
+            void WriteKept(Utf8JsonWriter w, string id, string status)
+            {
+                if (status is not ("failed" or "hash-mismatch") || !kept.TryGetValue(id, out var k)
+                    || Recipes.All.FirstOrDefault(x => x.Id == id) is not { } made || !Directory.Exists(ItemDir(made))) return;
+                w.WriteString("keptRecipeSha1", k.RecipeSha1);
+                w.WriteNumber("keptImporter", k.Importer);
+            }
             using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
             {
                 w.WriteStartObject();
@@ -909,8 +1022,9 @@ namespace MphRecomp.Import
                     w.WriteString("recipeSha1", r?.Sha1 ?? "");
                     w.WriteString("message", it.Message);
                     // a kept item (an edition's "kept: made from ..." row) keeps the number it was made by
-                    w.WriteNumber("importer", it.Message.StartsWith("kept: ", StringComparison.Ordinal) && old.TryGetValue(it.Id, out var kept)
-                        ? kept.Importer : ImporterVersions.For(it.Kind));
+                    w.WriteNumber("importer", it.Message.StartsWith("kept: ", StringComparison.Ordinal) && old.TryGetValue(it.Id, out var keptRow)
+                        ? keptRow.Importer : ImporterVersions.For(it.Kind));
+                    WriteKept(w, it.Id, status);
                     w.WriteEndObject();
                     written.Add(it.Id);
                 }
@@ -923,6 +1037,7 @@ namespace MphRecomp.Import
                     w.WriteString("recipeSha1", kv.Value.RecipeSha1);
                     w.WriteString("message", kv.Value.Message);
                     w.WriteNumber("importer", kv.Value.Importer);
+                    WriteKept(w, kv.Key, kv.Value.Status);
                     w.WriteEndObject();
                 }
                 w.WriteEndObject();
@@ -942,6 +1057,28 @@ namespace MphRecomp.Import
         // the items Beta 3 added to games that had imports before it; a state file without "recipes" (Beta 3.3 and older)
         // reads only these as new
         static readonly HashSet<string> AddedBeforeKnownList = new(StringComparer.Ordinal) { "hd/MP1BetaPhazonSuit", "hd/MP1BetaPhazonSuitBall" };
+
+        // the finished import each item has on this device, by the state file: a complete one's own stamp, or the one a
+        // later failed try left in place
+        static Dictionary<string, (string RecipeSha1, int Importer)> KeptImports(string path)
+        {
+            var kept = new Dictionary<string, (string, int)>(StringComparer.Ordinal);
+            if (!File.Exists(path)) return kept;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+                if (!doc.RootElement.TryGetProperty("items", out JsonElement items)) return kept;
+                foreach (JsonProperty p in items.EnumerateObject())
+                {
+                    string S(string k) => p.Value.TryGetProperty(k, out JsonElement e) && e.ValueKind == JsonValueKind.String ? e.GetString() ?? "" : "";
+                    int N(string k) => p.Value.TryGetProperty(k, out JsonElement e) && e.ValueKind == JsonValueKind.Number ? e.GetInt32() : 1;
+                    if (S("status") == "complete") kept[p.Name] = (S("recipeSha1"), N("importer"));
+                    else if (S("keptRecipeSha1") is { Length: > 0 } sha1) kept[p.Name] = (sha1, N("keptImporter"));
+                }
+            }
+            catch (JsonException) { }
+            return kept;
+        }
 
         Dictionary<string, (string Status, string RecipeSha1, string Message, int Importer)> ReadState(string gameId, out string? discId, out bool provided, out HashSet<string>? known)
         {

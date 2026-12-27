@@ -12,6 +12,11 @@ CLOUD SAVE or upload a map to the map list. Online play keeps only what it needs
   - your online profile key (a random key your device made; no email, phone or real name is ever asked for)
   - your hunter name and tag, friend code and Hunter License numbers
   - your friends, rivals, requests, blocks and recent players
+  - your rank, and your online match totals (wins, kills, hunters and arenas played and so on) and record against each
+    player you've met
+  - which matches have already counted for your rank, so none counts twice (kept for about 400 days). A LAN result
+    waits about 60 days for a hunter in it who hasn't been online yet
+  - replays you share with friends, and a recording of your own match that didn't reach you, until taken or for 7 days
   - how many online matches you've played, and any chat limit or ban on your profile
   - if your profile is banned: a scrambled ID of the device(s) it used, so the ban holds after a reinstall
     (until the ban ends)

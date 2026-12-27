@@ -51,7 +51,7 @@ namespace MphRead
             Directory.CreateDirectory(outDir);
             string which = args.Length >= 2 ? args[1] : "all";
             bool tintMode = args.Length >= 3 && args[2] == "tint";
-            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, APIVersion = new Version(4, 3),
+            var nws = new NativeWindowSettings { ClientSize = new Vector2i(64, 64), StartVisible = false, StartFocused = false, APIVersion = new Version(4, 3),
                 Profile = ContextProfile.Core, Title = "suitspec" };
             using var win = new NativeWindow(nws);
             win.MakeCurrent();

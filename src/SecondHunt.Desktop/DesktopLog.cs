@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using MphRecomp.App.Platform;
+using MphRecomp.Diagnostics;
 
 namespace SecondHunt.Desktop;
 
@@ -105,7 +106,8 @@ internal static class DesktopLog
             if (file != null) built = LogFormat.Stamp(File.GetLastWriteTime(file));
         }
         catch { }
-        return $"{BuildFlags.AppName} {BuildFlags.Version} ({(BuildFlags.Public ? "public" : "dev")} build, built {built})";
+        string flavour = BuildFlags.Public ? "public" : "dev";
+        return $"{BuildFlags.AppName} {BuildFlags.Version} ({flavour} build, built {built})";
     }
 
     public static string SystemLine() => $"{OsName()}: {Environment.OSVersion}, {Environment.ProcessorCount} CPUs, "
@@ -178,6 +180,23 @@ internal static class DesktopLog
 
     // the keyframe prepare's latest run, beside this one
     public static string? ReplayPrepPath => _path == null ? null : Path.Combine(Path.GetDirectoryName(_path)!, "log-replayprep.txt");
+
+    // a log file's first characters (its title and exit check lines), or null
+    public static string? ReadHead(string? path, int maxChars)
+    {
+        if (path == null || !File.Exists(path)) return null;
+        try
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), Encoding.UTF8);
+            var buf = new char[maxChars];
+            int n = reader.ReadBlock(buf, 0, maxChars);
+            return new string(buf, 0, n);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     public static string? ReadTail(string? path, int maxChars)
     {
@@ -291,6 +310,7 @@ internal static class DesktopCrashLog
     const int PreviousRunMax = 8_000_000; // SAVE LOG: the run before, its last 8 MB when bigger
     const int ReplayPrepMax = 1_000_000;  // SAVE LOG: the keyframe prepare's latest run
     static int _writing;
+    static volatile bool _reported; // this run wrote a C# crash report (its exit isn't a clean close)
     public static string Gpu = "(GL not started)";
 
     public static void Install()
@@ -299,6 +319,122 @@ internal static class DesktopCrashLog
             Write(e.ExceptionObject as Exception, e.IsTerminating ? "unhandled" : "unhandled, not terminating");
         TaskScheduler.UnobservedTaskException += (_, e) => Log.Warn("MPHCrash", "unobserved task exception: " + e.Exception);
     }
+
+    // (owner 12-10 "build all five", items c, d, e) The game's main copy, at start: crash breadcrumbs on (CrashCrumb, the
+    // last run's file read first), this run's exit check line, and "closed cleanly" when the process exits without a C#
+    // crash report. If the run before died without closing (Core PcExitCheck: Limoki 12-09, a native crash, OPEN CRASH LOG
+    // empty), its crash report is written now, on a worker: Windows' own crash records for this exe since that run started
+    // (Application Error / .NET Runtime events, through wevtutil), the breadcrumbs, and that run's log tail.
+    public static void StartExitCheck()
+    {
+        string? path = DesktopLog.FilePath;
+        if (path == null || !path.EndsWith("log.txt", StringComparison.Ordinal)) return; // (a second copy's log-<pid>.txt)
+        CrashCrumb.Init(DesktopPaths.Crash, LogFormat.RunId);
+        Log.Info(PcExitCheck.Tag, PcExitCheck.ExitCheckLine);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (_reported) return;
+            try { Log.Info(PcExitCheck.Tag, PcExitCheck.ClosedLine); } catch { }
+        };
+        string? previous = DesktopLog.PreviousPath;
+        string? head = DesktopLog.ReadHead(previous, 32_000), tail = DesktopLog.ReadTail(previous, 16000);
+        if (head == null || tail == null) return;
+        PcExitCheck.Judgement last = PcExitCheck.Judge(head, tail);
+        _previousStarted = last.Started;
+        if (last.Ending != PcExitCheck.Ending.DiedWithoutClosing) return;
+        Log.Warn("MPHCrash", $"the last run ({last.RunId}) ended without closing: writing its crash report");
+        _exitCheck = new Thread(() => ReportUncleanExit(last, previous!)) { IsBackground = true, Name = "exit-check" };
+        _exitCheck.Start();
+    }
+
+    static Thread? _exitCheck;            // the last run's report being written (StartExitCheck)
+    static DateTimeOffset? _previousStarted; // when the run before this one started (its log's title)
+
+    // (owner 12-10 "Yes, add it") the main menu's "the game closed unexpectedly last time. share its crash report?", as on
+    // Android (FrontendSession.TickCrashNotice; CrashLog.HasUnseen): the newest report not yet offered (crash\seen.txt
+    // names the last one offered). It waits for the exit check's report if that is still being written (well under a
+    // second: wevtutil). With no seen.txt yet (the first start of a build with this), only a report from the last run or
+    // this start counts, so an old report doesn't ask
+    public static bool HasUnseen()
+    {
+        _exitCheck?.Join(3000);
+        string? latest = LatestPath();
+        if (latest == null) return false;
+        string seen = Path.Combine(DesktopPaths.Crash, "seen.txt");
+        if (File.Exists(seen)) return File.ReadAllText(seen).Trim() != Path.GetFileName(latest);
+        return _previousStarted is DateTimeOffset started && File.GetLastWriteTimeUtc(latest) >= started.UtcDateTime;
+    }
+
+    public static void MarkSeen()
+    {
+        string? latest = LatestPath();
+        if (latest != null) File.WriteAllText(Path.Combine(DesktopPaths.Crash, "seen.txt"), Path.GetFileName(latest));
+    }
+
+    static void ReportUncleanExit(PcExitCheck.Judgement last, string previous)
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            Header(sb, "crash report (written at the next start: the last run ended without closing)");
+            sb.AppendLine($"crashed run: {last.RunId ?? "(its log has no title)"}{(last.Started is DateTimeOffset s ? ", started " + LogFormat.Stamp(s) : "")}");
+            sb.AppendLine("how it ended: its log has no \"closed cleanly\" line and no C# crash report, so it crashed in native code "
+                + "(the graphics driver, SDL, the sound library) or was ended from outside (Task Manager, a shutdown, a power cut)");
+#if !MPH_LINUX
+            DateTimeOffset since = last.Started ?? new DateTimeOffset(File.GetLastWriteTime(previous)).AddHours(-1);
+            sb.AppendLine().AppendLine("--- Windows' crash records for this game since that run started (Event Viewer > Windows Logs > Application) ---");
+            sb.Append(WindowsCrashEvents(since));
+#endif
+            sb.AppendLine().AppendLine("--- what the game was doing (breadcrumbs) ---").Append(CrashCrumb.Describe(CrashCrumb.Previous, last.RunId));
+            string? log = DesktopLog.ReadTail(previous, CrashLogMax);
+            sb.AppendLine().AppendLine($"--- the crashed run's log, its last {CrashLogMax / 1000} KB ({Path.GetFileName(previous)}) ---").AppendLine(log ?? "(unreadable)");
+            Directory.CreateDirectory(DesktopPaths.Crash);
+            string path = Path.Combine(DesktopPaths.Crash, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllText(path, DesktopLog.Scrub(sb.ToString()));
+            Log.Warn("MPHCrash", "the last run's crash report: " + DesktopLog.Scrub(path));
+            foreach (string old in Directory.GetFiles(DesktopPaths.Crash, "crash-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Skip(Keep))
+            {
+                try { File.Delete(old); } catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("MPHCrash", "the last run's crash report failed: " + ex.Message);
+        }
+    }
+
+#if !MPH_LINUX
+    // Windows' Application log, read with its own wevtutil (no admin needed): this exe's crash events since that run began
+    static string WindowsCrashEvents(DateTimeOffset since)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wevtutil.exe"), PcExitCheck.WevtutilArgs(since, DateTimeOffset.Now))
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using Process? p = Process.Start(psi);
+            if (p == null) return "(wevtutil didn't start)\n";
+            Task<string> read = p.StandardOutput.ReadToEndAsync();
+            if (!read.Wait(10_000))
+            {
+                try { p.Kill(); } catch { }
+                return "(wevtutil took too long)\n";
+            }
+            string exe = Path.GetFileName(Environment.ProcessPath) ?? "SecondHunt.exe";
+            List<string> events = PcExitCheck.CrashEvents(read.Result, exe, since);
+            if (events.Count == 0) return $"(none: Windows recorded no crash of {exe} since then, so it was more likely ended from outside)\n";
+            return string.Join("\n\n", events) + "\n";
+        }
+        catch (Exception ex)
+        {
+            return "(Windows' records couldn't be read: " + ex.Message + ")\n";
+        }
+    }
+#endif
 
     // the report's first lines: what it is, the run, the build, the system, the GPU
     static void Header(StringBuilder sb, string what)
@@ -330,7 +466,8 @@ internal static class DesktopCrashLog
             }
             string path = Path.Combine(DesktopPaths.Crash, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             File.WriteAllText(path, sb.ToString());
-            Log.Error("MPHCrash", "crash report written: " + path);
+            Log.Error("MPHCrash", PcExitCheck.CrashReportLine + path);
+            _reported = true;
             foreach (string old in Directory.GetFiles(DesktopPaths.Crash, "crash-*.txt").OrderByDescending(f => f, StringComparer.Ordinal).Skip(Keep))
             {
                 try { File.Delete(old); } catch { }
@@ -363,7 +500,8 @@ internal static class DesktopCrashLog
             string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Second Hunt");
             Directory.CreateDirectory(folder);
             var sb = new StringBuilder();
-            Header(sb, "log (saved by the player, no crash)");
+            // (no "no crash" here: players save a log after something went wrong, and the run before is often the crash)
+            Header(sb, "log (saved by the player)");
             foreach (string line in LogFormat.RunLines(DesktopLog.App(), DesktopLog.SystemLine(), DesktopPaths.Game, DesktopPaths.Settings).Skip(3))
             {
                 sb.AppendLine(DesktopLog.Scrub(line)); // rom and settings, as they are now

@@ -477,6 +477,8 @@ namespace MphRecomp.Campaign
                     float t = end > 0 ? frame / end : 1;
                     return t > 1 ? b : Vector4.Lerp(a, b, t);
                 }
+                case "MULT" when Path: // (Corruption's charged Power Beam: its colour by age, times a fade-in on the shot's time)
+                    return Color(e.Kid(0), frame, life) * Color(e.Kid(1), frame, life);
                 case "CFDL" when Path: // Corruption: the first colour to the second over the point's life
                     return Vector4.Lerp(Color(e.Kid(0), frame, life), Color(e.Kid(1), frame, life), Math.Min(1f, frame / (float)Math.Max(1, life)));
             }

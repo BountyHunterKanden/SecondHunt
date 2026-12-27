@@ -23,10 +23,13 @@ internal sealed partial class CampaignRenderer
 {
     const double RoomWarmMs = 2;
     // a match's PRESS FIRE screen holds still: the warm-up there takes what it needs, so it's all up (and its garbage
-    // collected, CampaignRenderer.GcPoints.cs) before the first spawn (Odin 12-04: 57 frames at 2 ms, done 0.1 s before it)
-    const double RoomWarmStillMs = 30;
+    // collected, CampaignRenderer.GcPoints.cs) before the first spawn (Odin 12-04: 57 frames at 2 ms, done 0.1 s before it).
+    // 5 ms, not 30: still or not, the screen is seen at 120 Hz, and 30 ms frames were the match's first-frame drops (39,
+    // 39, 24 ms on spirit1dm1, Odin 2026-12-20); ~1200 textures take ~25 frames at 5 ms, done well before
+    // the ~1.7 s first spawn, and anything left goes on at RoomWarmMs
+    const double RoomWarmStillMs = 5;
     bool _roomWarmOff;
-    bool RoomWarmIdle => _rwNext >= _rwMeshQueue.Count && _rwTexQueue.Count == 0;
+    bool RoomWarmIdle => _frame > 1 && _rwNext >= _rwMeshQueue.Count && _rwTexQueue.Count == 0; // (not begun on the first frame)
     Scene? _rwScene;
     int _rwMeshSeen, _rwTexSeen, _rwRoom = -1, _rwNext, _rwMeshN, _rwTexN, _rwFrames, _rwTaken;
     readonly List<int> _rwMeshQueue = new();
@@ -57,10 +60,32 @@ internal sealed partial class CampaignRenderer
         return verts;
     }
 
+    // a match built during START's lead-in: the vertices of every mesh its scene has registered (by list id), decoded on that
+    // worker, so the first frames only upload them. Taken (and dropped) by GetMesh
+    float[]?[]? _rwAhead;
+    Scene? _rwAheadScene;
+
+    void DecodeMeshesAhead(Scene scene)
+    {
+        if (_roomWarmOff) return;
+        IReadOnlyList<(Model Model, Mesh Mesh, bool IsRoom)> meshes = scene.HostMeshes;
+        var ahead = new float[]?[meshes.Count];
+        for (int i = 0; i < ahead.Length; i++) ahead[i] = DsDisplayList.Decode(meshes[i].Model, meshes[i].Mesh, meshes[i].IsRoom);
+        (_rwAhead, _rwAheadScene) = (ahead, scene);
+    }
+
+    float[]? TakeAhead(int listId, Scene scene)
+    {
+        if (_rwAhead is not { } ahead || scene != _rwAheadScene || listId > ahead.Length) return null;
+        float[]? verts = ahead[listId - 1];
+        ahead[listId - 1] = null;
+        return verts;
+    }
+
     // Render, each frame there's no movie (First Hunt has its own)
     void RoomWarmGl(Scene scene)
     {
-        if (_roomWarmOff || PlayerEntity.HostFirstHunt)
+        if (_roomWarmOff || PlayerEntity.HostFirstHunt || _frame <= 1) // (the first frame has what it draws itself to upload)
         {
             return;
         }
@@ -80,7 +105,11 @@ internal sealed partial class CampaignRenderer
             QueueRoomWarm(scene);
             if (_rwNext >= _rwMeshQueue.Count && _rwTexQueue.Count == 0)
             {
+                _rwAhead = null; // (all up)
+                _rwAheadScene = null;
                 EndRoomWarm();
+                FxTextureWarm(); // the effects' pictures (CampaignRenderer.DroneFx.cs)
+                HudStyleWarm(); // the styled HUD parts' font, before the first spawn draws them (CampaignRenderer.HudStyle.cs)
                 return;
             }
             // meshes first (the room's parts, then the entities'), then textures. The budget starts after the first item:
@@ -210,7 +239,12 @@ internal sealed partial class CampaignRenderer
         // crossing's last frame they were Helm Room's 162 ms hitch on the Odin (2026-12-03)
         MphRecomp.Holiday.HolidaySnow.PrepareCrossing((scene.Room as RoomEntity)?.Meta);
         _rwDecoded.Clear();
-        int gen = ++_rwDecodeGen;
+        PredecodeRoom(model, ++_rwDecodeGen);
+    }
+
+    // (its own method: the worker's closure was made every frame, 12-23)
+    void PredecodeRoom(Model model, int gen)
+    {
         Task.Run(() =>
         {
             long start = Stopwatch.GetTimestamp();

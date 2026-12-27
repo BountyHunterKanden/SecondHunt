@@ -99,6 +99,8 @@ namespace MphRecomp.Import.Guns
         public Func<ulong, byte[]> Texture = _ => throw new KeyNotFoundException();
         public string Source = "";     // gun.gx.json's "source"
         public int[] Lights = Array.Empty<int>();
+        // write the moving light strips, the world reflection and the mip counts too (GunRecipe.Look)
+        public bool Look;
     }
 
     public static class GunWriter
@@ -312,10 +314,12 @@ namespace MphRecomp.Import.Guns
 
             // textures (upside down, like the trophies)
             var texIds = new SortedSet<ulong>(allMats.SelectMany(m => m.TexIds));
+            var mips = new Dictionary<ulong, int>();
             foreach (ulong tid in texIds)
             {
                 ct.ThrowIfCancellationRequested();
                 byte[] T = src.Texture(tid);
+                if (T.Length >= 12) mips[tid] = (int)Be.U32(T, 8); // TXTR: format, width + height, mip count
                 byte[]? rgba = Txtr.Decode(T, out uint fmt, out int tw, out int th);
                 if (rgba != null)
                 {
@@ -362,11 +366,24 @@ namespace MphRecomp.Import.Guns
                     if (mtx != 30 && mtx / 3 < mm.UvAnims.Length) anim = mm.UvAnims[mtx / 3];
                     if (anim != null && anim.Mode == 2) scroll = new object?[] { anim.Params[2], -anim.Params[3] };
                     if (anim != null && anim.Mode is 0 or 1) env = true;
-                    layers.Add(new PyJson.Obj
+                    var layer = new PyJson.Obj
                     {
                         { "name", $"{mm.TexIds[ti]:x8}" }, { "texmap", ti }, { "texcoord", tcs.Count > 0 ? tcs[0] : ti }, { "env", env }, { "scroll", scroll },
                         { "mtx", new[] { 1, 0, 0, 0, 1, 0 } },
-                    });
+                    };
+                    if (src.Look)
+                    {
+                        // a light strip stepping through its frames (UV animation 4: along u, 5: along v; GxLayer.UvShift). The draw
+                        // turns V over, so 5's steps run the other way: a negative rate gives exactly that
+                        if (anim != null && anim.Mode is 4 or 5 && anim.Params.Length >= 4)
+                        {
+                            double rate = anim.Mode == 5 ? -anim.Params[0] : anim.Params[0];
+                            layer.Add("strip", new object?[] { (int)anim.Mode, rate, anim.Params[1], anim.Params[2], anim.Params[3] });
+                        }
+                        if (anim != null && anim.Mode == 6) layer.Add("world", true);
+                        if (mips.TryGetValue(mm.TexIds[ti], out int levels)) layer.Add("mips", levels);
+                    }
+                    layers.Add(layer);
                 }
                 int bs = mm.BlendSrc, bd = mm.BlendDst;
                 bool blend = !(bs == 1 && bd == 0);

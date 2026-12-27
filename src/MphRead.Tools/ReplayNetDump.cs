@@ -29,12 +29,14 @@ namespace MphRead
             int every = 60;
             bool shotsOnly = false; // shots=1: the shot check's every entry, no playback
             int fromArg = -1; // from=<step>: print from there (default: 4 windows before the first drop)
+            bool positions = false;
             bool raw = false; // raw=1: each remote input record that lands on a printed step
             int fine = -1; // fine=<seat>: that seat's exact place and speed every step from `from`, and whether its own position was taken
             foreach (string a in args.Skip(2))
             {
                 if (a.StartsWith("every=")) every = Int32.Parse(a[6..]);
                 if (a == "raw=1") raw = true;
+                if (a == "positions=1") positions = true;
                 if (a.StartsWith("fine=")) fine = Int32.Parse(a[5..]);
                 if (a.StartsWith("from=")) fromArg = Int32.Parse(a[5..]);
                 if (a == "shots=1") shotsOnly = true;
@@ -119,6 +121,22 @@ namespace MphRead
                     {
                         Console.WriteLine($"    raw seat {e.Seat} seq {ni.Seq} buttons {ni.Buttons} move {ni.MoveX},{ni.MoveY} "
                             + $"yaw {ni.Yaw:0.0} pitch {ni.Pitch:0.0} view {ni.ViewTick} touching {ni.Touching}");
+                    }
+                }
+                // positions=1 (12-25, late-input skips): each seat before the step, the reports taken for it, and after it
+                if (positions)
+                {
+                    for (int s = 0; s < seats; s++)
+                    {
+                        PlayerEntity pp = PlayerEntity.Players[s];
+                        string line = FormattableString.Invariant($"P {step} {s} hp {pp.Health} pre {pp.Position.X:0.0000} {pp.Position.Y:0.0000} {pp.Position.Z:0.0000}");
+                        foreach (ReplayNetEvent e in events.Where(e => e.Step == step && e.Seat == s))
+                        {
+                            if (e.Kind == ReplayNetKind.Input) line += " seq " + MphRecomp.Multiplayer.Net.NetInput.ReadRecord(e.Input!).Seq;
+                            else if (e.Kind == ReplayNetKind.Position)
+                                line += FormattableString.Invariant($" at {BitConverter.ToSingle(e.Input!, 0):0.0000} {BitConverter.ToSingle(e.Input!, 4):0.0000} {BitConverter.ToSingle(e.Input!, 8):0.0000}");
+                        }
+                        Console.WriteLine(line);
                     }
                 }
                 CampaignInput input = file.Steps[step].Input;

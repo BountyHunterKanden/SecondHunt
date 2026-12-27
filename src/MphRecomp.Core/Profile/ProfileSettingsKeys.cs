@@ -17,7 +17,7 @@ namespace MphRecomp.Profile
         public static readonly IReadOnlySet<string> DeviceLocal = new HashSet<string>(StringComparer.Ordinal)
         {
             // the screen and the speed of this device
-            "RenderScale", "FrameRate", "FpsLimit", "SmoothFrames", "WideTouchBar", "MenuLayout", "FirstHuntMenuLayout",
+            "RenderScale", "FrameRate", "FpsLimit", "SmoothFrames", "SmoothMotion", "FpsCounter", "FpsCounterAlways", "FpsCounterCorner", "FpsCounterBox", "FpsCounterBoxOpacity", "WideTouchBar", "MenuLayout", "FirstHuntMenuLayout", "CutsceneLayout",
             // its speakers
             "Speakers",
             // what this device has imported (the Prime songs, the HD menu suits): another device may not have them
@@ -28,23 +28,28 @@ namespace MphRecomp.Profile
             // its replay recording, updater and developer switches
             "RecordReplays", "PrepareReplays", "CheckUpdatesAtLaunch", "CloudSave", "DeveloperMode", "UnlockEverything", "StatusText",
             "ClassicControlsPage",
-            // this file's own history (RecompSettings.Migrated): HOLIDAY MODE's default switch
-            "HolidayDefault",
+            // (2026-12-14, as other games' cloud saves do: how it draws on this screen and what is under these thumbs stay
+            // with the device; how the player plays goes everywhere) the picture: filtering, line art, field of view
+            "SmoothTextures", "SuitBeams", "RedrawArt", "HorizontalFov", "PadInBackground",
+            // the touch screen: its buttons, their look and its aim speeds (a phone's aren't a handheld's)
+            "TouchControls", "TouchAim", "TouchSens", "TouchZoomPaired", "TouchZoomSens", "TouchPitchPercent", "TouchFireAim",
+            "TouchLayouts", "TouchOpacity", "TouchPictures", "TouchInvertY", "TouchInvertX",
+            // this file's own history (RecompSettings.Migrated): HOLIDAY MODE's and PREPARE REPLAYS' default switches
+            "HolidayDefault", "PrepareDefault",
         };
 
         public static readonly IReadOnlySet<string> Synced = new HashSet<string>(StringComparer.Ordinal)
         {
             "AimView", "StickCurve", "MouseRoll", "SlowMovePercent", "LeftStickDeadZone", "RightStickDeadZone", "AimCurve",
             "ScoreboardToggle", "SpiderToggle", "MissileToggleLastBeam", "RingPowerCentre", "SlowMoveToggle", "Music", "FhShMenuMusic", "FhShTrainingMusic",
-            "FhShMatchMusic", "FhShObjects", "SmoothMenus", "SmoothTextures", "RedrawArt", "TrooperSkin", "SyluxSkin", "ThirdPerson",
+            "FhShMatchMusic", "FhShObjects", "SmoothMenus", "TrooperSkin", "SyluxSkin", "DarkSamusSkin", "ThirdPerson",
             "ThirdPersonLeft", "MatchThirdPerson", "MapDetailed", "MapPrime", "LogbookAllScans", "CampaignAltHop", "GuardianWeaponSkins", "PrimeHud",
             "CampaignRadar", "RadarPickups", "HudSway", "ScreenShake", "ShotIndicator", "HelmetOpacity", "VisorOpacity", "ReadoutOpacity",
-            "ReadoutOpacityLocked", "HorizontalFov", "Gyro", "GyroSensitivity", "GyroAxis", "GyroButton", "PadGyroAxis",
+            "ReadoutOpacityLocked", "Gyro", "GyroSensitivity", "GyroAxis", "GyroButton", "PadGyroAxis",
             "GyroPitchSensitivity", "GyroInvertPitch", "GyroInvertYaw", "GyroDeadband", "GyroSmoothing", "GyroAccel",
-            "GyroZoomPaired", "GyroZoomSensitivity", "PadLayout", "PadInBackground", "TouchControls", "TouchAim", "TouchSens", "TouchZoomPaired",
-            "TouchZoomSens", "TouchPitchPercent", "TouchFireAim", "TouchLayouts", "TouchOpacity", "TouchPictures", "HudLayouts", "HudReticles", "HudStyles", "HudPerHunter", "HudSharedParts",
+            "GyroZoomPaired", "GyroZoomSensitivity", "PadLayout",             "HudLayouts", "HudReticles", "HudSniperReticles", "HudReticleLibrary", "HudStyles", "HudPerHunter", "HudSharedParts",
             "GameControlType", "GameSensitivity", "GameLookInvert", "GameLookInvertX", "MouseInvertY", "MouseInvertX",
-            "TouchInvertY", "TouchInvertX", "AimPitchPercent", "MousePitchPercent", "MouseSens", "ZoomSensPaired",
+            "AimPitchPercent", "MousePitchPercent", "MouseSens", "ZoomSensPaired",
             "ZoomSensitivity", "ZoomMouseSens", "ZoomStep", "ZoomReadyIcon", "DroneDialsSwapped", "TryActiveBots", "PadBinds",
             "KeyBinds", "BindsVersion", "ChatToggle", "Rumble", "SfxVolume", "MusicVolume", "ShowAddress", "ShowName",
             "ShowFriendCode", "SkipBootLogos", "SecondHuntLogo", "MenuArenaBackdrop","HolidayMode", "DeathAnimation", "DeathVanillaOrbs", "HunterIce", "SkipIntro",
@@ -64,7 +69,8 @@ namespace MphRecomp.Profile
             .Where(n => DeviceLocal.Contains(n) == Synced.Contains(n));
 
         // the synced settings as a pack's settings.json
-        public static string Pick(RecompSettings settings)
+        // profileDir: its small files ride too, as "File." keys (ProfileExtras)
+        public static string Pick(RecompSettings settings, string? profileDir = null)
         {
             JsonObject all = JsonSerializer.SerializeToNode(settings, Options)!.AsObject();
             JsonObject picked = new();
@@ -72,6 +78,7 @@ namespace MphRecomp.Profile
             {
                 if (Synced.Contains(kv.Key)) picked[kv.Key] = kv.Value?.DeepClone();
             }
+            ProfileExtras.AddTo(picked, profileDir);
             return picked.ToJsonString(Options);
         }
 

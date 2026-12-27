@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using NCSFPlayer.Engine;
 
 namespace NCSFPlayer;
@@ -35,6 +37,115 @@ public sealed partial class Player
             }
         }
         return (left, right);
+    }
+
+    /// <summary>
+    /// ncsf-change: <see cref="MixFrame" /> over a run of frames with no tick between them, a voice at a time (interleaved
+    /// stereo, buf overwritten). Every frame still adds its voices in the same order, so the samples are the same bits.
+    /// </summary>
+    public void MixFrames(ushort voiceMutes, Span<float> buf)
+    {
+        buf.Clear();
+        for (int i = 0; i < 16; i++)
+        {
+            var v = this.voices[i];
+            if (v.Active && v.Enabled)
+                this.MixVoice(v, ((voiceMutes >> i) & 1) != 0, buf);
+        }
+    }
+
+    void MixVoice(Voice v, bool muted, Span<float> buf)
+    {
+        bool smoothing = this.Smoothing;
+        bool sample = v.OutFormat != 3;
+        bool sinc = sample && this.Interpolation != Interpolation.None;
+        ReadOnlySpan<float> data = sample && !sinc ? v.OutSample!.Data : default;
+        float[]? window = v.Window;
+        int step = v.Increment > 1 ? (int)(8192 / v.Increment) : 8192;
+        double end = v.OutEnd, loopLength = v.OutLoopLength;
+        bool loops = v.OutLoopMode == 1;
+        double pos = v.Position, inc = smoothing ? v.RampInc : v.Increment;
+        float gainL = v.GainL, gainR = v.GainR;
+        int ramp = smoothing ? v.RampLeft : 0;
+        for (int f = 0; f + 1 < buf.Length; f += 2)
+        {
+            float x;
+            if (muted || pos < 0)
+                x = 0f;
+            else if (sinc)
+                x = Sinc(window!, pos, step);
+            else if (sample)
+                x = data[(int)pos];
+            else
+            {
+                v.Position = pos;
+                x = this.Produce(v);
+            }
+
+            // (Advance)
+            double next = pos + inc;
+            if (ramp > 0)
+            {
+                if (--ramp == 0)
+                {
+                    gainL = v.TargetL;
+                    gainR = v.TargetR;
+                    inc = v.TargetInc;
+                }
+                else
+                {
+                    gainL += v.StepL;
+                    gainR += v.StepR;
+                    inc += v.RampIncStep;
+                }
+            }
+            if (sinc && pos < 0 && next >= 0)
+            {
+                MakeWindow(v);
+                window = v.Window;
+            }
+            pos = next;
+            bool ended = false;
+            if (sample && pos >= end)
+            {
+                if (loops)
+                {
+                    while (pos >= end)
+                        pos -= loopLength;
+                }
+                else
+                    ended = true;
+            }
+
+            if (!muted)
+            {
+                if (smoothing)
+                {
+                    buf[f] += x * gainL;
+                    buf[f + 1] += x * gainR;
+                }
+                else
+                {
+                    x = Tables.Scale127(x, v.OutLevel) * Tables.Divider(v.OutDivider);
+                    buf[f] += Tables.Scale127(x, (byte)(127 - v.OutPan));
+                    buf[f + 1] += Tables.Scale127(x, v.OutPan);
+                }
+            }
+            if (ended)
+            {
+                VoiceEnd(v);
+                v.Window = null;
+                break;
+            }
+        }
+        v.Position = pos;
+        if (smoothing)
+        {
+            v.GainL = gainL;
+            v.GainR = gainR;
+            v.RampInc = inc;
+            v.RampLeft = ramp;
+        }
     }
 
     /// <summary>
@@ -95,7 +206,7 @@ public sealed partial class Player
         {
             if (this.Interpolation == Interpolation.None)
                 return v.OutSample!.Data[(int)v.Position];
-            return Sinc(v);
+            return Sinc(v.Window!, v.Position, v.Increment > 1 ? (int)(8192 / v.Increment) : 8192);
         }
 
         if (v.Number < 8)
@@ -125,16 +236,37 @@ public sealed partial class Player
     }
 
     /// <summary>Spec 8.3 sinc(V).</summary>
-    static float Sinc(Voice v)
+    static float Sinc(float[] window, double position, int step)
     {
-        float[] window = v.Window!;
+        int ip = (int)position;
+        double frac = position - ip;
+        int shift = (int)(frac * 8192); // (frac is never negative, so this is its floor)
+        if (step == 8192)
+        {
+            // the weights are the same for every voice at this fraction: SincTables.Rows holds them in order
+            ref float w = ref MemoryMarshal.GetReference(window.AsSpan(ip + 1, 16));
+            ref float r = ref MemoryMarshal.GetReference(SincTables.Rows.AsSpan(shift * 16, 16));
+            float sum = 0f;
+            sum += w * r;
+            sum += Unsafe.Add(ref w, 1) * Unsafe.Add(ref r, 1);
+            sum += Unsafe.Add(ref w, 2) * Unsafe.Add(ref r, 2);
+            sum += Unsafe.Add(ref w, 3) * Unsafe.Add(ref r, 3);
+            sum += Unsafe.Add(ref w, 4) * Unsafe.Add(ref r, 4);
+            sum += Unsafe.Add(ref w, 5) * Unsafe.Add(ref r, 5);
+            sum += Unsafe.Add(ref w, 6) * Unsafe.Add(ref r, 6);
+            sum += Unsafe.Add(ref w, 7) * Unsafe.Add(ref r, 7);
+            sum += Unsafe.Add(ref w, 8) * Unsafe.Add(ref r, 8);
+            sum += Unsafe.Add(ref w, 9) * Unsafe.Add(ref r, 9);
+            sum += Unsafe.Add(ref w, 10) * Unsafe.Add(ref r, 10);
+            sum += Unsafe.Add(ref w, 11) * Unsafe.Add(ref r, 11);
+            sum += Unsafe.Add(ref w, 12) * Unsafe.Add(ref r, 12);
+            sum += Unsafe.Add(ref w, 13) * Unsafe.Add(ref r, 13);
+            sum += Unsafe.Add(ref w, 14) * Unsafe.Add(ref r, 14);
+            sum += Unsafe.Add(ref w, 15) * Unsafe.Add(ref r, 15);
+            return sum / SincTables.RowSums[shift];
+        }
         float[] kernel = SincTables.Kernel;
         float[] taper = SincTables.Window;
-
-        int ip = (int)v.Position;
-        double frac = v.Position - ip;
-        int shift = (int)Math.Floor(frac * 8192);
-        int step = v.Increment > 1 ? (int)(8192 / v.Increment) : 8192;
         int adj = shift * step / 8192;
 
         Span<float> k = stackalloc float[16];

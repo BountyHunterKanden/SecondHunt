@@ -538,6 +538,10 @@ namespace SecondHunt.Server
             round.Reported = true;
             int pairs = rows.Count >= 2 ? CountHeadToHead(rows, line.Teams) : 0;
             CountHubStats(rows, line.Teams, line.Mode, line.Arena, line.Seconds, round.At); // (the Gaming Hub, HubStats.cs)
+            if (rows.Count >= 2)
+            {
+                CountMatchRank(rows, line.Teams, lan: false, line.Seconds, key: null); // (0.13.6: the hub's rank, HubRecords.cs)
+            }
             Console.WriteLine($"served game {g.Id}: result for {rows.Count} players ({pairs} pairs)");
         }
 

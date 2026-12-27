@@ -45,6 +45,8 @@ namespace MphRecomp.App;
 //   round from behind (90 = his right side), render only (Scene.HostView), one frame behind
 //   --es armcannonbeam 1|all   (dev, owner turned it down) the Troopers' shots / every native body's drawn from its tip,
 //   easing onto their real path within BeamProjectileEntity.HostDrawFade units (HostDrawShift); hits unchanged
+//   --es trooperarm 0   (dev, ON/OFF checks) the Trooper stand-in keeps the cut from her body, not Limoki's own arm
+//   --es armcannonswitch <0..1>   (dev pictures) a cannon with its own switch clip (Limoki's stand-in arm) held there
 //   --es armcannonmeasure 1   (dev, part B) each frame: the body's cannon tip vs the sim muzzle vs the third-person
 //   shoot node, in the player's frame (left, up, forward from p.Position), to the log
 internal sealed partial class CampaignRenderer
@@ -71,6 +73,13 @@ internal sealed partial class CampaignRenderer
     float _cannonViewDist = 2.2f;
     string? _cannonBeam; // dev armcannonbeam: "1" = the Troopers' shots drawn from the tip, "all"
     int _cannonRenders; // dev: renders so far, for armcannonbeam's log
+    float? _cannonSwitchDev; // dev: armcannonswitch
+    bool _trooperArmOn = true; // dev: trooperarm 0
+    // a cannon's own switch clip plays on EVERY weapon change (owner 2026-12-18: "every weapon change gets that
+    // animation"): MPH's beam switch, and its missile open/close when they come from a change of weapon (not the idle close)
+    int _switchSeat = -1;
+    MphRead.BeamType _switchWeapon;
+    bool _switchFromChange;
 
     void ConfigureArmCannon(LaunchArgs args)
     {
@@ -103,6 +112,8 @@ internal sealed partial class CampaignRenderer
         float F(string key) => float.TryParse(args.Get(key), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out float v) ? v : 0;
         if (F("armcannonsize") > 0) _cannonSize = F("armcannonsize");
+        if (args.Get("trooperarm") == "0") _trooperArmOn = false;
+        if (args.Get("armcannonswitch") != null) _cannonSwitchDev = F("armcannonswitch");
         _cannonLightDev = F("armcannonlight");
         CampaignRetroBody.CannonAlphaDev = F("armcannonalpha");
         _cannonFrame = Matrix4.CreateRotationZ(MathHelper.DegreesToRadians(F("armcannonroll")))
@@ -127,8 +138,29 @@ internal sealed partial class CampaignRenderer
         PlayerEntity? seat = ReplayFirstPersonSeat;
         if (!_cannonOn || _host == null || ShipOpen) return seat != null;
         PlayerEntity p = seat ?? _host.Player;
-        if (BodyOf(p) is not CampaignRetroBody body || body.Cannon is not BodyArmCannon c) return seat != null;
+        CampaignRetroBody? held = BodyOf(p);
+        if (held is not CampaignRetroBody body || body.Cannon is not BodyArmCannon c) return seat != null;
+        // the Trooper stand-in: Limoki's own arm cannon (MatchTrooperStandin.cs), her switch clip on MPH's weapon switch
+        if (_trooperArmOn && IsTrooperStandin(body) && TrooperArmOf(p) is CampaignRetroBody arm)
+        {
+            body = arm;
+            c = arm.Cannon!;
+        }
+        if (c.HasSwitch)
+        {
+            int count = p.GunAnimFrameCount;
+            bool changed = _switchSeat == p.SlotIndex && _switchWeapon != p.CurrentWeapon;
+            _switchSeat = p.SlotIndex;
+            _switchWeapon = p.CurrentWeapon;
+            GunAnimation ga = p.GunAnimation;
+            bool missile = ga is GunAnimation.MissileOpen or GunAnimation.MissileClose;
+            if (changed && (missile || ga == GunAnimation.Switch)) _switchFromChange = true;
+            else if (!missile && ga != GunAnimation.Switch) _switchFromChange = false;
+            bool playing = (ga == GunAnimation.Switch || (missile && _switchFromChange)) && count > 1 && p.GunAnimFrame < count - 1;
+            c.SwitchAt = _cannonSwitchDev ?? (playing ? Math.Clamp(p.GunAnimFrame / (float)(count - 1), 0, 1) : null);
+        }
         string gun = Metadata.HunterModels[p.Hunter][3];
+        WarmMotion(p.Hunter);
         if (!MphGunDrawn(scene, gun, out float alpha)) return seat != null;
         Matrix4 motion = Motion(p.Hunter)?.Delta(p) ?? Matrix4.Identity;
         float muzzle = Fixed.ToFloat(p.Values.MuzzleOffset);
@@ -145,12 +177,15 @@ internal sealed partial class CampaignRenderer
         _cannonAlpha = alpha;
         _cannonGun = gun;
         _cannonActive = true;
-        if (_cannonLogged != body.Id)
-        {
-            _cannonLogged = body.Id;
-            Log.Info("MPHCampaign", $"arm cannon: {body.Id} in place of {gun} ({c.Describe()}; motion {Motion(p.Hunter)?.NodeName ?? "none"})");
-        }
+        LogCannon(body, c, p, gun);
         return true;
+    }
+
+    void LogCannon(CampaignRetroBody body, BodyArmCannon c, PlayerEntity p, string gun)
+    {
+        if (_cannonLogged == body.Id) return;
+        _cannonLogged = body.Id;
+        Log.Info("MPHCampaign", $"arm cannon: {body.Id} in place of {gun} ({c.Describe()}; motion {Motion(p.Hunter)?.NodeName ?? "none"})");
     }
 
     // third person: each seat's charge glow / muzzle flash on its body's cannon tip, in the seat's own frame (left, up,
@@ -229,10 +264,23 @@ internal sealed partial class CampaignRenderer
             + FormattableString.Invariant($"{angle:0} deg | tip-sim {(tip - p.GunMuzzlePosition).Length:0.000}"));
     }
 
+    // MPH's gun model for its motion, read on a worker from the first picture, while you wait to spawn: read in the frame
+    // that first drew the gun, it was a 30 ms frame at every match's first spawn on the Odin (12-23)
+    readonly Dictionary<Hunter, System.Threading.Tasks.Task<MphGunMotion>> _cannonMotionLoads = new();
+
+    void WarmMotion(Hunter hunter)
+    {
+        if (_cannonMotion.ContainsKey(hunter) || _cannonMotionLoads.ContainsKey(hunter)) return;
+        _cannonMotionLoads[hunter] = LoadMotion(hunter);
+    }
+
+    static System.Threading.Tasks.Task<MphGunMotion> LoadMotion(Hunter hunter) =>
+        System.Threading.Tasks.Task.Run(() => MphGunMotion.For(hunter));
+
     MphGunMotion? Motion(Hunter hunter)
     {
         if (_cannonMotion.TryGetValue(hunter, out MphGunMotion? m)) return m;
-        try { m = MphGunMotion.For(hunter); }
+        try { m = _cannonMotionLoads.Remove(hunter, out var load) ? load.GetAwaiter().GetResult() : MphGunMotion.For(hunter); }
         catch (Exception ex) { Log.Warn("MPHCampaign", $"arm cannon: {hunter}'s gun motion: {ex.Message} -- held still"); }
         return _cannonMotion[hunter] = m;
     }
@@ -241,15 +289,18 @@ internal sealed partial class CampaignRenderer
     static bool MphGunDrawn(Scene scene, string gun, out float alpha)
     {
         alpha = 0;
+        return MphGunDrawn(scene, scene.OpaqueItems, gun, ref alpha) | MphGunDrawn(scene, scene.DecalItems, gun, ref alpha)
+            | MphGunDrawn(scene, scene.TranslucentItems, gun, ref alpha);
+    }
+
+    static bool MphGunDrawn(Scene scene, IReadOnlyList<RenderItem> list, string gun, ref float alpha)
+    {
         bool drawn = false;
-        foreach (IReadOnlyList<RenderItem> list in new[] { scene.OpaqueItems, scene.DecalItems, scene.TranslucentItems })
+        for (int i = 0; i < list.Count; i++)
         {
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (!IsGunItem(scene, list[i], gun)) continue;
-                drawn = true;
-                alpha = MathF.Max(alpha, list[i].Alpha);
-            }
+            if (!IsGunItem(scene, list[i], gun)) continue;
+            drawn = true;
+            alpha = MathF.Max(alpha, list[i].Alpha);
         }
         return drawn;
     }
@@ -260,6 +311,36 @@ internal sealed partial class CampaignRenderer
 
     // DrawItem: MPH's gun is left to the cannon
     bool CannonHidesItem(Scene scene, RenderItem item) => _cannonActive && IsGunItem(scene, item, _cannonGun);
+
+    // the cannon drawn once in every pass while the game waits for you to spawn, before the frame's clear wipes it: a
+    // program's first draw is where the driver finishes it, and that was in the first spawn's frame (18 ms, Odin 12-23)
+    CampaignRetroBody? _cannonWarmed; // (null again after a GL reset: OnSurfaceCreated)
+
+    void WarmArmCannon(Scene? scene)
+    {
+        if (!_cannonOn || _host == null || scene == null || scene != _host.Scene || ShipOpen || !MainWaitsToSpawn()) return;
+        PlayerEntity p = _host.Player;
+        CampaignRetroBody? held = BodyOf(p);
+        if (held is not CampaignRetroBody body || body.Cannon == null) return;
+        if (_trooperArmOn && IsTrooperStandin(body) && TrooperArmOf(p) is CampaignRetroBody arm) body = arm;
+        if (_cannonWarmed == body || !body.GlReady || body.Cannon is not BodyArmCannon c) return;
+        WarmMotion(p.Hunter);
+        if (_cannonMotionLoads.TryGetValue(p.Hunter, out var load) && !load.IsCompleted) return; // (its motion too: a frame or two)
+        _cannonWarmed = body;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        // UpdateArmCannon's sums and its log line
+        Matrix4 motion = Motion(p.Hunter)?.Delta(p) ?? Matrix4.Identity;
+        _ = c.GunSpace(c.Body.Scale * c.Size * _cannonSize, Fixed.ToFloat(p.Values.MuzzleOffset), motion, _cannonFrame);
+        LogCannon(body, c, p, Metadata.HunterModels[p.Hunter][3]);
+        (_cannonBody, _cannonSeat, _cannonModel) = (body, p, Matrix4.Identity);
+        (_cannonTint, _cannonTint2, _cannonAlpha, _cannonActive) = (SeatTint(p), SeatTint2(p), 1, true);
+        DrawArmCannon(scene, SuitPass.Opaque);
+        DrawArmCannon(scene, SuitPass.DepthRebuild);
+        DrawArmCannon(scene, SuitPass.Translucent);
+        DrawArmCannon(scene, SuitPass.Additive);
+        _cannonActive = false;
+        Log.Info("MPHPerf", $"arm cannon {body.Id} drawn ahead in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms");
+    }
 
     // DrawSkins' passes
     void DrawArmCannon(Scene scene, SuitPass pass)

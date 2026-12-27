@@ -120,6 +120,13 @@ namespace MphRead
                     Steps(host, 5);
                     Check(p.AvailableWeapons[BeamType.PirateBlaster], "a blaster placed at the feet: picked up (Samus has it)");
                     placer.Delete(atFeet);
+                    // the Hyper Beam too (owner 2026-12-23)
+                    Check(!p.AvailableWeapons[BeamType.HyperBeam], "Samus starts without the Hyper Beam");
+                    ItemSpawnEntity hyper = placer.AddItem(ItemType.HyperBeam, feet!.Value);
+                    Check(placer.Save() && File.ReadAllText(placer.Path).Contains("HyperBeam"), "a placed Hyper Beam is in the saved file");
+                    Steps(host, 5);
+                    Check(p.AvailableWeapons[BeamType.HyperBeam], "a Hyper Beam placed at the feet: picked up");
+                    placer.Delete(hyper);
                     Vector3? aim = placer.SpotAtAim(p.CameraInfo.Position, p.NetAimVector, out float dist);
                     Console.WriteLine($"    aim from {p.CameraInfo.Position} along {p.NetAimVector}: {aim} ({dist:0.0} away)");
                     Check(aim != null, "the aim finds a floor");

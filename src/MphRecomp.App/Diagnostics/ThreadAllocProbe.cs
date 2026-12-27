@@ -10,8 +10,9 @@ namespace MphRecomp.App;
 // Tick (one slot per thread, alloc-free after its first call); the render thread calls Report, which every 10 s logs
 // "MPHPerf alloc by thread: render 205 KB/s, mph-sfx-mixer 0 KB/s, ..., others 12 KB/s; heap +X MB, gen0 N".
 // "others" is the process total (GC.GetTotalAllocatedBytes) minus the named threads: the GC bridge, the thread pool,
-// threads nobody ticks. Off unless asked: Android `--es allocprobe 1` (GameActivity), PC MPH_ALLOCPROBE=1; never in a
-// public build. RELEASE GATE: remove or keep gated before a release (memory project_next_release_gates).
+// threads nobody ticks. Off unless asked: Android `--es allocprobe 1` (GameActivity: the menus; CampaignActivity: a match
+// or the campaign), PC MPH_ALLOCPROBE=1 or `--allocprobe 1`; never in a
+// public build.
 internal static class ThreadAllocProbe
 {
     sealed class Slot
@@ -84,7 +85,7 @@ internal static class ThreadAllocProbe
         {
             return;
         }
-        long total = GC.GetTotalAllocatedBytes(false) - _total0, named = 0;
+        long total = GC.GetTotalAllocatedBytes(true) - _total0, named = 0; // (precise: on Mono the cheap count stands still between collections)
         var line = new System.Text.StringBuilder("alloc by thread:");
         lock (_slots)
         {
@@ -111,7 +112,7 @@ internal static class ThreadAllocProbe
     static void Restart(long now)
     {
         _start = now;
-        _total0 = GC.GetTotalAllocatedBytes(false);
+        _total0 = GC.GetTotalAllocatedBytes(true);
         _heap0 = GC.GetTotalMemory(false);
         _gen0 = GC.CollectionCount(0);
     }

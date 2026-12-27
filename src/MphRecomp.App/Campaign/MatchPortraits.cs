@@ -28,6 +28,9 @@ internal sealed partial class CampaignRenderer
         _seatPortrait[i] = null;
         _seatPortraitLook[i] = 0;
         _seatPictureSkin[i] = null;
+        // an HD skin of a hunter with its own look (the Brawl hunters, Prime 4 Sylux, Samus's suits): its picture where it's
+        // worn (owner 2026-12-25: "anywhere a portrait appears, for the hunter, that if it's the HD hunter, then it's an HD portrait")
+        if (seat != null && _seatName[i] == null && _seatSkin[i] is string worn && !Characters.IsOriginal(worn)) _seatPictureSkin[i] = worn;
         if (seat == null || _seatName[i] == null) return;
         if (!Characters.IsOriginal(seat.Skin))
         {
@@ -48,14 +51,20 @@ internal sealed partial class CampaignRenderer
         string dataRoot = Path.GetDirectoryName(_gunsRoot) ?? "";
         if (CharacterPictures.For(HdRoot, CharacterPictures.Dir(dataRoot), skin) is not { } pics) return null;
         _seatPortraitBusy[i] = true;
-        Hunter hunter = p.Hunter;
+        MakeSeatPortrait(i, pics.Head);
+        return null;
+    }
+
+    // (its own method: the worker's closure is made only here, not on every frame's look above, 12-23)
+    void MakeSeatPortrait(int i, string picture)
+    {
         Task.Run(() =>
         {
             try
             {
-                byte[] head = PngOut.Read(pics.Head, out int w, out int h);
-                _seatPortrait[i] = HudPortraits.Compose(hunter, head, w, h);
-                Log.Info("MPHCampaign", $"skins: seat {i} HUD portrait from {Path.GetFileName(pics.Head)}");
+                byte[] head = PngOut.Read(picture, out int w, out int h);
+                _seatPortrait[i] = HudPortraits.Compose(head, w, h);
+                Log.Info("MPHCampaign", $"skins: seat {i} HUD portrait from {Path.GetFileName(picture)}");
             }
             catch (Exception ex)
             {
@@ -67,6 +76,5 @@ internal sealed partial class CampaignRenderer
                 _seatPortraitBusy[i] = false;
             }
         });
-        return null;
     }
 }

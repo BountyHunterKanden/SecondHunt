@@ -83,6 +83,7 @@ namespace MphRecomp.Import.Disc
         public string GameId { get; }
         public string Title { get; }
         public DiscPlatform Platform { get; }
+        public byte Revision { get; }   // the disc header's version byte (Metroid Prime USA 0/1/2, Korea 0x30)
         public IReadOnlyList<DiscFileInfo> Files => _files;     // FST order, with offsets and sizes
         public IEnumerable<string> Paths
         {
@@ -100,6 +101,7 @@ namespace MphRecomp.Import.Disc
             var h = new byte[0x440];
             data.Read(0, h);
             GameId = Encoding.ASCII.GetString(h, 0, 6);
+            Revision = h[7];
             int e = Array.IndexOf(h, (byte)0, 0x20, 0x3E0);
             Title = Encoding.ASCII.GetString(h, 0x20, (e < 0 ? 0x400 : e) - 0x20);
             int shift = platform == DiscPlatform.Wii ? 2 : 0;

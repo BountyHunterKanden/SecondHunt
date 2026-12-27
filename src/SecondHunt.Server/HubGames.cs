@@ -252,6 +252,12 @@ namespace SecondHunt.Server
                 {
                     TellSeats(g.MatchHost, info.MaxPlayers);
                 }
+                if (info.Mode != g.Info.Mode || info.Arena != g.Info.Arena || info.Rules != g.Info.Rules)
+                {
+                    // (2026-12-10, next deploy: every card change, so a card that falls behind its lobby leaves a trace; live RVNZ56)
+                    Console.WriteLine($"game {g.Id}: card now {info.Mode} in {info.Arena} ({info.Rules ?? "no time limit"}), "
+                        + $"was {g.Info.Mode} in {g.Info.Arena}");
+                }
                 g.Info = info;
                 foreach (string m in g.Slots.Values)
                 {
@@ -595,7 +601,20 @@ namespace SecondHunt.Server
         internal static long HeldQuietMs = 5_000, SeatHoldMs = 90_000;
         private Timer? _seatTimer;
 
+        private bool _seatsStopped; // (under _gamesLock) set by StopSeatTimer: a tick already queued drops nothing
+
         private void StartSeatTimer() => _seatTimer = new Timer(_ => DropQuietSeats(), null, 1_000, 1_000);
+
+        // (Dispose, HubFind.cs: app stopped) before the store closes; a tick inside DropQuietSeats finishes first (it holds
+        // _gamesLock), so none reaches a closed store (12-15: an old selftest hub's tick killed the whole run)
+        private void StopSeatTimer()
+        {
+            _seatTimer?.Dispose();
+            lock (_gamesLock)
+            {
+                _seatsStopped = true;
+            }
+        }
 
         // (under _gamesLock) a started match's non-host seat whose device has been silent on the relay for a while
         private bool IsHeld(Game g, string code) => g.Started && (g.Host != code || g.MatchHost != null) && g.Has(code)
@@ -630,6 +649,10 @@ namespace SecondHunt.Server
         {
             lock (_gamesLock)
             {
+                if (_seatsStopped)
+                {
+                    return;
+                }
                 var quiet = new List<(Game, int, string)>();
                 foreach (Game g in _games.Values.Where(g => g.Started))
                 {

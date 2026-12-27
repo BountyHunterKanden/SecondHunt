@@ -27,9 +27,13 @@ namespace MphRecomp.Arenas
         {
             LastNote = "";
             if (!GameState.Multiplayer || !PlacedPickups.SpawnsEnabled) return data;
+            // (and not for the menus' arena backdrop: nobody plays there, so no bot reads a route. Monitor Station's
+            // routes took 157-230 ms of its 348-404 ms room load on PC, and the menus' first frame after a campaign quit
+            // waited for that load on the Odin, 2026-12-12. Only the backdrop sets HostNoHunterResources)
+            if (SceneSetup.HostNoHunterResources) return data;
             // (and the glass this mode puts back, Main Gyro Chamber's Capture pane: the hops through it shut, ModeGlass.cs)
             IReadOnlyList<ModeGlass.Pane> glass = ModeGlass.For(roomId, mode);
-            PlacedPickups.Files.TryGetValue(roomId, out PickupPlacement.FileData? file);
+            PickupPlacement.FileData? file = PlacedPickups.At(roomId);
             // (and the links the move solver found no move for, with the stored moves on: BotMoveTable.Dead. A solve itself
             // runs with them off, BotMoveSolver.Settings, so it always sees every link)
             IReadOnlySet<(int, int)>? dead = PlayerEntity.HostBotMovePlay ? BotMoveTable.Dead(roomId) : null;

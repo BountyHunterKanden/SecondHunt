@@ -98,6 +98,9 @@ namespace MphRecomp.Online
         private sealed class Stored
         {
             public string Seed { get; set; } = "";
+            // (ForLan: a key for signing LAN results, not yet an online identity; left out of the file when false)
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+            public bool LanOnly { get; set; }
         }
 
         // the key derivation is a managed P-256 multiply (~0.1 s on the Odin), and the settings page loads the identity on
@@ -123,7 +126,27 @@ namespace MphRecomp.Online
             System.Threading.Tasks.Task.Run(() => Load(dir));
         }
 
-        public static OnlineIdentity? Load(string? dir)
+        public static OnlineIdentity? Load(string? dir) => Read(dir, lanToo: false);
+
+        // (server 0.13.6, signed results: docs/PROFILE_SYNC.md §19) a hunter who has never been online still signs a LAN
+        // match's result: a key made for that and kept in the same file, marked LanOnly. Load doesn't see it (everything that
+        // asks "went online?" stays as it was: the friend code, cloud save, RESTORE keeping the license); the first online
+        // connect (LoadOrCreate) takes it as the online identity, so the LAN results it signed count for that hunter
+        public static OnlineIdentity ForLan(string? dir)
+        {
+            OnlineIdentity? id = Read(dir, lanToo: true);
+            if (id == null)
+            {
+                id = Create();
+                id.Save(dir, lanOnly: true);
+            }
+            return id;
+        }
+
+        // the identity's file holds a LAN-only key (ForLan), not an online one
+        public static bool IsLanOnly(string? dir) => Load(dir) == null && Read(dir, lanToo: true) != null;
+
+        private static OnlineIdentity? Read(string? dir, bool lanToo)
         {
             string? path = dir == null ? null : Path.Combine(dir, FileName);
             try
@@ -131,6 +154,7 @@ namespace MphRecomp.Online
                 if (path != null && File.Exists(path))
                 {
                     var stored = JsonSerializer.Deserialize<Stored>(File.ReadAllText(path));
+                    if (stored?.LanOnly == true && !lanToo) return null;
                     byte[] seed = Convert.FromBase64String(stored?.Seed ?? "");
                     if (seed.Length == SeedBytes)
                     {
@@ -145,19 +169,22 @@ namespace MphRecomp.Online
             return null;
         }
 
-        // the saved identity, or a new one saved now (the first online connect, as vanilla made the friend code)
+        // the saved identity, or a new one saved now (the first online connect, as vanilla made the friend code). A LAN-only
+        // key (ForLan) becomes the online identity here
         public static OnlineIdentity LoadOrCreate(string? dir)
         {
             OnlineIdentity? id = Load(dir);
             if (id == null)
             {
-                id = Create();
+                id = Read(dir, lanToo: true) ?? Create();
                 id.Save(dir);
             }
             return id;
         }
 
-        public void Save(string? dir)
+        public void Save(string? dir) => Save(dir, lanOnly: false);
+
+        private void Save(string? dir, bool lanOnly)
         {
             if (dir == null)
             {
@@ -168,7 +195,7 @@ namespace MphRecomp.Online
                 Directory.CreateDirectory(dir);
                 string path = Path.Combine(dir, FileName);
                 string tmp = path + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(new Stored { Seed = Convert.ToBase64String(_seed) }));
+                File.WriteAllText(tmp, JsonSerializer.Serialize(new Stored { Seed = Convert.ToBase64String(_seed), LanOnly = lanOnly }));
                 File.Move(tmp, path, overwrite: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

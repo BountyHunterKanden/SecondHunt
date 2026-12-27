@@ -38,6 +38,7 @@ namespace MphRead.Entities
             Velocity = b.Velocity;
             Acceleration = b.Acceleration;
             HostShotNumber = b.HostShotNumber;
+            HostShotCredit = b.HostShotCredit; // recomp: the shot's own allowance, shared, never copied (BeamShotCredit.cs)
         }
 
         // a stand-in's claimed hit on `player` at `point` (head: the host's check of the claim found it a headshot): ProcessCollision's
@@ -75,11 +76,24 @@ namespace MphRead.Entities
             wholeDamage = wholeDamage > already ? wholeDamage - already : 0;
             if (wholeDamage != 0)
             {
-                player.TakeDamage(wholeDamage, damageFlags, damageDir, this);
+                // recomp: a head upgrade adds nothing to efficiency, the body hit took the shot's allowance (BeamShotCredit.cs)
+                HostCreditOff = already != 0;
+                try
+                {
+                    player.TakeDamage(wholeDamage, damageFlags, damageDir, this);
+                }
+                finally
+                {
+                    HostCreditOff = false;
+                }
                 if (already == 0)
                 {
                     HostHitPush?.Invoke(this, player, -1);
                 }
+            }
+            else if (already == 0)
+            {
+                player.HostCreditZeroHit(this); // recomp: falloff left 0, still a hit (as ProcessCollision)
             }
             if (Flags.TestFlag(BeamFlags.LifeDrain) && Owner is PlayerEntity ownerPlayer
                 && !ownerPlayer.IsPrimeHunter && ownerPlayer.TeamIndex != player.TeamIndex)

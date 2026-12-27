@@ -133,6 +133,7 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotEdgeGuard = false;
             PlayerEntity.HostBotCrateNeed = false;
             PlayerEntity.HostBotItemWalled = false;
+            PlayerEntity.HostBotItemShut = false;
             PlayerEntity.HostBotOutOfReach = false;
             PlayerEntity.HostBotUnderGiveUp = false;
             PlayerEntity.HostBotGrateItems = false;
@@ -141,6 +142,7 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotTunnelRoll = false;
             PlayerEntity.HostBotNodeOccupied = false;
             PlayerEntity.HostPickupEquipRaise = false; // (the game's pickup equip: a match's rule, MatchStart)
+            PlayerEntity.HostClickBuffer = true; // (owner 12-20: mashing fires at the cap here too; a match sets its own, MatchStart)
             PlayerEntity.HostPickupOneTaker = false; // (the game's pickup check: a match's rule, MatchStart)
             PlayerEntity.HostBotEdgeJump = false;
             PlayerEntity.HostBotEdgePadJump = false;
@@ -221,10 +223,21 @@ namespace MphRecomp.Campaign
                 seat.HostWallClingJumpRule = seat.HostWallClingOnce = seat.HostWallClingHold = true;
                 seat.HostDronePadArc = seat.HostDroneSwitchRule = seat.HostDroneWaitsOnFoot = seat.HostDroneWaitsResetOnSpawn = true;
                 seat.HostDroneBodyHeadshots = seat.HostDroneBodySplash = true;
+                seat.HostDarkSamusBody = false;
                 seat.HostAffinityBeam = null;
+                seat.HostPlainMissiles = false;
                 seat.HostHealthPercent = 100;
                 seat.HostMovePush = 1;
                 seat.HostMoveAnalog = false;
+            }
+            if (_hunter == MphRecomp.Multiplayer.Characters.DarkSamus.Base
+                && string.Equals(_character, MphRecomp.Multiplayer.Characters.DarkSamus.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                PlayerEntity.Players[0].HostPlainMissiles = true;
+                PlayerEntity.Players[0].HostDarkSamusBody = true;
+                PlayerEntity.Players[0].HostHoverWalk = true; // she hovers: no footsteps, no walk bob, as in a match (PlayerHoverWalk.cs)
+                // her Hyper Ball in place of bombs, on the enemies too (owner 2026-12-27, MphRead PlayerHyperBallStory.cs)
+                PlayerEntity.Players[0].HostHyperBall = PlayerEntity.Players[0].HostHyperBallCorruption = true;
             }
             if (_hunter == MphRecomp.Multiplayer.Characters.Trooper.Base
                 && string.Equals(_character, MphRecomp.Multiplayer.Characters.Trooper.Id, StringComparison.OrdinalIgnoreCase))
@@ -351,6 +364,7 @@ namespace MphRecomp.Campaign
             c.ShockCoil.HostDown = input.SelectWeapon == BeamType.ShockCoil;
             c.OmegaCannon.HostDown = input.SelectWeapon == BeamType.OmegaCannon;
             c.PirateBlaster.HostDown = input.SelectWeapon == BeamType.PirateBlaster;
+            c.HyperBeam.HostDown = input.SelectWeapon == BeamType.HyperBeam;
             // The cart's aim is fixed point and can't hold NaN/infinity; one such float here poisons the camera facing
             // for good (black screen) and, on the next step, the position (fall through the floor, every item in reach).
             PlayerEntity.HostAimX = float.IsFinite(input.AimDelta.X) ? input.AimDelta.X : 0;

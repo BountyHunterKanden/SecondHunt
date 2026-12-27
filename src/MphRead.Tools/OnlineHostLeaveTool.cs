@@ -51,7 +51,7 @@ namespace MphRead
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
             Dictionary<string, string> a = args.Skip(1).Select(x => x.Split('=', 2)).Where(p => p.Length == 2).ToDictionary(p => p[0], p => p[1]);
-            var uri = new Uri(a.GetValueOrDefault("server", RecompMenus.OnlineServer));
+            var uri = ToolServer.Of(a);
             float time = float.Parse(a.GetValueOrDefault("time", "20"), System.Globalization.CultureInfo.InvariantCulture);
             float leave = float.Parse(a.GetValueOrDefault("leave", "4"), System.Globalization.CultureInfo.InvariantCulture);
             // takeover=0: the one left doesn't take the match over (no host migration: it ends on the host's silence, its game
@@ -202,8 +202,8 @@ namespace MphRead
                     fail = $"PLAY AGAIN didn't open a lobby (page {menus.Menu.Page?.Index})";
                 else if (!takeover && menus.Recomp.OnlineHosting?.Game.Id == gameId)
                     fail = "PLAY AGAIN went back to the old game (this device never took it over)";
-                else if (menus.Recomp.OnlineHosting is not OnlineMatch m || !m.Net.IsHost)
-                    fail = "PLAY AGAIN's lobby isn't hosted by the one left";
+                else if (menus.Recomp.OnlineRunner is not OnlineMatch m || !m.Net.IsHost && !m.Net.IsOwner)
+                    fail = "PLAY AGAIN's lobby isn't the one left's to start (not its host, nor a served lobby's owner)";
                 else
                 {
                     // the server shows the game again (open, the menus' player its host) for others to join

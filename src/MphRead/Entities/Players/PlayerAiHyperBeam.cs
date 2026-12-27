@@ -3,7 +3,7 @@ namespace MphRead.Entities
     // recomp: bots and the Hyper Beam (owner 2026-10-12, docs/DARK_SAMUS_HYPER.md H2; Metadata/HyperBeam.cs). The beam has no
     // touch button, so a bot equips it directly (like the Pirate Blaster and the Paralyzer). Index 12 = its BeamType in the
     // AI's weapon choice, affinity seek and switch candidates (PlayerAi.cs, recomp lines).
-    // - Anyone: presses (a bolt each), or a full charge and release into the stream when the AI chose to charge.
+    // - Anyone: presses (a bolt each), or a full charge and release when the AI chose to charge: the orb shot (BeamHyperOrb.cs).
     // - Dark Samus (her affinity row): charges whenever she has a player target and releases at full charge, or when she
     //   loses the target (a shorter stream). Nobody presses while a stream runs (PlayerHyperBeam.UpdateHyperBeamStream).
     public partial class PlayerEntity
@@ -44,7 +44,7 @@ namespace MphRead.Entities
                     if (!_player.Flags2.TestFlag(PlayerFlags2.Shooting) && _buttons.R.FramesUp <= _shotDelay
                         || equip.ChargeLevel >= weapon.FullCharge * 2) // todo: FPS stuff
                     {
-                        SetRandomDelay(); // release: the stream
+                        SetRandomDelay(); // release: the orb shot (Dark Samus's: the stream)
                     }
                     else
                     {

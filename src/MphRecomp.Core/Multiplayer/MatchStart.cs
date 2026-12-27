@@ -55,6 +55,7 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostBotEdgeGuard = settings.BotEdgeGuard ?? true; // (PlayerAiEdgeJump.cs BotEdgeGuard)
             PlayerEntity.HostBotCrateNeed = settings.BotCrateNeed ?? true; // (PlayerAiCrates.cs CrateStep)
             PlayerEntity.HostBotItemWalled = settings.BotItemWalled ?? true; // (PlayerAiUnstick.cs BotItemSkipped)
+            PlayerEntity.HostBotItemShut = settings.BotItemShut ?? Replay.ReplayFile.RoomOpensLater(settings); // (PlayerAiItemShut.cs; Mining Plaza only, as the replay file says)
             PlayerEntity.HostBotOutOfReach = settings.BotOutOfReach ?? true; // (PlayerAiUnstick.cs BotUnstick)
             PlayerEntity.HostBotUnderGiveUp = settings.BotUnderGiveUp ?? true; // (PlayerAiUnstick.cs BotUnstick)
             PlayerEntity.HostBotGrateItems = settings.BotGrateItems ?? true; // (PlayerAiUnstick.cs BotItemSkipped)
@@ -64,6 +65,7 @@ namespace MphRecomp.Campaign
             MphRecomp.Arenas.MiningPlazaCrates.Blast = settings.CrateBlast ?? true; // (Main Quarry's exploding crate)
             MphRecomp.Arenas.MiningPlazaCrates.TallBlast = settings.TallCrateBlast ?? true; // (Main Quarry's tall crates)
             MphRecomp.Arenas.MainQuarryCrane.Magnet = settings.QuarryMagnet ?? true; // (Main Quarry's crane magnet + pad 3)
+            MphRecomp.Arenas.MainQuarryCrane.Roof = settings.QuarryCraneTop ?? true; // (... and its top can't be stood on)
             MphRecomp.Arenas.Prime1Platform.Sink = settings.SinkPlatform ?? true; // (Monitor Station's sinking platform)
             MphRecomp.Arenas.Prime1Platform.Rise = settings.PlatformRise ?? true; // (... only while someone is on it)
             PlayerEntity.HostBotNodeOccupied = settings.BotNodeOccupied ?? true; // (PlayerAi.cs Nodes checks)
@@ -71,6 +73,8 @@ namespace MphRecomp.Campaign
             PlayerEntity.HostSeatSafe = settings.TurretSeatSafe ?? true; // (PlayerEntity.TakeDamage)
             PlayerEntity.HostTurretBotNav = settings.TurretBotNav ?? true; // (PlayerEchoesSeat TurretErrand, EchoesTurretBots.Go)
             PlayerEntity.HostPickupEquipRaise = settings.PickupEquipRaise ?? true; // (PlayerProcess.cs PickUpWeapon)
+            PlayerEntity.HostClickBuffer = settings.ClickBuffer ?? true; // (PlayerParalyzer.cs ClickPendingShot)
+            PlayerEntity.HostNoClingEntity = settings.PlacedWallNoCling ?? true ? e => e is MphRecomp.Arenas.PlacedWallEntity : null; // (PlayerWallCling.cs)
             PlayerEntity.HostPickupOneTaker = settings.PickupOneTaker ?? true; // (PlayerProcess.cs PickUpItems)
             MphRecomp.Arenas.MiningPlazaCrates.PendingHealth = settings.CrateHealthPending ?? true; // (MiningPlazaCrates.PickDrops; every build since 0.6.0-beta, owner passed it, Beta 6 walk 5)
             PlayerEntity.HostBotEdgeJump = settings.BotEdgeJump ?? true; // (PlayerAiEdgeJump.cs)
@@ -119,6 +123,7 @@ namespace MphRecomp.Campaign
             PlayerEntity.NetRagdollRest = false; // (a network match's host sets it: MatchNetDriver)
             PlayerEntity.HostNoLocalSeat = settings.ServedHost && !settings.IsClient; // (a served match host: docs/DEDICATED_SERVERS.md)
             int[]? teams = MatchSettings.IsTeamMode(settings.Mode) ? settings.TeamAssignment() : null;
+            CaptureTeams.Set(settings.Mode == GameMode.Capture ? teams : null); // (its bases' colours, before the room loads)
             settings.AssignRecolors(); // (the same hunter twice: palettes 0-3; every device and replay works it out the same)
             // the Trooper's Wall Cling + Scout Drone (Characters.cs, MphRead PlayerWallCling.cs / PlayerScoutDrone.cs; the
             // parked Shield Wall, PlayerShield.cs, only in its test): local matches and replays for now
@@ -151,15 +156,17 @@ namespace MphRecomp.Campaign
                 player.HostVanillaHoming = settings.VanillaHoming ?? true;
                 player.HostVanillaZoom = settings.VanillaZoom ?? true;
                 player.HostHoverWalk = Characters.IsDarkSamus(seat) && (settings.HoverWalk ?? true);
-                // her ball hop + Hyper Ball; null = on in a dev build, off in a public one (owner 2026-10-18: "I never wanted it
-                // public I'm not done with it": she has her bombs there, as in 0.2.1)
-                bool hyperBall = Characters.IsDarkSamus(seat) && (settings.HyperBall ?? !MphRecomp.Config.RecompSettings.PublicBuild);
+                // her Hyper Ball, in place of bombs (public builds too since 0.7.0), and the ball hop of old replays
+                bool hyperBall = Characters.IsDarkSamus(seat) && Characters.HyperBallOn(settings);
                 player.HostBallJump = hyperBall && settings.NoBallJump == false; // hop removed (owner 10-18); old replays keep it
                 player.HostHyperBall = hyperBall;
                 player.HostAltHop = false; // (the campaign's alt-form hop only: PlayerAltHop.cs)
                 player.HostHyperBallCorruption = hyperBall && (settings.HyperBallCorruption ?? true);
                 player.HostSoloUa = settings.Solo; // the dev solo run: full UA for her Hyper Ball (no pickups to grab first)
                 player.HostPirateBlasterKey = settings.PirateBlasterKey ?? true;
+                player.HostHyperBeamPool = settings.HyperBeamPool ?? true;
+                player.HostPlainMissiles = Characters.IsDarkSamus(seat) && (settings.DarkSamusPlainMissiles ?? true);
+                player.HostDarkSamusBody = Characters.IsDarkSamus(seat);
                 player.HostTeamHitsIgnored = settings.TeamHitsIgnored ?? true; // friendly fire off: no hit at all (old replays: vanilla's)
                 player.HostScoutDrone = abilities && Characters.HasScoutDrone(seat);
                 player.HostCrawl = abilities && Characters.CrawlFor(settings, seat); // Brawl Zero Suit's army crawl
@@ -187,6 +194,7 @@ namespace MphRecomp.Campaign
             // Echoes arenas' weapon crates join the room's entities as it loads (off in LAN matches and old replays)
             MphRecomp.Arenas.EchoesCrates.Enabled = MphRecomp.Arenas.EchoesCrates.For(settings);
             MphRecomp.Arenas.EchoesCrates.Blaster = (settings.CrateBlaster ?? true) && (settings.PirateBlaster ?? true);
+            MphRecomp.Arenas.EchoesCrates.Hyper = (settings.HyperBeamPool ?? true) && (settings.PirateBlaster ?? true) && Characters.HyperBeamOn(settings);
             MphRecomp.Arenas.EchoesBreakables.Enabled = MphRecomp.Arenas.EchoesBreakables.For(settings);
             MphRecomp.Arenas.EchoesBreakables.Mirror = settings.IsClient; // (a client follows the host's, Net/NetWorld.cs)
             // and Shooting Gallery's turret (old replays: off; a client follows the host's, Net/NetWorld.cs)

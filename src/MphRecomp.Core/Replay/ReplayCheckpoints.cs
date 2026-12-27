@@ -203,6 +203,11 @@ namespace MphRecomp.Replay
                 (typeof(TextureAnimationGroup), "FrameIndices"), (typeof(TextureAnimationGroup), "TextureIds"),
                 (typeof(TextureAnimationGroup), "PaletteIds"),
                 (typeof(MaterialAnimationGroup), "Colors"),
+                // (12-23) each animation group's lookup tables, made when a model first plays it: from the loaded files, and
+                // filled by whichever models this process has drawn
+                (typeof(NodeAnimationGroup), "_table"), (typeof(NodeAnimationGroup), "_maps"),
+                // and the raw meshes and materials a model was made from (Model.HostCopy)
+                (typeof(Model), "_rawMeshes"), (typeof(Model), "_rawMaterials"), (typeof(Model), "NodeKey"),
                 (typeof(MphRead.Hud.HudObjectInstance), "CharacterData"), (typeof(MphRead.Hud.HudObjectInstance), "PaletteData"),
                 (typeof(MphRead.Hud.HudObjectInstance), "Texture"),
                 (typeof(Scene), "_botImageBuffer"), (typeof(Scene), "_topImageBuffer"),
@@ -364,6 +369,9 @@ namespace MphRecomp.Replay
                 (typeof(MphRead.Entities.PlayerEntity), "HostScanVisorOpacity"), (typeof(MphRead.Entities.PlayerEntity), "HostHudSeat"),
                 (typeof(MphRead.Entities.PlayerEntity), "HostScoreboardHeld"), (typeof(MphRead.Entities.PlayerEntity), "HostNoViewer"),
                 (typeof(MphRead.Entities.PlayerEntity), "HostOutsideHead"), (typeof(MphRead.Entities.BeamProjectileEntity), "HostDrawFade"),
+                // (12-10) ZOOM STEP's faint-reticle cue (ZoomAim.Load): the prepare never loads it, so a seek to a prepared
+                // keyframe turned the cue off and the Imperialist reticle was solid all the time after a rewind
+                (typeof(MphRead.Entities.PlayerEntity), "HostZoomReadyIcon"),
                 // (11-11, hotfix 0.5.1) the host body's draw caches, filled by whatever this process drew (a headless prepare
                 // draws nothing): the fitted ice shell per body and the float pose's scratch, written before every read; draw
                 // only, never read by the sim

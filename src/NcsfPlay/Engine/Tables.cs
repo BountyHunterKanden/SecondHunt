@@ -189,6 +189,11 @@ internal static class SincTables
     internal const int Count = 65537;
     internal static readonly float[] Kernel = new float[Count];
     internal static readonly float[] Window = new float[Count];
+    // ncsf-change: the 16 weights Player.Sinc uses at each of the 8192 fractional positions when it isn't narrowing the
+    // kernel (a voice stepping one source sample or less per output sample: nearly all of them), next to each other, and
+    // their sums, added in Sinc's order
+    internal static readonly float[] Rows = new float[8192 * 16];
+    internal static readonly float[] RowSums = new float[8192];
 
     static SincTables()
     {
@@ -201,6 +206,18 @@ internal static class SincTables
             else
                 Kernel[i] = x == 0 ? 1f : MathF.Sin(x * MathF.PI) / (x * MathF.PI);
             Window[i] = (0.40897f + (0.5f * MathF.Cos(MathF.PI * y))) + (0.09103f * MathF.Cos((2f * MathF.PI) * y));
+        }
+        for (int shift = 0; shift < 8192; shift++)
+        {
+            float sum = 0f;
+            for (int j = 8; j >= -7; j--)
+            {
+                int at = Math.Abs(shift - j * 8192);
+                float k = Kernel[at] * Window[at];
+                Rows[shift * 16 + j + 7] = k;
+                sum += k;
+            }
+            RowSums[shift] = sum;
         }
     }
 }

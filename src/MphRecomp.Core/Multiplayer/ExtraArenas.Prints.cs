@@ -63,7 +63,7 @@ namespace MphRecomp.Multiplayer
             EchoesArena.Info? i;
             try
             {
-                i = JsonSerializer.Deserialize<EchoesArena.Info>(bytes);
+                i = JsonSerializer.Deserialize(bytes, MphRecomp.Config.StartJson.Default.ArenaInfo);
             }
             catch (JsonException)
             {
@@ -108,14 +108,30 @@ namespace MphRecomp.Multiplayer
                 st.CopyTo(bytes);
                 try
                 {
-                    PickupPlacement.FileData? data = JsonSerializer.Deserialize<PickupPlacement.FileData>(bytes.ToArray());
-                    if (data != null) placed[data.RoomId] = ReplayFile.Crc32(bytes.ToArray());
+                    PickupPlacement.FileData? data = JsonSerializer.Deserialize(bytes.ToArray(), MphRecomp.Config.StartJson.Default.Placement);
+                    if (data != null) placed[data.RoomId] = PlacementCrc(bytes.ToArray());
                 }
                 catch (JsonException)
                 {
                 }
             }
             return s_placed = placed;
+        }
+
+        // A placement file's number: its bytes without carriage returns. Git for Windows checks a tree out with CRLF, and the
+        // live match host built from such a checkout (2026-12-09..12-15) had other numbers than every public app for all 28
+        // arenas with a placement file, so its lobbies refused everyone there ("another copy than yours"). The release builds'
+        // files have no carriage returns, so their numbers are the same as before.
+        public static uint PlacementCrc(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.IndexOf((byte)'\r') < 0) return ReplayFile.Crc32(bytes);
+            byte[] kept = new byte[bytes.Length];
+            int n = 0;
+            foreach (byte v in bytes)
+            {
+                if (v != (byte)'\r') kept[n++] = v;
+            }
+            return ReplayFile.Crc32(kept.AsSpan(0, n));
         }
 
         // the JOIN's field after the extra arenas: every arena this device has, by room id, with its number

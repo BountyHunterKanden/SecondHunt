@@ -37,6 +37,23 @@ namespace MphRecomp.Campaign
         public Matrix4[] InvBind = Array.Empty<Matrix4>();
         // floats per bone per key: 7 = quat + translation (MPHGUN1), 10 = + scale xyz (MPHGUN2)
         public int KeyStride = 7;
+        // Retro's own V over textures stored upside down (GunWriter's guns, MPHGUN1): the draw samples (u, 1 - v), as
+        // CampaignRetroBody.FlipV does for the bodies. Beyond's guns (MPHGUN2) are written turned already (Gun4Builder)
+        public bool RetroV;
+
+        // every material's vertices back to back as the gun's draw uploads them, V turned where RetroV says so
+        public float[] DrawVertices()
+        {
+            var all = new float[Materials.Sum(m => m.Vertices.Length)];
+            int at = 0;
+            foreach (Material m in Materials)
+            {
+                Array.Copy(m.Vertices, 0, all, at, m.Vertices.Length);
+                at += m.Vertices.Length;
+            }
+            if (RetroV) for (int i = 7; i < all.Length; i += FloatsPerVertex) all[i] = 1 - all[i];
+            return all;
+        }
         // gun.cfg "root <16 floats>": model space -> the Prime-1-shaped gun space the placement expects (row vectors);
         // "muzzle x y z": where the muzzle sits at rest in that space, for guns with no LBEAM bone
         public Matrix4 Root = Matrix4.Identity;
@@ -63,11 +80,87 @@ namespace MphRecomp.Campaign
             return GlowUnit >= 0 && hasGlowLayer ? 2 : 0;
         }
 
+        // What the game itself does with this gun, read from the user's disc at import (GunImporter's extra gun.cfg lines
+        // and motion.bin): which clip each gun action plays, the arm-motion rig the gun hangs on, the blend between clips
+        // and the gun's place in front of the camera. Null for a gun imported before 2026-12-24 (or from a game whose
+        // rules aren't imported yet): GunViewmodel then keeps its older MPH-state mapping. PrimeGunDriver runs these.
+        public sealed class PrimeRules
+        {
+            public string Game = "";
+            public readonly Dictionary<string, string[]> Clips = new();   // action -> its clip(s) in Anims, played in order
+            public string[] Wander = Array.Empty<string>();             // arm-motion clips (in Motion.Anims)
+            public string Idle = "", Base = "";
+            public readonly List<(string Rig, int Type, int Set, string Clip, bool Loop)> Fidgets = new();
+            public string GunFidgetEnd = "";                             // the gun's way back from a fidget broken off
+            // a change that has clips of its own: from -> these in order -> to
+            public readonly Dictionary<(string Rig, string From, string To), string[]> Via = new();
+            public readonly Dictionary<string, (int Kind, float Seconds)> Blend = new();   // rig -> its default change
+            public readonly Dictionary<(string Rig, string From, string To), (int Kind, float Seconds)> BlendPairs = new();
+            public readonly Dictionary<(string Rig, string To), (int Kind, float Seconds)> BlendTo = new();
+            // Retro units and axes (X right, Y forward, Z up), as the disc's tweaks give them
+            public Vector3 GunPos;
+            public float HolsterTime, NotFiringTime, HolsterAngle, Extend, Fov;
+            public bool HasPlacement, HasFov;
+            public HdGun? Motion;
+            // Samus's left arm for the fidgets that show it (arm.bin / arm.cfg, Import LeftArmImporter; PrimeLeftArm plays
+            // it) and its way back from one broken off. Null for a gun imported before it was: those fidgets are passed over
+            public HdGun? LeftArm;
+            public string ArmFidgetEnd = "";
+
+            public static readonly string[] Actions =
+            {
+                "base", "shoot", "chargeUp", "chargeLoop", "chargeShoot", "fromMissile", "toMissile", "missileShoot", "missileReload",
+            };
+            // Echoes' gun also has: the first missile out of a closed gun, and the way back up from the lowered gun
+            public static readonly string[] EchoesActions = { "missileFirstShoot", "fromHolster" };
+            // Corruption's gun: the lowering and the way back up are actions of their own
+            public static readonly string[] CorruptionActions = { "missileFirstShoot", "fromHolster", "toHolster" };
+
+            // the blend from one clip of a rig to another: seconds, 0 for a cut
+            public float BlendTime(string rig, string from, string to) => BlendTime(rig, from, to, out _);
+
+            // held: the clip being left stands still during the blend (Ancs.HeldBlend), else both keep playing
+            public float BlendTime(string rig, string from, string to, out bool held)
+            {
+                held = false;
+                // the game's order: the listed pair, else the clip's own way in, else the rig's default
+                if (!BlendPairs.TryGetValue((rig, from, to), out (int Kind, float Seconds) b) && !BlendTo.TryGetValue((rig, to), out b)
+                    && !Blend.TryGetValue(rig, out b)) return 0;
+                held = b.Kind == (int)Import.Retro.Ancs.HeldBlend;
+                return held || b.Kind is 1 or 2 ? MathF.Max(b.Seconds, 0) : 0;
+            }
+        }
+
+        public PrimeRules? Prime;
+
         public const int FloatsPerVertex = 19;
 
         public int BoneIndex(string name) => Array.IndexOf(Names, name);
 
-        public static HdGun Load(string path)
+        // how wide the barrel's end is (half of it, in the model's own units): the furthest any of its points within 0.05 of
+        // the muzzle, or past it, stands from the barrel's middle line; 0 with no muzzle bone
+        float _muzzleRadius = -1;
+        public float MuzzleRadius
+        {
+            get
+            {
+                if (_muzzleRadius >= 0) return _muzzleRadius;
+                int muzzle = BoneIndex("LBEAM");
+                float far = 0;
+                if (muzzle >= 0)
+                {
+                    Vector3 at = Bind[muzzle];
+                    foreach (Material m in Materials)
+                        for (int i = 0; i + 2 < m.Vertices.Length; i += FloatsPerVertex)
+                            if (m.Vertices[i + 2] > at.Z - 0.05f) far = MathF.Max(far, new Vector2(m.Vertices[i] - at.X, m.Vertices[i + 1] - at.Y).Length);
+                }
+                return _muzzleRadius = far;
+            }
+        }
+
+        public static HdGun Load(string path) => Load(path, cfg: true);
+
+        static HdGun Load(string path, bool cfg)
         {
             using var r = new BinaryReader(File.OpenRead(path));
             string magic = Encoding.ASCII.GetString(r.ReadBytes(8));
@@ -76,7 +169,7 @@ namespace MphRecomp.Campaign
                 throw new InvalidDataException($"{path}: not a gun.bin");
             }
             bool v2 = magic == "MPHGUN2\0";
-            var g = new HdGun { KeyStride = v2 ? 10 : 7 };
+            var g = new HdGun { KeyStride = v2 ? 10 : 7, RetroV = !v2 };
             string Str() => Encoding.Latin1.GetString(r.ReadBytes(r.ReadByte()));
             g.BoneCount = r.ReadInt32();
             g.Parent = new int[g.BoneCount]; g.Bind = new Vector3[g.BoneCount]; g.Names = new string[g.BoneCount];
@@ -135,12 +228,46 @@ namespace MphRecomp.Campaign
             }
             for (int b = 0; b < g.BoneCount; b++) Visit(b);
             g.Order = order.ToArray();
-            string cfg = Path.Combine(Path.GetDirectoryName(path) ?? "", "gun.cfg");
-            if (File.Exists(cfg))
+            string cfgPath = Path.Combine(Path.GetDirectoryName(path) ?? "", "gun.cfg");
+            if (cfg && File.Exists(cfgPath))
             {
-                foreach (string line in File.ReadAllLines(cfg))
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                var rules = new PrimeRules();
+                string armCfg = Path.Combine(Path.GetDirectoryName(path) ?? "", "arm.cfg"), armPath = Path.ChangeExtension(armCfg, ".bin");
+                bool arm = File.Exists(armCfg) && File.Exists(armPath);
+                foreach (string line in arm ? File.ReadAllLines(cfgPath).Concat(File.ReadAllLines(armCfg)) : File.ReadAllLines(cfgPath))
                 {
                     string[] t = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                    if (t.Length >= 2 && t[0] == "game") rules.Game = t[1];
+                    else if (t.Length >= 3 && t[0] == "clip") rules.Clips[t[1]] = t[2..];
+                    else if (t.Length >= 3 && t[0] == "motion" && t[1] == "wander") rules.Wander = t[2..];
+                    else if (t.Length >= 3 && t[0] == "motion" && t[1] == "idle") rules.Idle = t[2];
+                    else if (t.Length >= 3 && t[0] == "motion" && t[1] == "base") rules.Base = t[2];
+                    else if (t.Length >= 5 && t[0] == "fidget") rules.Fidgets.Add((t[1], Int32.Parse(t[2], inv), Int32.Parse(t[3], inv), t[4], t.Length >= 6 && t[5] == "loop"));
+                    else if (t.Length >= 3 && t[0] == "fidgetend" && t[1] == "gun") rules.GunFidgetEnd = t[2];
+                    else if (t.Length >= 3 && t[0] == "fidgetend" && t[1] == "arm") rules.ArmFidgetEnd = t[2];
+                    else if (t.Length >= 7 && t[0] == "blend")
+                    {
+                        rules.BlendPairs[(t[1], t[2], t[3])] = (Int32.Parse(t[4], inv), Single.Parse(t[5], inv));
+                        rules.Via[(t[1], t[2], t[3])] = t[6..];
+                    }
+                    else if (t.Length == 4 && t[0] == "blend") rules.Blend[t[1]] = (Int32.Parse(t[2], inv), Single.Parse(t[3], inv));
+                    else if (t.Length == 5 && t[0] == "blendto") rules.BlendTo[(t[1], t[2])] = (Int32.Parse(t[3], inv), Single.Parse(t[4], inv));
+                    else if (t.Length == 6 && t[0] == "blend") rules.BlendPairs[(t[1], t[2], t[3])] = (Int32.Parse(t[4], inv), Single.Parse(t[5], inv));
+                    else if (t.Length >= 4 && t[0] == "gunpos")
+                    {
+                        rules.GunPos = new Vector3(Single.Parse(t[1], inv), Single.Parse(t[2], inv), Single.Parse(t[3], inv));
+                        rules.HasPlacement = true;
+                    }
+                    else if (t.Length >= 4 && t[0] == "holster")
+                    {
+                        rules.HolsterTime = Single.Parse(t[1], inv); rules.NotFiringTime = Single.Parse(t[2], inv); rules.HolsterAngle = Single.Parse(t[3], inv);
+                    }
+                    else if (t.Length >= 2 && t[0] == "extend") rules.Extend = Single.Parse(t[1], inv);
+                    else if (t.Length >= 2 && t[0] == "fov")
+                    {
+                        rules.Fov = Single.Parse(t[1], inv); rules.HasFov = true;
+                    }
                     if (t.Length >= 2 && t[0] == "lights")
                     {
                         g.LightMaterials = t[1..].Select(x => Int32.Parse(x)).ToArray();
@@ -168,12 +295,70 @@ namespace MphRecomp.Campaign
                         g.Muzzle = new Vector3(F(t[1]), F(t[2]), F(t[3]));
                     }
                 }
+                // the game's rules count only when all of them came through: every action's clip, the arm-motion rig with
+                // its clips, the placement and the field of view
+                string motionPath = Path.Combine(Path.GetDirectoryName(path) ?? "", "motion.bin");
+                if (rules.Game.Length > 0 && rules.HasPlacement && rules.HasFov && File.Exists(motionPath)
+                    && PrimeRules.Actions.All(a => rules.Clips.TryGetValue(a, out string[]? c) && c.All(g.Anims.ContainsKey))
+                    && (rules.Game != "mp2" || PrimeRules.EchoesActions.All(a => rules.Clips.TryGetValue(a, out string[]? c) && c.All(g.Anims.ContainsKey)))
+                    && (rules.Game != "mp3" || PrimeRules.CorruptionActions.All(a => rules.Clips.TryGetValue(a, out string[]? c) && c.All(g.Anims.ContainsKey))))
+                {
+                    HdGun motion = Load(motionPath, cfg: false);
+                    if (rules.Game == "mp2") motion.SmoothSteps(EchoesStep);
+                    if (motion.BoneIndex("GBSE_SDK") >= 0 && motion.Anims.ContainsKey(rules.Idle) && motion.Anims.ContainsKey(rules.Base)
+                        && (rules.Game == "mp3" ? rules.Blend.ContainsKey("gun") : rules.Wander.Length > 0) && rules.Wander.All(motion.Anims.ContainsKey))
+                    {
+                        rules.Motion = motion;
+                        g.Prime = rules;
+                        if (arm)
+                        {
+                            HdGun left = Load(armPath, cfg: false);
+                            if (rules.Game == "mp2") left.SmoothSteps(EchoesStep);
+                            if (left.Anims.ContainsKey(rules.ArmFidgetEnd)
+                                && rules.Fidgets.All(f => f.Rig != "arm" || left.Anims.ContainsKey(f.Clip))) rules.LeftArm = left;
+                        }
+                    }
+                }
             }
             return g;
         }
 
         // the local (rotation, translation) of a bone at time t, interpolated between keys
         public void Sample(Anim a, float t, int bone, out Quaternion rot, out Vector3 trans) => Sample(a, t, bone, out rot, out trans, out _);
+
+        // Echoes' disc keeps the arm's positions in whole steps of 0.001, so a slow sway stands still and then hops: a few
+        // pixels at our resolution. Each position is eased toward its neighbours by at most half a step, so it stays one the
+        // disc's number stands for; turns, clip ends and clips stored any finer are left as they are. (The easing is ours.)
+        public const float EchoesStep = 0.001f;
+        public void SmoothSteps(float step)
+        {
+            int row = BoneCount * KeyStride;
+            foreach (Anim a in Anims.Values)
+            {
+                for (int c = 0; c < row; c++)
+                {
+                    if (c % KeyStride is < 4 or > 6 || a.Keys < 3) continue;
+                    var disc = new float[a.Keys];
+                    bool moves = false, whole = true;
+                    for (int k = 0; k < a.Keys; k++)
+                    {
+                        disc[k] = a.Frames[k * row + c];
+                        float d = k > 0 ? MathF.Abs(disc[k] - disc[k - 1]) / step : 0;
+                        moves |= d > 0.5f;
+                        whole &= MathF.Abs(d - MathF.Round(d)) < 0.02f;
+                    }
+                    if (!moves || !whole) continue;
+                    var eased = (float[])disc.Clone();
+                    // each pass spreads a hop a little further along its run (runs here are up to a second or so)
+                    for (int pass = 0; pass < 400; pass++)
+                    {
+                        for (int k = 1; k < a.Keys - 1; k++)
+                            eased[k] = Math.Clamp((eased[k - 1] + eased[k + 1]) / 2, disc[k] - step / 2, disc[k] + step / 2);
+                    }
+                    for (int k = 0; k < a.Keys; k++) a.Frames[k * row + c] = eased[k];
+                }
+            }
+        }
 
         // ... and its scale (1 for MPHGUN1)
         public void Sample(Anim a, float t, int bone, out Quaternion rot, out Vector3 trans, out Vector3 scale)
@@ -216,6 +401,10 @@ namespace MphRecomp.Campaign
         readonly float _shootPeak;
         int _sinceContinuous = 99;
         public string Playing { get; private set; } = "";
+
+        // the game's own rules for this gun (HdGun.PrimeRules), when its import carries them: it poses the gun and places
+        // it in front of the camera in place of Update's MPH-state mapping and ModelMatrix's MPH placement
+        public readonly PrimeGunDriver? Driver;
 
         public GunViewmodel(HdGun gun, string beam = "power")
         {
@@ -271,6 +460,8 @@ namespace MphRecomp.Campaign
             }
             MuzzleBone = gun.BoneIndex("LBEAM");
             ChargeBone = gun.BoneIndex("LCHRG");
+            // last: the driver poses the gun through this viewmodel
+            if (gun.Prime != null) Driver = new PrimeGunDriver(this, gun.Prime);
         }
 
         public int HatchBoneCount { get { int n = 0; foreach (bool h in _hatchBones) if (h) n++; return n; } }
@@ -278,6 +469,11 @@ namespace MphRecomp.Campaign
         // advance with MPH's gun state (read after the simulation step)
         public void Update(PlayerEntity player, float dt)
         {
+            if (Driver != null)
+            {
+                Driver.Update(player, dt);
+                return;
+            }
             GunAnimation state = player.GunAnimation;
             int frame = player.GunAnimFrame, count = player.GunAnimFrameCount;
             float ratio = count > 1 ? Math.Clamp(frame / (float)(count - 1), 0, 1) : 0;
@@ -385,6 +581,42 @@ namespace MphRecomp.Campaign
             }
         }
 
+        // PrimeGunDriver: `count` clips at their times, bottom first, each blended over the ones below by its weight (the
+        // first one's is not used); hatch as Pose's
+        internal void PoseLayers(int count, HdGun.Anim[] clips, float[] times, float[] weights, bool hatchOpen, string playing)
+        {
+            Playing = playing;
+            HdGun g = Gun;
+            foreach (int bone in g.Order)
+            {
+                Quaternion r; Vector3 p, s;
+                if (hatchOpen && _hatchBones[bone]) g.Sample(_missOpen, _missOpen.Duration, bone, out r, out p, out s);
+                else
+                {
+                    g.Sample(clips[0], times[0], bone, out r, out p, out s);
+                    for (int i = 1; i < count; i++)
+                    {
+                        g.Sample(clips[i], times[i], bone, out Quaternion r1, out Vector3 p1, out Vector3 s1);
+                        float w = weights[i];
+                        r = Quaternion.Slerp(r, r1, w); p = Vector3.Lerp(p, p1, w); s = Vector3.Lerp(s, s1, w);
+                    }
+                }
+                Matrix4 local = Matrix4.CreateFromQuaternion(r) * Matrix4.CreateTranslation(p);
+                if (s != Vector3.One)
+                {
+                    local = Matrix4.CreateScale(s) * local;
+                }
+                World[bone] = g.Parent[bone] >= 0 ? local * World[g.Parent[bone]] : local;
+            }
+        }
+
+        // the shot clip's furthest pose (a continuous beam holds there)
+        internal float ShootPeak(HdGun.Anim shoot)
+        {
+            if (shoot == _shoot) return _shootPeak;
+            return shoot.Duration * 0.5f;
+        }
+
         // one animation alone at time t, not driven by MPH's gun state (Tools -guntest clips)
         public void PoseClip(string anim, float t) => Pose(Gun.Anims[anim], t);
 
@@ -392,13 +624,15 @@ namespace MphRecomp.Campaign
         public Vector3 BonePosition(int bone) => bone >= 0 ? World[bone].ExtractTranslation() : Vector3.Zero;
 
         // skin matrices for one material's palette, row-vector (OpenTK) layout, 16 floats each -- uploaded untransposed
-        public void FillPalette(int material, float[] dst)
+        public void FillPalette(int material, float[] dst) => FillPalette(Gun, World, material, dst);
+
+        internal static void FillPalette(HdGun gun, Matrix4[] world, int material, float[] dst)
         {
-            int[] pal = Gun.Materials[material].Palette;
+            int[] pal = gun.Materials[material].Palette;
             for (int k = 0; k < pal.Length; k++)
             {
                 int b = pal[k];
-                Matrix4 m = Gun.InvBind[b] * World[b];
+                Matrix4 m = gun.InvBind[b] * world[b];
                 int o = k * 16;
                 dst[o] = m.M11; dst[o + 1] = m.M12; dst[o + 2] = m.M13; dst[o + 3] = m.M14;
                 dst[o + 4] = m.M21; dst[o + 5] = m.M22; dst[o + 6] = m.M23; dst[o + 7] = m.M24;

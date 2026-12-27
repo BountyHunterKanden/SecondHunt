@@ -42,6 +42,11 @@ namespace MphRead.Entities
         // (or wall jump) or since he left the ground, so a jump press held a moment too long doesn't stick him to a wall he
         // brushes on the way up. Held against the wall after the wait, he clings as soon as it's up
         public bool HostWallClingHold { get; set; }
+        // an entity whose collision he can't cling to: the placer's invisible walls (owner 2026-12-25 "block the cling ... placed
+        // invisible walls right not just any wall"; MatchSettings.PlacedWallNoCling, set by MatchStart); null: every wall clings
+        public static Func<EntityBase, bool>? HostNoClingEntity { get; set; }
+        private static bool WallClingRefused(in CollisionResult result) =>
+            HostNoClingEntity != null && result.EntityCollision?.Entity is EntityBase e && HostNoClingEntity(e);
         public const int WallClingHoldDelay = 18; // frames (60 Hz): 0.3 s
 
         public const int WallClingTime = 150; // frames (60 Hz): 2.5 s
@@ -281,6 +286,7 @@ namespace MphRead.Entities
                 Vector3 from = Position.AddY(y);
                 var result = new CollisionResult();
                 if (!CollisionDetection.CheckBetweenPoints(from, from - n * reach, TestFlags.Players, _scene, ref result)
+                    || WallClingRefused(result)
                     || result.Plane.Y < WallClingMinNormalY || result.Plane.Y > WallClingMaxNormalY
                     || result.Plane.X * n.X + result.Plane.Z * n.Z < 0.95f)
                 {

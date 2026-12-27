@@ -37,9 +37,11 @@ namespace MphRecomp.Frontend
         }
 
         // head: the head picture's RGBA (CharacterPictures.HeadW x HeadH, any size works)
-        public static Scene.HostHudSprite Compose(Hunter hunter, byte[] head, int headW, int headH)
+        // (every hunter's frame is the same picture; Samus's is read, as only hers and Weavel's keep it in index 1 alone:
+        // Noxus's and Sylux's came out black, Trace's with specks, 12-25)
+        public static Scene.HostHudSprite Compose(byte[] head, int headW, int headH)
         {
-            HudObject obj = HudInfo.GetHudObject(HudElements.Hunters[(int)hunter]);
+            HudObject obj = HudInfo.GetHudObject(HudElements.Hunters[0]);
             int w = obj.Width, h = obj.Height;
             byte[] idx = Linear(obj.CharacterData, w, h);
             // the inside's bounds (the face square is fitted to them)

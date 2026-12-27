@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Service | Second Hunt online play (Android and Windows app; server `play.secondhuntonline.com`) |
+| Service | Second Hunt online play (Android, Windows and Linux app; server `play.secondhuntonline.com`) |
 | Provider / named person responsible | BountyHunterKanden, sole developer and moderator |
 | Contact | secondhuntgame@gmail.com |
 | Assessment date | 2026-10-09 |

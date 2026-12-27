@@ -36,8 +36,9 @@ namespace MphRecomp.Campaign
             var load = System.Threading.Tasks.Task.Factory.StartNew(() =>
             {
                 _workerWaitMs = System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalMilliseconds;
+                BackdropStep($"{arena}: started");
                 var (music, roomMusic) = (MusicPlayer.Host, MphRead.Music.RoomHost);
-                MusicPlayer.Host = null;
+                MusicPlayer.Host = SilentMusicHost.Instance; // (silent: no host isn't silence, SilentMusicHost.cs)
                 MphRead.Music.RoomHost = null;
                 try { return StartMenuBackdrop(arena, viewWidth, viewHeight, hudHunter); }
                 finally
@@ -60,7 +61,7 @@ namespace MphRecomp.Campaign
             var load = System.Threading.Tasks.Task.Factory.StartNew(() =>
             {
                 var (music, roomMusic) = (MusicPlayer.Host, MphRead.Music.RoomHost);
-                MusicPlayer.Host = null;
+                MusicPlayer.Host = SilentMusicHost.Instance; // (silent: no host isn't silence, SilentMusicHost.cs)
                 MphRead.Music.RoomHost = null;
                 try { return StartHudView(hunter, viewWidth, viewHeight, mode); }
                 finally
@@ -80,7 +81,19 @@ namespace MphRecomp.Campaign
         {
             var load = _menuBackdropLoad;
             if (load == null) return;
-            try { load.Wait(); }
+            // (waits as long as it takes; every 2 s it says which step the worker is on: the public 0.6.2 quit from the
+            // campaign that left the menus black, Odin 2026-12-12, gave no clue where its build stopped)
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                while (!load.Wait(2000))
+                {
+                    double stepS = System.Diagnostics.Stopwatch.GetElapsedTime(System.Threading.Interlocked.Read(ref _backdropStepAt)).TotalSeconds;
+                    Console.WriteLine($"menu backdrop: still waiting for its build after {waited.Elapsed.TotalSeconds:0} s; its worker is at \"{_backdropStep}\" for {stepS:0.0} s"
+                        + $" (music: Loading {MusicPlayer.Loading}, StopLoading {MusicPlayer.StopLoading}, Host {MusicPlayer.Host?.GetType().Name ?? "none"}, RoomHost {MphRead.Music.RoomHost?.GetType().Name ?? "none"})"
+                        + (waited.Elapsed.TotalSeconds < 3 && MusicPlayer.HostLoadingTrace is string trace ? $"; Loading last {trace}" : ""));
+                }
+            }
             catch (AggregateException) { } // (its owner sees the failure)
             if (_menuBackdropLoad == load) _menuBackdropLoad = null;
         }
@@ -89,18 +102,31 @@ namespace MphRecomp.Campaign
 
         static double _workerWaitMs; // BeginMenuBackdrop: how long its worker took to start (LoadTimes)
 
+        // the step the backdrop's worker is on (WaitMenuBackdrop says it while it waits)
+        static volatile string _backdropStep = "not started";
+        static long _backdropStepAt = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        static void BackdropStep(string what)
+        {
+            _backdropStep = what;
+            System.Threading.Interlocked.Exchange(ref _backdropStepAt, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
+
         // hudHunter: the main-menu CUSTOMIZE HUD's view (owner 2026-11-23; the App's MenuHudPreview.cs): that hunter alone
         // in the arena, standing at a spawn with no input, its HUD drawn, so the HUD editor has a real HUD to edit from the
         // menus. Not a match: no bots, no rules, no replay, nothing saved but the HUD's own settings
         public static CampaignHost StartMenuBackdrop(string arena, int viewWidth, int viewHeight, Hunter? hudHunter = null)
         {
             var setup = System.Diagnostics.Stopwatch.StartNew();
+            BackdropStep($"{arena}: setup");
             PlayerEntity.HostFirstHunt = false;
             PlayerEntity.HostNoLocalSeat = false;
             PlayerEntity.HostHoldMainSpawn = false;
             Scene.Headless = true;
             Scene.CollectDrawItems = true;
+            BackdropStep($"{arena}: setup, Music.Init");
             MphRead.Music.Init(); // the room's music setup needs the tables (Start); nothing plays: no host is set
+            BackdropStep($"{arena}: setup, after Music.Init");
             Menu.SaveSlot = 0;
             PlayerEntity.MaxPlayers = PlayerEntity.VanillaMaxPlayers; // (a match may have set 8: P8)
             // a match's arena extras stay out of the picture: no crates, breakables, turret, Echoes moves, UA or placed pickups
@@ -115,8 +141,11 @@ namespace MphRecomp.Campaign
             MphRecomp.Arenas.PlacedPickups.CratesEnabled = false;
             MphRecomp.Arenas.PlacedPickups.BaseEnabled = false;
             long beforeScene = setup.ElapsedMilliseconds;
+            BackdropStep($"{arena}: new scene");
             var scene = new Scene(new Vector2i(viewWidth, viewHeight), null!, null!, _ => { }, () => { });
             var host = new CampaignHost(scene) { IsMenuBackdrop = true, IsHudPreview = hudHunter != null };
+            MphRecomp.Holiday.HolidayBells.MenuScene(scene); // no sleigh bells in the menus (owner 2026-12-10)
+            BackdropStep($"{arena}: room (AddRoom)");
             long madeScene = setup.ElapsedMilliseconds;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             if (hudHunter is Hunter hunter)
@@ -136,12 +165,20 @@ namespace MphRecomp.Campaign
                 finally { SceneSetup.HostNoHunterResources = false; }
             }
             long room = sw.ElapsedMilliseconds;
+            BackdropStep($"{arena}: scene (OnLoad)");
             scene.OnLoad();
+            // no match clock: the room loads as a Battle, whose clock (GameState.Setup: 7:00, or the last match's time
+            // limit) ran out behind the menus and ended the "match", so the room stopped stepping (map frozen, holiday
+            // bells off) while it kept drawing (owner 2026-12-10: "the sligh bells were playing but then stopped and the
+            // menu map froze"). A real match's GameState.Setup sets its own clock again
+            GameState.MatchTime = -1;
             long loaded = sw.ElapsedMilliseconds;
+            BackdropStep($"{arena}: holiday snow (Prepare)");
             // holiday mode's sky map and ground snow here on the worker, not in the menus' first frame (HolidaySnow.Prepare)
             MphRecomp.Holiday.HolidaySnow.Prepare(scene);
             // its snow cover's vertices decoded on another worker meanwhile: the menus' first draw only uploads them
             MphRecomp.Holiday.HolidayGround.DecodeCoverAhead(scene);
+            BackdropStep($"{arena}: done");
             double wait = _workerWaitMs;
             _workerWaitMs = 0;
             LoadTimes = $"start {wait:0} ms, setup {beforeScene} ms, new scene {madeScene - beforeScene} ms, room {room} ms, scene {loaded - room} ms, holiday snow {sw.ElapsedMilliseconds - loaded} ms";
@@ -169,6 +206,7 @@ namespace MphRecomp.Campaign
             PlayerEntity.MaxPlayers = PlayerEntity.VanillaMaxPlayers;
             var scene = new Scene(new Vector2i(viewWidth, viewHeight), null!, null!, _ => { }, () => { });
             var host = new CampaignHost(scene) { IsMenuBackdrop = true, IsHudPreview = true };
+            MphRecomp.Holiday.HolidayBells.MenuScene(scene); // no sleigh bells in the menus (owner 2026-12-10)
             PlayerEntity.MainPlayerIndex = 0;
             PlayerEntity.NetClient = false;
             System.Array.Clear(GameState.HiddenNames);

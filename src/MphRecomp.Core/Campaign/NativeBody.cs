@@ -38,7 +38,9 @@ namespace MphRecomp.Campaign
         // in the gun-adjust pause (TrooperSizeToggle.cs).
         public static float TrooperSize = 1.3f;
         readonly bool _pirate;
-        public float Size => _pirate ? TrooperSize : 1;
+        public float Size => _pirate ? TrooperSize : FitSize;
+        // draw only, as TrooperSize: Dark Samus's own bodies at the height all her looks share (DarkSamusBody.Fit, owner 2026-12-24)
+        public float FitSize = 1;
         public float DrawScale => Scale * Size;
 
         NativeBody(string dir, HdGun data, float height, float feet, string game)
@@ -55,6 +57,9 @@ namespace MphRecomp.Campaign
             _trans = new Vector3[data.BoneCount];
             for (int i = 0; i < World.Length; i++) World[i] = Matrix4.CreateTranslation(data.Bind[i]);
         }
+
+        // a body made here, not read from a body.bin (HdTrophyPose)
+        internal static NativeBody Of(string dir, HdGun data, float height, float feet, string game) => new(dir, data, height, feet, game);
 
         public static string BinPath(string dir) => Path.Combine(dir, "body.bin");
 
@@ -142,7 +147,8 @@ namespace MphRecomp.Campaign
         {
             HdGun g = Data;
             World[bone] = world;
-            var moved = new bool[g.BoneCount];
+            Span<bool> moved = g.BoneCount <= 512 ? stackalloc bool[g.BoneCount] : new bool[g.BoneCount]; // (several a frame)
+            moved.Clear();
             moved[bone] = true;
             foreach (int i in g.Order)
             {
@@ -326,9 +332,13 @@ namespace MphRecomp.Campaign
         float _wallTwist;
         HdGun.Anim? _tcur, _tprev;
         float _tt, _tprevT, _tfade, _tw;
-        bool _tloop;
+        bool _tloop, _tstill;       // _tstill: held on its first frame (BodyClips.TorsoStill)
         PlayerAnimation _tstate = PlayerAnimation.None;
         int _tframe;
+        float _tsince;              // how long the state has run (BodyClips.TorsoEnd)
+        float _trate = 1;           // the torso clip's speed, and how long it fades in (BodyClips.ShotKicks)
+        float _tfadeTime = FadeTime;
+        int _tburst;                // the Pirate Blaster's bolts of this burst so far
         public const float FadeTime = 0.12f;
         // BodyClips.Lean: its 4 clips (forward, back, left, right) + the idle clip, the move direction smoothed (x = right,
         // y = forward), their weights, whether the legs' clip (and the one it fades from) is that blend, the pose mix's scratch
@@ -428,7 +438,7 @@ namespace MphRecomp.Campaign
             else
             {
                 AnimationInfo info = p.BipedModel2.AnimInfo;
-                StepTorso((PlayerAnimation)info.Index[0], info.Frame[0], dt);
+                StepTorso((PlayerAnimation)info.Index[0], info.Frame[0], dt, who: p);
             }
         }
 
@@ -476,7 +486,8 @@ namespace MphRecomp.Campaign
         // between them, and a reversal passes through the idle pose (the smoothed direction is short there)
         BodyClips.Choice Lean(PlayerEntity p, BodyClips.Choice c, Vector2 move, float speed, float dt)
         {
-            int k = Array.FindIndex(_lean!, a => a.Name == c.Clip);
+            int k = -1; // (a loop: a lambda here made garbage every step)
+            for (int i = 0; i < _lean!.Length && k < 0; i++) if (_lean[i].Name == c.Clip) k = i;
             if (k < 0) return c;
             Vector2 want = k switch { 0 => Vector2.UnitY, 1 => -Vector2.UnitY, 2 => -Vector2.UnitX, _ => Vector2.UnitX };
             if (speed > 0.05f)
@@ -511,8 +522,11 @@ namespace MphRecomp.Campaign
 
         // the torso layer's step: biped2's state + frame (a lower frame in the same state = MphRead restarted it: the next
         // shot or hit); cut: off at once
-        void StepTorso(PlayerAnimation state, int frame, float dt, bool cut = false)
+        void StepTorso(PlayerAnimation state, int frame, float dt, bool cut = false, PlayerEntity? who = null)
         {
+            int burst = who?.HostBurstShots ?? 0;
+            bool bolt = burst > _tburst; // (bolts 2 and 3 of a burst don't restart MphRead's Shoot)
+            _tburst = burst;
             HdGun.Anim? clip = null;
             bool loop = false;
             if (_torsoRoot >= 0 && !cut && _map.TorsoFor(state, out (string Clip, bool Loop) e))
@@ -520,25 +534,40 @@ namespace MphRecomp.Campaign
                 clip = _body.Clip(e.Clip);
                 loop = e.Loop;
             }
-            if (clip == null)
+            _tsince = state == _tstate && frame >= _tframe ? _tsince + dt : 0;
+            bool done = clip != null && _map.TorsoEnd.TryGetValue(state, out float end) && _tsince >= end;
+            if (clip == null || done)
             {
-                _tstate = PlayerAnimation.None;
+                _tstate = done ? state : PlayerAnimation.None; // (kept: the same shot doesn't start again)
+                _tframe = frame;
                 _tw = cut ? 0 : Math.Max(0, _tw - dt / FadeTime);
                 if (_tw <= 0) _tcur = _tprev = null;
                 else AdvanceTorso(dt);
                 return;
             }
-            bool restart = state == _tstate && frame < _tframe && !loop;
+            bool kicks = _map.ShotKicks && state is PlayerAnimation.Shoot or PlayerAnimation.ChargeShoot && !loop;
+            bool restart = state == _tstate && frame < _tframe && !loop || kicks && (bolt || state != _tstate);
             if (clip != _tcur || restart || _tw <= 0)
             {
                 // a new torso clip: cross-faded from the one still showing, if any
                 _tprev = _tw > 0 ? _tcur : null;
                 _tprevT = _tt;
-                _tfade = _tprev == null ? 1 : 0;
+                _tfadeTime = FadeTime;
+                _trate = 1;
+                if (kicks && clip != null)
+                {
+                    // (its last frame is its first, near enough: a kick that ran out needs no fade into the next)
+                    if (_tprev == clip) _tfadeTime = _tprevT >= clip.Duration * 0.9f ? 0 : 2 / 60f;
+                    int gap = who == null || state != PlayerAnimation.Shoot ? int.MaxValue // todo: FPS stuff
+                        : (who.EquipInfo.Weapon.Beam == BeamType.PirateBlaster ? PirateBlaster.BurstGap : who.EquipInfo.Weapon.ShotCooldown) * 2;
+                    _trate = gap < BodyClips.SteadyShots ? 0 : Math.Max(1, clip.Duration * 60 / gap);
+                }
+                _tfade = _tprev == null || _tfadeTime <= 0 ? 1 : 0;
                 _tcur = clip;
                 _tt = 0;
             }
             _tloop = loop;
+            _tstill = _map.TorsoStill.Contains(state);
             _tstate = state;
             _tframe = frame;
             _tw = Math.Min(1, _tw + dt / FadeTime);
@@ -548,10 +577,10 @@ namespace MphRecomp.Campaign
         void AdvanceTorso(float dt)
         {
             if (_tcur == null) return;
-            _tt += dt;
+            if (!_tstill) _tt += dt * _trate;
             if (_tloop && _tcur.Duration > 0) _tt %= _tcur.Duration;
             else if (_tt > _tcur.Duration) _tt = _tcur.Duration;
-            if (_tprev != null && _tfade < 1) _tfade = Math.Min(1, _tfade + dt / FadeTime);
+            if (_tprev != null && _tfade < 1) _tfade = Math.Min(1, _tfade + dt / _tfadeTime);
         }
 
         // a step of dt seconds in state c: a new key starts its clip from the beginning, cross-faded from the old one
@@ -615,6 +644,9 @@ namespace MphRecomp.Campaign
             if (_torsoRoot >= 0 && _tcur != null && _tw > 0) _body.PoseLayer(_torsoRoot, _tcur, _tt, _tprev, _tprevT, _tfade, _tw);
             if (who != null && _aimBone >= 0) AimTwist(who);
             _map.FlourishWeight = FlourishWeight();
+            float fading = _prev != null && _fade < 1 ? _fade : 1;
+            float leaning = (_curLean ? fading : 0) + (_prevLean ? 1 - fading : 0);
+            for (int i = 0; i < _map.LeanNow.Length; i++) _map.LeanNow[i] = _leanW[i] * leaning;
             _map.AfterPose?.Invoke(_body, who);
             return true;
         }
@@ -782,6 +814,8 @@ namespace MphRecomp.Campaign
         // clip), and while it plays, how far it has the body (0..1, eased in and out: AfterPose holds let go of it)
         public BodyFlourish.Set? FlourishSet;
         public float FlourishWeight;
+        // how much of each Lean clip (forward, back, left, right) the pose just made has, for AfterPose
+        public readonly float[] LeanNow = new float[4];
 
         // a legs-layer state's clip
         public void Set(PlayerAnimation a, string clip, bool loop) => _legs[a] = (clip, loop);
@@ -792,6 +826,21 @@ namespace MphRecomp.Campaign
         readonly Dictionary<PlayerAnimation, (string Clip, bool Loop)> _torso = new();
 
         public void SetTorso(PlayerAnimation a, string clip, bool loop) => _torso[a] = (clip, loop);
+
+        // upper-body states held on their clip's first frame: the pirate has no clip for a charge, and the gun loop it takes its
+        // pose from is him firing (a kick every 0.3 s; owner 2026-12-25 "It looks like the animation is him firing shots over and
+        // over while he's holding the charge")
+        public readonly HashSet<PlayerAnimation> TorsoStill = new();
+        // upper-body states shown this long at most (seconds): the charged shot goes back to the legs' clip as soon as a tap's
+        // shot does (MPH's ChargeShoot lasts 56 frames, its Shoot 34; same day: "it should just use the fire animation")
+        public readonly Dictionary<PlayerAnimation, float> TorsoEnd = new();
+        public const float TapShot = 34 / 60f;
+        // Shoot / ChargeShoot kick once for every shot that goes out, at the weapon's own pace: a beam that fires faster than
+        // the clip lasts plays it faster, and one that fires as a steady stream (the Shock Coil) holds its first frame (owner
+        // 2026-12-25 "the firing animation for other beams is just a looping animation and doesnt match the rate of fire").
+        // Both states' clips are set not to loop
+        public bool ShotKicks;
+        public const int SteadyShots = 6;   // shots closer together than this many frames are a stream
 
         public bool TorsoFor(PlayerAnimation a, out (string Clip, bool Loop) e) => _torso.TryGetValue(a, out e);
 
@@ -834,7 +883,7 @@ namespace MphRecomp.Campaign
         static readonly string[] _namedDrivers = { "Spine_2", "Head_1", "L_shoulder", "L_elbow", "R_shoulder", "R_elbow", "L_hip", "L_knee",
             "R_hip", "R_knee" };
 
-        static (string Bone, string Ds)[]? NamedRagdoll(NativeBody body)
+        internal static (string Bone, string Ds)[]? NamedRagdoll(NativeBody body)
         {
             int hip = body.Bone("L_hip");
             int pelvis = hip >= 0 ? body.Data.Parent[hip] : -1;
@@ -882,9 +931,12 @@ namespace MphRecomp.Campaign
             m.TorsoRoot = "Spine_1";
             m.AimBone = "Spine_1";
             m.WallPin = ("L_shoulder", "L_elbow", "L_wrist");   // the blade arm, hooked in above him
-            m.SetTorso(PlayerAnimation.Shoot, "A_standshot_pirate", true);
-            m.SetTorso(PlayerAnimation.ChargeShoot, "A_standshot_pirate", true);
+            m.ShotKicks = true;
+            m.SetTorso(PlayerAnimation.Shoot, "A_standshot_pirate", false);
+            m.SetTorso(PlayerAnimation.ChargeShoot, "A_standshot_pirate", false); // (one kick: owner 12-25 "it kind of keeps up that animation")
             m.SetTorso(PlayerAnimation.Charge, "A_gunloop_pirate", true);
+            m.TorsoStill.Add(PlayerAnimation.Charge); // (the gun up, not firing)
+            m.TorsoEnd[PlayerAnimation.ChargeShoot] = BodyClips.TapShot;
             m.SetTorso(PlayerAnimation.DamageFront, "R_flinch1_pirate", false);
             m.SetTorso(PlayerAnimation.DamageBack, "R_flinch2_pirate", false);
             m.SetTorso(PlayerAnimation.DamageLeft, "R_flinch1_pirate", false);

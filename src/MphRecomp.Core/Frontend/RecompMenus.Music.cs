@@ -8,26 +8,33 @@ using MphRecomp.PrimeMusic;
 //   - IMPORT GAMES: a game's MUSIC tile (RecompMenus.ImportGamePage.cs) opens its song list: IMPORT ALL, then a row a song
 //     by area (A imports it, its X deletes it), DELETE ALL for every imported song of the game.
 //   - SECOND HUNT SETTINGS > SOUND: MATCH MUSIC and MENU MUSIC open the song browser to pick ARENA / ORIGINAL, SHUFFLE or a
-//     song; the music picker switch (the rules pages' MUSIC row, MultiplayerMenu.MatchMusic.cs); ARENA SONGS and MENU SONGS
-//     open the same browser to turn songs off: a game, an area (MusicCatalog) or one song. Two lists over the same songs
-//     (owner 2026-11-13): a song off in ARENA SONGS never shows in the match pickers or shuffle, one off in MENU SONGS
-//     never in MENU MUSIC's.
+//     song; the music picker switch (the rules pages' MUSIC row, MultiplayerMenu.MatchMusic.cs); SONG LIST opens the
+//     same browser to turn songs off: a game, an area (MusicCatalog) or one song. Two lists over the same songs (owner
+//     2026-11-13), built in the one browser with a tick column each (owner 2026-12-10: "one picker and two check columns
+//     for arenas and menus"): a song unticked under ARENA never shows in the match pickers or shuffle, one unticked
+//     under MENU never in MENU MUSIC's. A / a tap ticks ARENA, Y / a tap ticks MENU, X plays.
 //   The browser: games -> a game's areas -> an area's songs, the same three pages for the three uses. Turning off is
 //   checkboxes (owner 2026-10-29: not a left / right picker), and each song has a play / pause box to hear it first.
 namespace MphRecomp.Frontend
 {
     public sealed partial class RecompMenus
     {
+        private static int s_songPage = -1;
+        // the song list (MUSIC, with DELETE ALL in its corner): MenuLayout.For
+        public static bool IsSongListPage(MenuPage page) => page.Index >= 0 && page.Index == s_songPage;
         private RowsPage? _songRows, _songFilterRows, _songGameRows, _songAreaRows;
         private string _songGame = "mp1";
         private bool _songsReturn; // back from the song list: the game page with the MUSIC tile focused
 
         // what the browser is open for: turning songs on and off in the match or menu list, or picking the match or menu music
-        private enum SongPick { HideArena, HideMenu, Match, Menu }
+        private enum SongPick { Lists, Match, Menu }
         private SongPick _songPick;
-        private bool Hiding => _songPick is SongPick.HideArena or SongPick.HideMenu;
-        // the off songs of the list the browser is on: the menus' for MENU MUSIC and MENU SONGS, else the matches'
-        private List<string> HiddenList => _songPick is SongPick.Menu or SongPick.HideMenu ? _settings.MenuHiddenSongs() : _settings.HiddenSongs;
+        private bool Hiding => _songPick == SongPick.Lists;
+        // the two lists' off songs: the matches' and the menus'
+        private List<string> ArenaOff => _settings.HiddenSongs;
+        private List<string> MenuOff => _settings.MenuHiddenSongs();
+        // the off songs of the list a picker draws from: the menus' for MENU MUSIC, else the matches'
+        private List<string> HiddenList => _songPick == SongPick.Menu ? MenuOff : ArenaOff;
         // opened from a rules page's MUSIC box (owner 2026-10-29: the lobby's picker is this same list): the page to go back to
         private int _songLobbyBack = -1;
         private const int SongsBack = 1017; // the song browser's back: SOUND, or that rules page
@@ -46,6 +53,7 @@ namespace MphRecomp.Frontend
             {
                 _songRows = BuildRowsPage(controls, "MUSIC", _importGameRows.Page, PagingActions(), null,
                     deleteAll: "deletes every song you imported from this game. your disc can import them again.", labelGrow: SongLabelGrow);
+                s_songPage = _songRows.Page;
                 _songRows.Source = SongRows;
                 _songRows.DeleteAll = () =>
                 {
@@ -56,12 +64,19 @@ namespace MphRecomp.Frontend
             }
             _songFilterRows = BuildRowsPage(controls, "SONG LIST", _soundPage?.Page ?? SettingsPage, PagingActions(),
                 "no songs imported.\n\nimport games > a game > its music tile\nimports that game's songs from your disc.",
-                labelGrow: SongLabelGrow, backCall: SongsBack);
+                labelGrow: SongLabelGrow, backCall: SongsBack, checkRight: true, twoChecks: ("ARENA", "MENU"), tabs: SongTabs);
             _songFilterRows.Source = BrowseGameRows;
-            _songGameRows = BuildRowsPage(controls, "SONG LIST", _songFilterRows.Page, PagingActions(), "no songs here.", labelGrow: SongLabelGrow);
+            _songGameRows = BuildRowsPage(controls, "SONG LIST", _songFilterRows.Page, PagingActions(), "no songs here.", labelGrow: SongLabelGrow,
+                checkRight: true, twoChecks: ("ARENA", "MENU"), tabs: SongTabs);
             _songGameRows.Source = BrowseAreaRows;
-            _songAreaRows = BuildRowsPage(controls, "SONG LIST", _songGameRows.Page, PagingActions(), "no songs here.", labelGrow: SongLabelGrow, checkRight: true);
+            _songAreaRows = BuildRowsPage(controls, "SONG LIST", _songGameRows.Page, PagingActions(), "no songs here.", labelGrow: SongLabelGrow,
+                checkRight: true, twoChecks: ("ARENA", "MENU"), tabs: SongTabs);
             _songAreaRows.Source = BrowseSongRows;
+            foreach (RowsPage page in new[] { _songFilterRows, _songGameRows, _songAreaRows })
+            {
+                page.TabAt = () => Hiding ? -1 : AllTab ? 1 : 0; // (SONG LIST: no tabs)
+                page.TabTo = t => AllTab = t == 1;
+            }
         }
 
         private List<ImportItemInfo> Songs(string gameId) => Import.Game(gameId)?.Items.Where(ImportGames.IsSong).ToList() ?? new();
@@ -73,6 +88,22 @@ namespace MphRecomp.Frontend
             _songGame = gameId;
             _songsReturn = true;
             _stepMenu?.GoTo(_songRows.Page);
+        }
+
+        // the song lists' first time (the import records, the catalogues: ~45 ms on the Odin) spent on a worker once the menus
+        // are in, so the first list to open only costs what every opening does. Keeps nothing
+        internal static void WarmSongs(string importRoot)
+        {
+            try
+            {
+                using IDisposable look = MphRecomp.Import.ImportedContent.OneLook();
+                foreach (ImportItemInfo item in new ImportGames(importRoot).Game("mp1")?.Items.Where(ImportGames.IsSong) ?? Enumerable.Empty<ImportItemInfo>())
+                {
+                    if (TrackCatalog.Find(item.Name) is Track t) _ = MusicCatalog.Of(t);
+                }
+                _ = MusicLibrary.Imported(importRoot);
+            }
+            catch (Exception) { /* a warm-up only: the page itself reports any real problem */ }
         }
 
         private List<RowModel> SongRows()
@@ -134,11 +165,15 @@ namespace MphRecomp.Frontend
         private string MusicValue(string choice, string own)
         {
             if (choice == MusicLibrary.Shuffle) return "SHUFFLE";
+            // the ALL tab's shuffle says so (owner 2026-12-10: "the menu row should idicate whatever shuffle is on"); the
+            // settings' value cell fits it (Cell: 120 wide, the text shrunk to fit if need be)
+            if (choice == MusicLibrary.ShuffleAll) return "SHUFFLE ALL";
             if (MusicLibrary.Find(choice) is not Track t || !TrackCatalog.Usable(ImportRoot, t)) return own;
             string word = MusicLibrary.ShortTitle(t).Split(' ', StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault(w => w is not ("the" or "a" or "g.f.s.")) ?? "";
             word = new string(word.Where(Char.IsLetterOrDigit).Take(5).ToArray()).ToUpperInvariant();
-            string Value(string w) => $"P{t.Game[^1]} {w}";
+            string Value(string w) =>
+                $"P{t.Game[^1]} {w}";
             // the word shortened to the box (wide letters: "P1 PUZZ", not "P1 PUZZL" over its edge)
             while (word.Length > 3 && _drawMenu != null && _drawMenu.Font.Measure(Value(word)) > MusicValueWidth) word = word[..^1];
             return Value(word);
@@ -147,7 +182,8 @@ namespace MphRecomp.Frontend
         // the description's words for a choice: "shuffle", the song's name and game, or the game's own
         private string MusicWords(string choice, string own)
         {
-            if (choice == MusicLibrary.Shuffle) return "shuffle";
+            if (choice == MusicLibrary.Shuffle) return "shuffle of your playlist";
+            if (choice == MusicLibrary.ShuffleAll) return "shuffle of every song";
             return MusicLibrary.Find(choice) is Track t && TrackCatalog.Usable(ImportRoot, t)
                 ? $"{MusicLibrary.ShortTitle(t)} ({MusicLibrary.GameName(t.Game).ToLowerInvariant()})" : own;
         }
@@ -158,7 +194,7 @@ namespace MphRecomp.Frontend
             // every settings page and CONTROLS on Android makes these rows)
             List<Track> songs = MusicLibrary.Imported(ImportRoot);
             int imported = songs.Count;
-            int ShownOf(ICollection<string>? hidden) => songs.Count(t => hidden == null || !hidden.Contains(t.Id)); // (MusicLibrary.Shown)
+            int ShownOf(ICollection<string>? hidden) => songs.Count(t => !MusicLibrary.Off(hidden, t.Id)); // (MusicLibrary.Shown)
             string none = imported == 0 ? " import songs in import games." : "";
             return new List<RowModel>
             {
@@ -187,22 +223,15 @@ namespace MphRecomp.Frontend
                     Value = () => _settings.MusicPicker ? "ON" : "OFF",
                     Step = _ => _settings.MusicPicker = !_settings.MusicPicker
                 },
+                // one list, a tick column for the matches and one for the menus (owner 2026-12-10; it was ARENA SONGS and
+                // MENU SONGS, two rows into the same browser; the label is 0.5.1's)
                 new()
                 {
-                    Label = "arena\nsongs",
-                    Description = imported == 0 ? "the songs you import show here: turn off the ones you never want in your matches."
-                        : $"the songs match music and the match shuffle pick from. {ShownOf(_settings.HiddenSongs)} of {imported} on.",
+                    Label = "song\nlist",
+                    Description = imported == 0 ? "the songs you import show here: untick the ones you never want in your matches or in the menus."
+                        : $"the songs match music, menu music and their shuffles pick from. arenas: {ShownOf(_settings.HiddenSongs)} of {imported} on. menus: {ShownOf(_settings.MenuHiddenSongs())}.",
                     Value = () => "OPEN",
-                    Step = _ => OpenSongBrowser(SongPick.HideArena),
-                    Action = true
-                },
-                new()
-                {
-                    Label = "menu\nsongs",
-                    Description = imported == 0 ? "the songs you import show here: turn off the ones you never want in the menus."
-                        : $"the songs menu music and the menu shuffle pick from. {ShownOf(_settings.MenuHiddenSongs())} of {imported} on.",
-                    Value = () => "OPEN",
-                    Step = _ => OpenSongBrowser(SongPick.HideMenu),
+                    Step = _ => OpenSongBrowser(SongPick.Lists),
                     Action = true
                 },
             };
@@ -215,9 +244,10 @@ namespace MphRecomp.Frontend
             if (_songFilterRows == null) return;
             _songPick = pick;
             _songLobbyBack = -1;
+            AllTab = false; // (PLAYLIST shown each time it opens)
             _songFilterRows.Title = pick switch
             {
-                SongPick.Match => "MATCH MUSIC", SongPick.Menu => "MENU MUSIC", SongPick.HideMenu => "MENU SONGS", _ => "ARENA SONGS"
+                SongPick.Match => "MATCH MUSIC", SongPick.Menu => "MENU MUSIC", _ => "SONG LIST"
             };
             _stepMenu?.GoTo(_songFilterRows.Page);
         }
@@ -240,6 +270,7 @@ namespace MphRecomp.Frontend
             _stepMenu = menu;
             _songPick = SongPick.Match;
             _songLobbyBack = menu.Page.Index;
+            AllTab = false;
             _songFilterRows.Title = "MATCH MUSIC";
             menu.GoTo(_songFilterRows.Page);
         }
@@ -255,41 +286,81 @@ namespace MphRecomp.Frontend
         private bool LobbySongsPage(int page) => _songLobbyBack >= 0
             && (page == _songFilterRows?.Page || page == _songGameRows?.Page || page == _songAreaRows?.Page);
 
-        // the songs a page lists: every imported one to turn off, the ones still on to pick from
-        private List<Track> BrowseSongs() => Hiding ? MusicLibrary.Imported(ImportRoot) : ShownSongs();
+        // MATCH MUSIC / MENU MUSIC's tabs (owner 2026-12-10: "those tabs should be playlist and all. playlist is the default
+        // tab shown. it shows the songs you selected in the picker, just like it already does. the all tab shows all songs
+        // for you to pick from, regardless of your playlist"): ALL on now, for the pick shown (MusicLibrary.MatchAll /
+        // MenuAll); back on PLAYLIST each time the picker opens
+        private static readonly string[] SongTabs = { "PLAYLIST", "ALL" };
 
-        private string OnCount(IEnumerable<Track> songs)
+        private bool AllTab
         {
-            List<Track> list = songs.ToList();
-            List<string> hidden = HiddenList;
-            return $"{list.Count(t => !hidden.Contains(t.Id))}/{list.Count}";
+            get => _songPick == SongPick.Menu ? MusicLibrary.MenuAll : MusicLibrary.MatchAll;
+            set
+            {
+                if (_songPick == SongPick.Menu) MusicLibrary.MenuAll = value;
+                else MusicLibrary.MatchAll = value;
+            }
         }
 
-        // ON, OFF or SOME for a group, and its switch: anything on turns it all off, else all on (every song of the
-        // group, imported or not, so one imported later keeps the group's choice)
-        private string GroupValue(List<Track> songs)
+        // the songs a page lists: every imported one to turn off; to pick from, the ones still on (PLAYLIST) or every
+        // imported one (ALL)
+        private List<Track> BrowseSongs() => Hiding ? MusicLibrary.Imported(ImportRoot) : MusicLibrary.Selectable(ImportRoot, HiddenList, AllTab);
+
+        // a rows page's tab chips (RowsPage.TabNames; DrawOptions), over their tap items: the one shown lit orange, the
+        // others dark with dim text, as the settings' sub-tabs (Controls' SubTabs strip)
+        private void DrawRowTabs(MenuEngine menu, List<WidgetTri> tris)
         {
-            List<string> hidden = HiddenList;
-            int on = songs.Count(t => !hidden.Contains(t.Id));
+            if (menu.Page == null || RowsFor(menu.Page.Index) is not RowsPage p || !p.TabsOn) return;
+            if (menu.ItemState(p.TabTap[0]) == MenuState.Hidden) return;
+            _drawMenu = menu;
+            _out = tris;
+            int count = p.TabTap.Length, at = p.TabAt();
+            float w = RowsPage.TabWidth(count);
+            for (int t = 0; t < count; t++)
+            {
+                int tag = p.TabTap[t];
+                MenuItem it = menu.Page.Items[tag];
+                float x0 = it.X - w / 2, x1 = it.X + w / 2, top = it.Y - 192 + RowsPage.TabTop, bottom = it.Y - 192 + RowsPage.TabBottom;
+                bool on = t == at;
+                if (on) Fill(x0, top, x1, bottom, FrameOrange.R, FrameOrange.G, FrameOrange.B, 0.55f, tag);
+                else Fill(x0, top, x1, bottom, 0, 0, 0, 0.43f, tag);
+                Box(x0, top, x1, bottom, tag);
+                int from = _out.Count;
+                TextS(p.TabNames[t], it.X, top - (top - bottom - 8 * SizeM) / 2, 2, on ? White : Orange, tag, SizeM);
+                if (!on) Dim(from, 0.75f);
+            }
+        }
+
+        // a column's count on a group's button: "3/4" on, or just "42" when "42/43" would run into the other column's
+        private string CountText(int on, int total)
+        {
+            string full = $"{on}/{total}";
+            // (the menu font: 7 units a character, so four fit a column with room between the two; measured 2026-12-10)
+            return full.Length <= 4 ? full : on.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static int OnCount(IEnumerable<Track> songs, List<string> hidden) => songs.Count(t => !MusicLibrary.Off(hidden, t.Id));
+
+        // ON, OFF or SOME for a group in one of the lists, and its switch: anything on turns it all off, else all on
+        // (every song of the group, imported or not, so one imported later keeps the group's choice)
+        private static string GroupValue(List<Track> songs, List<string> hidden)
+        {
+            int on = OnCount(songs, hidden);
             return on == songs.Count ? "ON" : on == 0 ? "OFF" : "SOME";
         }
 
-        private void GroupStep(List<Track> songs, IEnumerable<string> ids)
+        private static void GroupStep(List<Track> songs, IEnumerable<string> ids, List<string> hidden)
         {
-            List<string> hidden = HiddenList;
-            bool anyOn = songs.Any(t => !hidden.Contains(t.Id));
-            foreach (string id in ids.ToList()) SetHidden(id, anyOn);
+            bool anyOn = songs.Any(t => !MusicLibrary.Off(hidden, t.Id));
+            foreach (string id in ids.ToList()) MusicLibrary.SetOff(hidden, id, anyOn);
         }
 
-        // one song on or off in the browser's list. Never a repeat in it: a group switch used to add a song already hidden
-        // again, and one Remove then left it hidden (owner 2026-10-29, "toggling the all ... breaks the rest of the
-        // checkmarks"); a repeat saved by that build is cleared by the RemoveAll
-        private void SetHidden(string id, bool hidden)
+        // the MENU column's press (Y, or a tap on its box): saved at once, as the ARENA column's is by the row's Step
+        private Action MenuColumn(Action change) => () =>
         {
-            List<string> list = HiddenList;
-            list.RemoveAll(x => x == id);
-            if (hidden) list.Add(id);
-        }
+            change();
+            _settings.Save(_settingsPath);
+        };
 
         // the first page: (picking) the game's own music and shuffle, then a row a game
         private List<RowModel> BrowseGameRows()
@@ -304,18 +375,24 @@ namespace MphRecomp.Frontend
                 {
                     Label = menu ? "original\nmusic" : "arena\nmusic",
                     Description = (menu ? "the main menu plays its own music." : "each arena plays its own music.") + none,
-                    Value = () => Choice == "" || MusicLibrary.Find(Choice) == null && Choice != MusicLibrary.Shuffle ? "PICKED" : "PICK",
+                    Value = () => Choice == "" || MusicLibrary.Find(Choice) == null && !MusicLibrary.IsShuffle(Choice) ? "PICKED" : "PICK",
                     Step = _ => Pick(""),
                     Action = true
                 });
+                // (ALL: a shuffle of every imported song, its own choice; owner 2026-12-10: "shuffle under all should
+                // shuffle all")
+                bool all = AllTab;
+                string shuffle = all ? MusicLibrary.ShuffleAll : MusicLibrary.Shuffle;
                 rows.Add(new RowModel
                 {
-                    Label = "shuffle",
-                    Description = menu ? "another song each time, from the songs you have on in menu songs."
-                        : "another song each match, from the songs you have on in arena songs.",
-                    Value = () => Choice == MusicLibrary.Shuffle ? "PICKED" : "PICK",
-                    Step = _ => Pick(MusicLibrary.Shuffle),
-                    Disabled = () => ShownSongs().Count == 0,
+                    Label = all ? "shuffle\nall" : "shuffle",
+                    Description = all
+                        ? (menu ? "another song each time, from every song you imported, ticked or not." : "another song each match, from every song you imported, ticked or not.")
+                        : menu ? "another song each time, from the songs ticked under menu in song list."
+                        : "another song each match, from the songs ticked under arena in song list.",
+                    Value = () => Choice == shuffle ? "PICKED" : "PICK",
+                    Step = _ => Pick(shuffle),
+                    Disabled = () => (all ? MusicLibrary.Imported(ImportRoot) : ShownSongs()).Count == 0,
                     Action = true
                 });
             }
@@ -323,15 +400,17 @@ namespace MphRecomp.Frontend
             {
                 List<Track> of = songs.Where(t => t.Game == game).ToList();
                 if (of.Count == 0) continue;
-                string name = GameLongName(game);
+                string name = GameLongName(game), count = of.Count == 1 ? "1 song" : $"{of.Count} songs";
                 rows.Add(new RowModel
                 {
                     Label = SongLabel(name),
-                    Description = Hiding
-                        ? $"{of.Count} songs {(game == HuntersMusic.Kind ? "from your " + name + " rom" : "imported from " + name)}, {OnCount(of).Split('/')[0]} on. a: go through them by area."
-                        : $"{of.Count} songs from {name}. a: go through them by area."
+                    Description =
+                        Hiding
+                        ? $"{count} {(game == HuntersMusic.Kind ? "from your " + name + " rom" : "imported from " + name)}. the counts: how many are on for arenas and for menus. a: open."
+                        : $"{count} from {name}. a: go through them by area."
                             + (MusicLibrary.Find(Choice) is Track p && p.Game == game ? $" picked now: {MusicLibrary.ShortTitle(p)}." : ""),
-                    Value = () => Hiding ? OnCount(of) : MusicLibrary.Find(Choice)?.Game == game ? "PICKED" : "OPEN",
+                    Value = () => MusicLibrary.Find(Choice)?.Game == game ? "PICKED" : "OPEN",
+                    Counts = Hiding ? () => (CountText(OnCount(of, ArenaOff), of.Count), CountText(OnCount(of, MenuOff), of.Count)) : null,
                     Step = _ => OpenBrowseGame(game),
                     Action = true
                 });
@@ -348,15 +427,23 @@ namespace MphRecomp.Frontend
         }
 
         // a game's page: (turning off) the whole game, then a row an area
-        // an ALL SONGS row's hint for its value; a turns all of them off when any is on, else all on
-        private string GroupHint(string value, string what, bool later)
+        // an ALL SONGS row: both lists' boxes for the whole group (a press turns all of them off in that list when any is
+        // on, else all on), and a hint that says where each list stands now
+        private RowModel AllSongsRow(List<Track> songs, Func<IEnumerable<string>> ids, string what)
         {
-            string uses = _songPick == SongPick.HideMenu ? "menu music and its shuffle" : "match music and its shuffle";
-            return value switch
+            static string Words(string value) => value == "ON" ? "all on" : value == "OFF" ? "all off" : "some on";
+            return new RowModel
             {
-                "ON" => what + " is in " + uses + ". a: turn them all off.",
-                "SOME" => what + " at once: some are off now. a: turn them all off.",
-                _ => what + " is out of " + uses + (later ? ", songs you import later too" : "") + ". a: turn them all on."
+                Label = "all\nsongs",
+                Describe = () => Cut($"{what} at once. arenas: {Words(GroupValue(songs, ArenaOff))}. menus: {Words(GroupValue(songs, MenuOff))}. a: arena. y: menu."),
+                Value = () => GroupValue(songs, ArenaOff),
+                Step = _ => GroupStep(songs, ids(), ArenaOff),
+                Check = () => GroupValue(songs, ArenaOff) == "ON",
+                Partly = () => GroupValue(songs, ArenaOff) == "SOME",
+                Remove = MenuColumn(() => GroupStep(songs, ids(), MenuOff)),
+                Check2 = () => GroupValue(songs, MenuOff) == "ON",
+                Partly2 = () => GroupValue(songs, MenuOff) == "SOME",
+                Action = true
             };
         }
 
@@ -366,18 +453,7 @@ namespace MphRecomp.Frontend
             string game = _browseGame, name = GameLongName(game);
             List<Track> songs = BrowseSongs().Where(t => t.Game == game).ToList();
             if (songs.Count == 0) return rows;
-            if (Hiding)
-                rows.Add(new RowModel
-                {
-                    Label = "all\nsongs",
-                    // the hint for the shown value only (owner 11-06: no all-options hints)
-                    Describe = () => GroupHint(GroupValue(songs), $"every song from {name}", game != HuntersMusic.Kind),
-                    Value = () => GroupValue(songs),
-                    Step = _ => GroupStep(songs, MusicCatalog.Ids(game)),
-                    Check = () => GroupValue(songs) == "ON",
-                    Partly = () => GroupValue(songs) == "SOME",
-                    Action = true
-                });
+            if (Hiding) rows.Add(AllSongsRow(songs, () => MusicCatalog.Ids(game), $"every song from {name}"));
             foreach (string area in MusicCatalog.Categories(game))
             {
                 List<Track> of = songs.Where(t => MusicCatalog.Of(t).Category == area).ToList();
@@ -385,10 +461,9 @@ namespace MphRecomp.Frontend
                 rows.Add(new RowModel
                 {
                     Label = SongLabel(area),
-                    Description = AreaWords(game, area) + (Hiding
-                        ? $" {of.Count} songs, {OnCount(of).Split('/')[0]} on. a: open."
-                        : $" {of.Count} songs. a: open."),
-                    Value = () => Hiding ? OnCount(of) : of.Any(t => t.Id == Choice) ? "PICKED" : "OPEN",
+                    Description = AreaWords(game, area) + (of.Count == 1 ? " 1 song. a: open." : $" {of.Count} songs. a: open."),
+                    Value = () => of.Any(t => t.Id == Choice) ? "PICKED" : "OPEN",
+                    Counts = Hiding ? () => (CountText(OnCount(of, ArenaOff), of.Count), CountText(OnCount(of, MenuOff), of.Count)) : null,
                     Step = _ => OpenBrowseArea(area),
                     Action = true
                 });
@@ -411,17 +486,7 @@ namespace MphRecomp.Frontend
             string game = _browseGame, area = _browseArea;
             List<Track> songs = BrowseSongs().Where(t => t.Game == game && MusicCatalog.Of(t).Category == area).ToList();
             if (songs.Count == 0) return rows;
-            if (Hiding && songs.Count > 1)
-                rows.Add(new RowModel
-                {
-                    Label = "all\nsongs",
-                    Describe = () => GroupHint(GroupValue(songs), $"every {area} song", true),
-                    Value = () => GroupValue(songs),
-                    Step = _ => GroupStep(songs, MusicCatalog.Ids(game, area)),
-                    Check = () => GroupValue(songs) == "ON",
-                    Partly = () => GroupValue(songs) == "SOME",
-                    Action = true
-                });
+            if (Hiding && songs.Count > 1) rows.Add(AllSongsRow(songs, () => MusicCatalog.Ids(game, area), $"every {area} song"));
             foreach (Track t in songs)
             {
                 MusicCatalog.Entry e = MusicCatalog.Of(t);
@@ -429,13 +494,12 @@ namespace MphRecomp.Frontend
                     ? new RowModel
                     {
                         Label = SongLabel(e.Label),
-                        Description = Cut($"{e.Where} a: on or off. x: play."),
-                        Value = () => HiddenList.Contains(t.Id) ? "OFF" : "ON",
-                        Step = _ =>
-                        {
-                            SetHidden(t.Id, !HiddenList.Contains(t.Id));
-                        },
-                        Check = () => !HiddenList.Contains(t.Id),
+                        Description = Cut($"{e.Where} a: arena. y: menu. x: play."),
+                        Value = () => MusicLibrary.Off(ArenaOff, t.Id) ? "OFF" : "ON",
+                        Step = _ => MusicLibrary.SetOff(ArenaOff, t.Id, !MusicLibrary.Off(ArenaOff, t.Id)),
+                        Check = () => !MusicLibrary.Off(ArenaOff, t.Id),
+                        Remove = MenuColumn(() => MusicLibrary.SetOff(MenuOff, t.Id, !MusicLibrary.Off(MenuOff, t.Id))),
+                        Check2 = () => !MusicLibrary.Off(MenuOff, t.Id),
                         Action = true,
                         Play = () => PreviewToggle(t),
                         Playing = () => PreviewSong == t.Id
@@ -457,13 +521,14 @@ namespace MphRecomp.Frontend
         // the rows pages' drawn marks (DrawOptions), owner 2026-10-29: a RowModel.Check row's value box narrowed to a square
         // (its own ROM box, focus look and all) with a tick in it when on, or a dash when only some of a group is on; and
         // a play triangle or pause bars in a RowModel.Play row's X box. On the songs page (CheckRight) the checkbox goes to
-        // the X box's place and the play box just left of it. Marks are tagged with their box's item, so they move and hide
-        // with it.
+        // the X box's place and the play box just left of it; a two-checkbox row (Check2) has its second box there, the
+        // first ColGap left of it and the play box left of that. Marks are tagged with their box's item, so they
+        // move and hide with it.
         private void DrawRowMarks(MenuEngine menu, List<WidgetTri> tris)
         {
             if (menu.Page == null || RowsFor(menu.Page.Index) is not RowsPage p) return;
             int shown = Math.Min(RowsShown(p), RowsPerPage);
-            if (!p.Rows.Skip(p.Offset).Take(shown).Any(m => m.Check != null || m.Play != null)) return;
+            if (!p.Rows.Skip(p.Offset).Take(shown).Any(m => m.Check != null || m.Play != null || m.Counts != null)) return;
             _drawMenu = menu;
             _out = tris;
             // a checkbox doesn't pulse (owner 2026-10-29): its box is drawn from its look's first frame, not the focus loop
@@ -476,6 +541,7 @@ namespace MphRecomp.Frontend
             {
                 bounds[p.Box[r]] = (float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
                 bounds[p.Del[r]] = (float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
+                if (p.Chk2.Length > r) bounds[p.Chk2[r]] = (float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
             }
             int count = tris.Count;
             for (int i = 0; i < count; i++)
@@ -525,27 +591,36 @@ namespace MphRecomp.Frontend
             {
                 RowModel m = p.Rows[p.Offset + r];
                 float alpha = m.Disabled?.Invoke() == true ? 0.4f : 1;
+                bool two = m.Check2 != null && p.Chk2.Length > r;
+                void Mark(float x, float y, bool on, bool partly, int tag)
+                {
+                    if (on)
+                    {
+                        Line(x - 3.6f, y + 0.2f, x - 1.1f, y - 2.8f, 2, alpha, tag);
+                        Line(x - 1.1f, y - 2.8f, x + 3.8f, y + 3.6f, 2, alpha, tag);
+                    }
+                    else if (partly) Fill(x - 3.5f, y + 1, x + 3.5f, y - 1, White.R, White.G, White.B, alpha, tag);
+                }
                 if (m.Check != null && Centre(p.Box[r], out float bx, out float by))
                 {
-                    float dx = p.CheckRight ? p.CheckDx : 0;
+                    float dx = p.CheckRight ? p.CheckDx - (two ? RowsPage.ColGap : 0) : 0;
                     Reshape(p.Box[r], bx, p.Squeeze, dx);
                     bx += dx;
-                    int tag = p.Box[r];
-                    if (m.Check())
-                    {
-                        Line(bx - 3.6f, by + 0.2f, bx - 1.1f, by - 2.8f, 2, alpha, tag);
-                        Line(bx - 1.1f, by - 2.8f, bx + 3.8f, by + 3.6f, 2, alpha, tag);
-                    }
-                    else if (m.Partly?.Invoke() == true)
-                        Fill(bx - 3.5f, by + 1, bx + 3.5f, by - 1, White.R, White.G, White.B, alpha, tag);
+                    Mark(bx, by, m.Check(), m.Partly?.Invoke() == true, p.Box[r]);
                 }
+                // a group's button (Counts): widened and moved to span the two columns, a count under each name
+                if (m.Counts != null && m.Check == null && p.Chk2.Length > r && Centre(p.Box[r], out float wx, out _))
+                    Reshape(p.Box[r], wx, p.Squeeze + 8 - (RowsPage.ColGap / 2 + 19), p.CheckDx - RowsPage.ColGap / 2);
+                if (two && Centre(p.Chk2[r], out float cx2, out float cy2))
+                    Mark(cx2, cy2, m.Check2!(), m.Partly2?.Invoke() == true, p.Chk2[r]);
                 if (m.Play != null && Centre(p.Del[r], out float px, out float py))
                 {
                     int tag = p.Del[r];
                     if (p.CheckRight && m.Check != null)
                     {
-                        Reshape(tag, px, 0, -playGap);
-                        px -= playGap;
+                        float gap = two ? RowsPage.ColGap * 2 : playGap; // (owner 2026-12-10: the three boxes evenly spaced)
+                        Reshape(tag, px, 0, -gap);
+                        px -= gap;
                     }
                     if (m.Playing?.Invoke() == true)
                     {
@@ -634,8 +709,16 @@ namespace MphRecomp.Frontend
             MusicCatalog.MenusEndings => game == HuntersMusic.Kind ? "the intro, menus, results and credits." : "the title screen, menus, ending and credits.",
             MusicCatalog.Other => $"songs heard in many places in {GameLongName(game)}.",
             "multiplayer" => game == HuntersMusic.Kind ? "the multiplayer arenas' own themes." : "echoes' own multiplayer matches.",
-            _ => $"songs heard only in {area}, its bosses too.",
+            _ when AreaHasFights(game, area) => $"songs heard only in {area}, its fights too.",
+            // (MPH's boss and hunter fights are all under battles: cretaphid, slench and the hunters fight in more than one area)
+            _ when game == HuntersMusic.Kind => $"songs heard only in {area}. its boss fights are under battles.",
+            _ => $"songs heard only in {area}.",
         };
+
+        // an area holds a fight song of its own (the catalog's labels: "thardus fight", "gorea fight"); owner 2026-12-10: "a lot
+        // of hint text says "bosses too" when those are somewhere else"
+        private static bool AreaHasFights(string game, string area) =>
+            MusicLibrary.All.Any(t => t.Game == game && MusicCatalog.Of(t) is { } e && e.Category == area && e.Label.Contains("fight"));
 
         // the song lists' label column: the ROM's 64 px label (~11 letters a line: "frigate orpheon music a" took 4 lines and ran
         // into the next row on the Odin, owner 2026-10-16) widened to 128 (-fecanvas 72: still clear of the panel's left

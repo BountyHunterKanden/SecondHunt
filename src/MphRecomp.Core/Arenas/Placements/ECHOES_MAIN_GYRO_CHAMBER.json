@@ -2,7 +2,7 @@
   "Room": "ECHOES MAIN GYRO CHAMBER",
   "RoomId": 1011,
   "Arena": "Main Gyro Chamber",
-  "Saved": "2026-12-07 08:15:04",
+  "Saved": "2026-12-27 01:30:35",
   "Pickups": [
     {
       "Item": "MissileBig",
@@ -235,6 +235,24 @@
         28.401,
         -6.657,
         -143.075
+      ],
+      "RespawnSeconds": 10
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        17.663,
+        -5.084,
+        -169.233
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        17.774,
+        -5.084,
+        -167.55
       ],
       "RespawnSeconds": 10
     }

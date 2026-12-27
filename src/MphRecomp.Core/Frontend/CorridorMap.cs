@@ -111,7 +111,7 @@ namespace MphRecomp.Frontend
             foreach (Piece p in list)
             {
                 bool inBox = Inside(p, mapPosition);
-                if (part != null ? !p.Parts.Contains(part, StringComparer.OrdinalIgnoreCase) || p.Sub && !inBox : !inBox)
+                if (part != null ? !HasPart(p, part) || p.Sub && !inBox : !inBox)
                 {
                     continue;
                 }
@@ -126,10 +126,34 @@ namespace MphRecomp.Frontend
             if (found == null && part != null)
             {
                 // a part shared by Sub pieces, standing just outside both shapes (a doorway): the nearest
-                found = list.Where(p => p.Sub && p.Parts.Contains(part, StringComparer.OrdinalIgnoreCase))
-                    .OrderBy(p => Vector3.Distance(Vector3.Clamp(mapPosition, p.Min, p.Max), mapPosition)).FirstOrDefault();
+                float nearest = 0;
+                foreach (Piece p in list)
+                {
+                    if (!p.Sub || !HasPart(p, part))
+                    {
+                        continue;
+                    }
+                    float away = Vector3.Distance(Vector3.Clamp(mapPosition, p.Min, p.Max), mapPosition);
+                    if (found == null || away < nearest)
+                    {
+                        nearest = away;
+                        found = p;
+                    }
+                }
             }
             return found;
+        }
+
+        private static bool HasPart(Piece p, string part)
+        {
+            foreach (string name in p.Parts)
+            {
+                if (string.Equals(name, part, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // the game's own test for a spot in a part (RoomEntity.GetNodeRefContaining's margins)

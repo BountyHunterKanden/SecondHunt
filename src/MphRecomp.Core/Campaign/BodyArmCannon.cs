@@ -36,13 +36,18 @@ namespace MphRecomp.Campaign
         // the blended parts' alpha, times the body's (the final form's shell: up close in first person its rim reads solid)
         public readonly float Alpha;
         readonly Spec _spec;
-        readonly HdGun.Anim? _poseClip, _handClip;
+        readonly HdGun.Anim? _poseClip, _handClip, _switchClip;
+        // where MPH's weapon switch is (0..1 of its frames; null = not switching), set by the app before each draw: a cannon
+        // with a switch clip of its own (Spec.Switch: Limoki's arm, TrooperStandinArm) plays it there
+        public float? SwitchAt;
+        public bool HasSwitch => _switchClip != null;
         readonly bool[]? _hand;
 
         // a body's cannon: the pose it's cut in (clip at t) and its muzzle locator; Hand/HandClip: the bones from Hand down
         // play HandClip (looped) over the cut pose -- the Trooper's claw as it moves when he stands ready
         sealed record Spec(string? Clip, float T, string Tip, float Size, Vector3? Blast = null, float Light = 1, string? Hand = null,
-            string? HandClip = null, Action<NativeBody>? Poser = null, float Alpha = 1, Hide? Drop = null, string Elbow = "R_elbow");
+            string? HandClip = null, Action<NativeBody>? Poser = null, float Alpha = 1, Hide? Drop = null, string Elbow = "R_elbow",
+            string? Switch = null);
 
         // the cut leaves out this material's triangles that touch texture point Uv (a spot of the body's texture the cannon
         // shouldn't show)
@@ -63,6 +68,7 @@ namespace MphRecomp.Campaign
             _spec = spec;
             _poseClip = spec.Clip != null ? body.Clip(spec.Clip) : null;
             _handClip = spec.HandClip != null ? body.Clip(spec.HandClip) : null;
+            _switchClip = spec.Switch != null ? body.Clip(spec.Switch) : null;
             int hand = spec.Hand != null ? body.Bone(spec.Hand) : -1;
             if (_handClip != null && hand >= 0)
             {
@@ -81,7 +87,8 @@ namespace MphRecomp.Campaign
                 _spec.Poser(Body); // a held gun (Held)
                 return;
             }
-            if (_poseClip != null) Body.Pose(_poseClip, _spec.T);
+            if (_switchClip != null && SwitchAt is float at) Body.Pose(_switchClip, Math.Clamp(at, 0, 1) * _switchClip.Duration);
+            else if (_poseClip != null) Body.Pose(_poseClip, _spec.T);
             else
             {
                 for (int i = 0; i < g.BoneCount; i++) Body.World[i] = Matrix4.CreateTranslation(g.Bind[i]);
@@ -112,6 +119,13 @@ namespace MphRecomp.Campaign
                 // we have for others"): her gun forearm (forearm.R, the cannon.R barrel and its claws) cut in her own rig's
                 // rest, the barrel straight on the forearm, the muzzle her rig's own locator. Size by eye on the PC
                 return new Spec(null, 0, "muzzle", StandinSize, Elbow: "forearm.R");
+            }
+            if (body.Game == MphRecomp.Multiplayer.TrooperStandinArm.Game && body.Bone("Arm") >= 0 && body.Bone("muzzle") >= 0)
+            {
+                // Limoki's own first-person arm cannon for the stand-in (owner 2026-12-18): all of it (from her Arm
+                // bone down), cut in her switch clip's first frame, her switch clip through MPH's weapon switch
+                string sw = MphRecomp.Multiplayer.TrooperStandinArm.SwitchClip;
+                return new Spec(sw, 0, "muzzle", StandinSize, Elbow: "Arm", Switch: sw);
             }
             if (body.Clip("A_MissileBarrage_dark_samus") != null)
             {
@@ -267,6 +281,7 @@ namespace MphRecomp.Campaign
                 + $"pose {(_poseClip?.Name ?? "bind")} t={_spec.T:0.00}, {Length:0.00} units behind the muzzle ({Length * Body.Scale:0.000} at body scale), "
                 + $"first-person size {Size:0.00} ({Length * Body.Scale * Size:0.000} long)")
                 + (_hand != null ? $", hand {_spec.Hand} plays {_handClip!.Name}" : "")
+                + (_switchClip != null ? $", switch plays {_switchClip.Name}" : "")
                 + (Blast is Vector3 b ? FormattableString.Invariant($", blast at {b.X:0.000} {b.Y:0.000} {b.Z:0.000}") : "")
                 + (Light != 1 ? FormattableString.Invariant($", light x{Light:0.00}") : "");
         }

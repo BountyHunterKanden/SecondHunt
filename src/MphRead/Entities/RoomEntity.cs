@@ -1129,7 +1129,9 @@ namespace MphRead.Entities
                     v28 = Func21180A8(frustumItem.Info, _startPointList, portal.Points.Count, _destPointList);
                     if (v28 >= 3)
                     {
-                        Debug.Assert(frustumItem.Info.Index + v28 <= 10);
+                        // recomp: (was Debug.Assert(Index + v28 <= 10)) a doorway seen through several others can clip to more
+                        // corners than the 10 planes hold (a third-person camera: IndexOutOfRange). The planes past the 10th
+                        // are left off (a wider view: draws more, never less); below that, as before
                         // not entirely sure what it means for the index to be 0 or not
                         // --> basically we've got an "current count" (index) and a "new count" after adding v28?
                         // --> so not really the same usage as with the main frustum?
@@ -1160,7 +1162,11 @@ namespace MphRead.Entities
                                     normal = Vector3.Cross(vec2, vec1).Normalized();
                                 }
                                 var plane = new Vector4(normal, Vector3.Dot(normal, _scene.CameraPosition));
-                                nextFrustumItem.Info.Planes[index + j] = Scene.SetBoundsIndices(plane);
+                                bool roomForPlane = index + j < nextFrustumItem.Info.Planes.Length; // recomp: (above)
+                                if (roomForPlane)
+                                {
+                                    nextFrustumItem.Info.Planes[index + j] = Scene.SetBoundsIndices(plane);
+                                }
                                 Vector3 destPoint = _startPointList[j];
                                 if (Func2117F84(point1, ref destPoint) >= 0)
                                 {
@@ -1169,7 +1175,10 @@ namespace MphRead.Entities
                                     minY = MathF.Min(minY, destPoint.Y);
                                     maxY = MathF.Max(maxY, destPoint.Y);
                                 }
-                                nextFrustumItem.Info.Count++;
+                                if (roomForPlane)
+                                {
+                                    nextFrustumItem.Info.Count++;
+                                }
                             }
                         }
                     }
@@ -1483,6 +1492,8 @@ namespace MphRead.Entities
 
         // recomp: whether part partIndex has geometry around a spot (GetNodeRefContaining's box test and margins): a network
         // snap keeps the part it walked into when that part is still there (PlayerEntity.NetSnapNodeRef)
+        private readonly Stack<int> _partStack = new Stack<int>();
+
         public bool PartHasGeometryAt(int partIndex, Vector3 position)
         {
             if (_models.Count == 0 || partIndex < 0)
@@ -1490,9 +1501,13 @@ namespace MphRead.Entities
                 return false;
             }
             Model model = _models[0].Model;
-            var stack = new Stack<int>();
-            foreach (Node part in model.Nodes)
+            // (one stack kept, and no enumerator: a free or death camera asks every frame)
+            Stack<int> stack = _partStack;
+            stack.Clear();
+            IReadOnlyList<Node> nodes = model.Nodes;
+            for (int n = 0; n < nodes.Count; n++)
             {
+                Node part = nodes[n];
                 if (part.RoomPartId != partIndex || part.ChildIndex == -1)
                 {
                     continue;

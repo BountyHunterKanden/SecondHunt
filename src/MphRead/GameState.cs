@@ -1056,11 +1056,13 @@ namespace MphRead
             else if (time == 0)
             {
                 EscapePaused = !EscapePaused;
+                if (EscapeTimer >= 0) Console.WriteLine($"escape countdown {(EscapePaused ? "paused" : "running")} at {EscapeTimer:0} s");
             }
             else if (EscapeState != state || EscapeTimer == -1)
             {
                 EscapeTimer = time;
                 EscapePaused = false;
+                Console.WriteLine($"escape countdown started: {state}, {time:0} s"); // (Discord 12-15: the log couldn't tell)
                 if (state == EscapeState.Escape)
                 {
                     Sfx.QueueStream(VoiceId.VOICE_EVACUATE);
@@ -1101,15 +1103,18 @@ namespace MphRead
 
         // recomp: voices false = only the standings and team sums (a match's RESULTS capture: a match client's last points can
         // come after the frame's own UpdateState, release 0.2.0 F1), no "one kill to win" / "eliminated"
+        private static readonly int[] _prevTeamPoints = new int[PlayerEntity.SlotCapacity], _prevTeamDeaths = new int[PlayerEntity.SlotCapacity];
         public static void UpdateState(bool voices = true)
         {
             if (PlayerEntity.PlayerCount == 0)
             {
                 return;
             }
-            IReadOnlyList<PlayerEntity> players = PlayerEntity.Players;
-            int[] prevTeamPoints = new int[PlayerEntity.SlotCapacity];
-            int[] prevTeamDeaths = new int[PlayerEntity.SlotCapacity];
+            // recomp: no garbage per step (the players' view boxed, two arrays made)
+            ArraySegment<PlayerEntity> players = PlayerEntity.Players;
+            int[] prevTeamPoints = _prevTeamPoints, prevTeamDeaths = _prevTeamDeaths;
+            Array.Clear(prevTeamPoints);
+            Array.Clear(prevTeamDeaths);
             for (int i = 0; i < PlayerEntity.MaxPlayers; i++)
             {
                 prevTeamPoints[i] = TeamPoints[i];

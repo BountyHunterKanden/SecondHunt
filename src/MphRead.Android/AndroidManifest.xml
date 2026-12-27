@@ -23,5 +23,25 @@
         android:authorities="${replaysAuthority}"
         android:exported="false"
         android:grantUriPermissions="true" />
+    <!-- the garbage collector's settings, set just before the runtime starts (Java/GcSettings.java): one per process,
+         ahead of Mono's own providers (initOrder 1999999999 and down) -->
+    <provider android:name="com.mphrecomp.app.GcSettings" android:authorities="${replaysAuthority}.gc0" android:exported="false"
+        android:initOrder="2000000000" />
+    <provider android:name="com.mphrecomp.app.GcSettings$KeptCheck" android:authorities="${replaysAuthority}.gc1" android:exported="false"
+        android:initOrder="2000000000" android:process=":keptcheck" />
+    <provider android:name="com.mphrecomp.app.GcSettings$MoveSolve0" android:authorities="${replaysAuthority}.gc2" android:exported="false"
+        android:initOrder="2000000000" android:process=":movesolve0" />
+    <provider android:name="com.mphrecomp.app.GcSettings$MoveSolve1" android:authorities="${replaysAuthority}.gc3" android:exported="false"
+        android:initOrder="2000000000" android:process=":movesolve1" />
+    <provider android:name="com.mphrecomp.app.GcSettings$MoveSolve2" android:authorities="${replaysAuthority}.gc4" android:exported="false"
+        android:initOrder="2000000000" android:process=":movesolve2" />
+    <provider android:name="com.mphrecomp.app.GcSettings$MoveSolve3" android:authorities="${replaysAuthority}.gc5" android:exported="false"
+        android:initOrder="2000000000" android:process=":movesolve3" />
+    <provider android:name="com.mphrecomp.app.GcSettings$MoveSolve4" android:authorities="${replaysAuthority}.gc6" android:exported="false"
+        android:initOrder="2000000000" android:process=":movesolve4" />
+    <provider android:name="com.mphrecomp.app.GcSettings$MoveSolve5" android:authorities="${replaysAuthority}.gc7" android:exported="false"
+        android:initOrder="2000000000" android:process=":movesolve5" />
+    <provider android:name="com.mphrecomp.app.GcSettings$ReplayPrep" android:authorities="${replaysAuthority}.gc8" android:exported="false"
+        android:initOrder="2000000000" android:process=":replayprep" />
   </application>
 </manifest>

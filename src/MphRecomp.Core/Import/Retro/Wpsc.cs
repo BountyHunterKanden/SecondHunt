@@ -45,7 +45,19 @@ namespace MphRecomp.Import.Retro
                     "B1CL" or "B2CL" when echoes => r.Color(),
                     "B1SE" or "B2SE" or "FOFF" or "RNGE" when echoes => r.Real(),
                     "PJFX" when echoes => r.Int(),
+                    // the charged Power Beam's tail: a strip behind the shot (TTEX texture, TSCL / TECL its colours at the
+                    // shot and at the far end, TSZE width, TLEN length in widths, RTLA added)
+                    "TECL" or "TSCL" when echoes => r.Color(),
+                    "TLEN" or "TSZE" when echoes => r.Real(),
+                    "TTEX" when echoes => r.Texture(),
                     _ when mp3 || echoes => r.Any(tag),
+                    // Prime 1's (its Power Beam's: the arm cannon's shots)
+                    "PSOV" or "PSCL" or "POFS" or "OFST" => r.Vector(),
+                    "PCOL" => r.Color(),
+                    "PJFX" => r.Int(),
+                    "FOFF" or "RNGE" => r.Real(),
+                    "OHEF" => r.Asset("CMDL"),
+                    "VMD2" or "APSO" or "HOMG" or "AP11" or "AP21" or "AS11" or "AS12" or "AS13" or "EWTR" or "LWTR" or "SWTR" => r.Bool(),
                     _ => throw new InvalidDataException($"weapon property {tag} at {r.O - 4:x} is not known"),
                 };
             }

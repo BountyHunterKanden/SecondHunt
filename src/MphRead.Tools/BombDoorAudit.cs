@@ -80,9 +80,11 @@ namespace MphRead
             int absent = 0;
             foreach ((RoomMetadata room, List<short> doors) in bombRooms)
             {
-                foreach (Hunter hunter in new[] { Hunter.Samus }.Concat(_others))
+                // (null = Dark Samus: Samus's rig, no bombs, the Hyper Ball)
+                foreach (Hunter? seat in new Hunter?[] { Hunter.Samus, null }.Concat(_others.Select(h => (Hunter?)h)))
                 {
-                    using CampaignHost host = CampaignHost.Start(room.Name, hunter: hunter);
+                    Hunter hunter = seat ?? Hunter.Samus;
+                    using CampaignHost host = CampaignHost.Start(room.Name, hunter: hunter, character: seat == null ? "darksamus" : null);
                     CampaignInput Dialogs(int i) => new CampaignInput
                     {
                         SelectWeapon = BeamType.None,
@@ -107,9 +109,9 @@ namespace MphRead
                             opened = door.Flags.TestFlag(DoorFlags.ShouldOpen) || !door.Flags.TestFlag(DoorFlags.Closed);
                         }
                         // Samus: a ball door still needs a bomb or shot; others: it opens unless a story lock holds it
-                        bool ok = hunter == Hunter.Samus || startLocked ? !opened : opened;
+                        bool ok = seat == Hunter.Samus || startLocked ? !opened : opened;
                         if (ok) pass++; else fail++;
-                        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")} {room.Name} door #{id} as {hunter}: "
+                        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")} {room.Name} door #{id} as {(seat == null ? "Dark Samus" : hunter.ToString())}: "
                             + $"{(startLocked ? "locked" : "unlocked")} at load, {(opened ? "opened" : "stayed shut")} on approach");
                     }
                 }

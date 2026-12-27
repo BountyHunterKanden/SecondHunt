@@ -18,22 +18,32 @@ against it before each public build.
 | MoonSharp | 2.0.0 | BSD 3-clause (parts MIT) | `MoonSharp.Interpreter.dll` |
 | Concentus (C# port of the Opus codec), Logan Stromberg and the Opus authors | 2.2.2 | BSD 3-clause (the Opus licence) | `Concentus.dll` (online voice chat, milestone O8: `MphRecomp.Core/Online/Voice/`) |
 | SixLabors.ImageSharp | 3.1.12 | Six Labors Split License 1.0 (Apache 2.0 for open-source use) | `SixLabors.ImageSharp.dll` |
-| SixLabors.ImageSharp.Drawing, SixLabors.Fonts | 2.1.7, 2.1.3 | Six Labors Split License 1.0 (Apache 2.0 for open-source use) | `SixLabors.ImageSharp.Drawing.dll`, `SixLabors.Fonts.dll` (Linux test build only: its menu text and shapes) |
+| SixLabors.ImageSharp.Drawing, SixLabors.Fonts | 2.1.7, 2.1.3 | Six Labors Split License 1.0 (Apache 2.0 for open-source use) | `SixLabors.ImageSharp.Drawing.dll`, `SixLabors.Fonts.dll` (Linux only: its menu text and shapes) |
 | SoundFlow | 1.4.1 | MIT | `SoundFlow.dll` |
 | miniaudio (bundled by SoundFlow) | (SoundFlow 1.4.1) | MIT or Unlicense (used under MIT) | `libminiaudio.so` (Android, Linux), `miniaudio.dll` (Windows) |
-| GLFW (bundled by OpenTK as OpenTK.redist.glfw) | 3.4 | zlib | `glfw3.dll` (Windows), `libglfw.so.3` (Linux test build): the window, input and GL context |
-| SDL (Simple DirectMedia Layer), Sam Lantinga and the SDL contributors | 3.4.14 | zlib | `SDL3.dll` (Windows only: gamepads and their gyro) |
+| GLFW (bundled by OpenTK as OpenTK.redist.glfw) | 3.4 | zlib | `glfw3.dll` (Windows), `libglfw.so.3.3` (Linux): the window, input and GL context |
+| SDL (Simple DirectMedia Layer), Sam Lantinga and the SDL contributors | 3.4.14 | zlib | `SDL3.dll` (Windows), `libSDL3.so.0` (Linux): gamepads and their gyro |
+| ICU (International Components for Unicode), Unicode, Inc. and others | 72.1 | Unicode licence (ICU) | `libicudata.so`, `libicuuc.so`, `libicui18n.so` (Linux only: text sorting and casing for .NET) |
 | CommunityToolkit.HighPerformance | 8.4.2 | MIT | `CommunityToolkit.HighPerformance.dll` |
 | lzokay, Jack Andersen (AxioDL) | 2018 (ported to C#) | MIT | ported into `MphRecomp.Core.dll` (`Import/Retro/Lzo1x.cs`: LZO1X decompression for the Echoes / Prime 3 imports) |
-| System.IO.Hashing, .NET runtime, .NET for Android, .NET Windows Desktop (Windows Forms, System.Drawing) | 10.0.8 / 9.0 | MIT | Android: the `System.*`, `Mono.*`, `Java.Interop` assemblies and the runtime `.so` files; Windows: inside `SecondHunt.exe` (a self-contained .NET app) |
+| System.IO.Hashing, .NET runtime, .NET for Android, .NET Windows Desktop (Windows Forms, System.Drawing) | 10.0.8 / 9.0 | MIT | Android: the `System.*`, `Mono.*`, `Java.Interop` assemblies and the runtime `.so` files; Windows: inside `SecondHunt.exe` (a self-contained .NET app); Linux: the `System.*` assemblies and runtime `.so` files beside `SecondHunt` |
+| AppImage type-2 runtime (AppImage project), with musl libc, libfuse, squashfuse, zstd and zlib linked in | 20251108 | MIT (musl MIT, libfuse LGPL 2.1, squashfuse BSD 2-Clause, zstd BSD 3-Clause, zlib) | the start of the Linux `.AppImage` file: opens the image and starts the game; unmodified |
 
 Art made for Second Hunt by others, shipped with their permission:
 
 | Work | By | Permission | In the app as |
 |---|---|---|---|
-| Dark Samus stand-in (low-poly model, an edit of the game's Samus) | Limoki | given to the owner 2026-10-27 to ship in the app, credited as "Limoki" | `recipes/standin/DarkSamus/` inside `MphRecomp.Core.dll`: her geometry as edits to the user's own Samus model plus her texture layout and paint (no game geometry or pixels), built at run time by `Multiplayer/DarkSamusStandin.cs` |
-| Dark Samus stand-in morph ball (her own sphere and paint, not made from the game's art) | Limoki | given to the owner with the model, credited as "Limoki" | `recipes/standin/DarkSamusBall/` inside `MphRecomp.Core.dll`: her sphere and textures as plain data, drawn on the user's own Samus morph ball frame (its nodes and roll animation) by `Multiplayer/DarkSamusStandin.cs` |
-| Pirate Trooper stand-in (low-poly model with its own paint and glow, not made from the game's art) | Limoki | given to the owner 2026-12-05 for the no-import Trooper, credited as "Limoki" | `recipes/standin/Trooper/` inside `MphRecomp.Core.dll`: her mesh, UVs, paint, glow and skin weights on Second Hunt's own skeleton (`body.bin`, no animations), moved by Second Hunt's own animations built at run time by `Multiplayer/TrooperStandin.cs` |
+| Dark Samus stand-in (low-poly model, an edit of the game's Samus) | Limoki | given to Second Hunt 2026-10-27 to ship in the app, credited as "Limoki" | `recipes/standin/DarkSamus/` inside `MphRecomp.Core.dll`: her geometry as edits to the user's own Samus model plus her texture layout and paint (no game geometry or pixels), built at run time by `Multiplayer/DarkSamusStandin.cs` |
+| Dark Samus stand-in morph ball (her own sphere and paint, not made from the game's art) | Limoki | given to Second Hunt with the model, credited as "Limoki" | `recipes/standin/DarkSamusBall/` inside `MphRecomp.Core.dll`: her sphere and textures as plain data, drawn on the user's own Samus morph ball frame (its nodes and roll animation) by `Multiplayer/DarkSamusStandin.cs` |
+| Pirate Trooper stand-in (low-poly model with its own paint and glow, not made from the game's art) | Limoki | given to Second Hunt 2026-12-05 for the no-import Trooper, credited as "Limoki" | `recipes/standin/Trooper/` inside `MphRecomp.Core.dll`: her mesh, UVs, paint, glow and skin weights on Second Hunt's own skeleton (`body.bin`, no animations), moved by Second Hunt's own animations built at run time by `Multiplayer/TrooperStandin.cs` |
+| Pirate Trooper stand-in first-person arm cannon (low-poly model with its own rig, paint and weapon-switch animation, not made from the game's art) | Limoki | given to Second Hunt 2026-12-18, credited as "Limoki" | `recipes/standin/TrooperArm/` inside `MphRecomp.Core.dll`: her mesh, UVs, paint, rig and switch animation (`body.bin`, `Body.png`), as she made them (written by `MphRead.Tools/TrooperStandinTool.cs`) |
+| Holiday presents (five wrapped present models with their own textures, not made from the game's art) | Limoki | given to Second Hunt 2026-12-18 for Holiday mode, credited as "Limoki" | `Holiday/Presents/Present_1.glb` to `Present_5.glb` inside `MphRecomp.Core.dll`, as made by Limoki: read by `Holiday/HolidayPresentModels.cs` and drawn in place of the crates in Holiday mode |
+
+Work by others, used with credit:
+
+| Work | By | Full credits | In the app as |
+|---|---|---|---|
+| HD hunters from the Brawl trophies (Kanden, Noxus, Trace, Weavel, Sylux, Spire) and the HD alt forms of Noxus, Trace and Weavel: skeletons, skin weights, rest-pose shapes, piece placement and the pack's own shapes (the trophies themselves come from the player's own Brawl disc) | Lemurfot, "Metroid Prime Hunters - Hunter Model Pack" (Garry's Mod, Steam Workshop 3802382854), and the works it credits as its sources: Aje (3421936970), joe (128039921, 128040890), Toadoda (585888157) | `docs/CREDITS.md` | `recipes/bodies/*.trophy` + `.json` inside `MphRecomp.Core.dll`: skeletons, weights, placement and the pack's own shapes as plain data (no trophy triangles or textures), turned into bodies on the player's device by `Import/BrawlBody/TrophyImporter.cs` from the trophies on their own Brawl disc and the models in their own _Hunters_ ROM |
 
 The online server (`src/SecondHunt.Server/`, run on the project's own VPS; not part of the app) also uses:
 
@@ -349,7 +359,7 @@ redistributed to you under the same terms of the general Opus license dictated a
 
 ## SixLabors.ImageSharp
 
-(The same licence and grant cover SixLabors.ImageSharp.Drawing and SixLabors.Fonts in the Linux test build.)
+(The same licence and grant cover SixLabors.ImageSharp.Drawing and SixLabors.Fonts in the Linux build.)
 
 Licensed to this project under the **Apache License, Version 2.0**: the Six Labors Split License (below) grants Apache
 2.0 when the Work is consumed "in software licensed under an Open Source or **Source Available** license" (section 2,
@@ -673,7 +683,7 @@ freely, subject to the following restrictions:
    distribution.
 ```
 
-## SDL (`SDL3.dll`, Windows only)
+## SDL (`SDL3.dll`, `libSDL3.so.0`)
 
 ```text
 Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
@@ -694,6 +704,54 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 ```
+
+## ICU, International Components for Unicode (`libicudata`, `libicuuc`, `libicui18n`, Linux only)
+
+The licence below, with the notices of the parts ICU itself includes, is in the AppImage as `licenses/ICU-LICENSE.txt`
+(also https://github.com/unicode-org/icu/blob/release-72-1/icu4c/LICENSE).
+
+```text
+Copyright © 1991-2022 Unicode, Inc. All rights reserved.
+Distributed under the Terms of Use in https://www.unicode.org/copyright.html.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Unicode data files and any associated documentation
+(the "Data Files") or Unicode software and any associated documentation
+(the "Software") to deal in the Data Files or Software
+without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, and/or sell copies of
+the Data Files or Software, and to permit persons to whom the Data Files
+or Software are furnished to do so, provided that either
+(a) this copyright and permission notice appear with all copies
+of the Data Files or Software, or
+(b) this copyright and permission notice appear in associated
+Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT OF THIRD PARTY RIGHTS.
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS
+NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL
+DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE,
+DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THE DATA FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder
+shall not be used in advertising or otherwise to promote the sale,
+use or other dealings in these Data Files or Software without prior
+written authorization of the copyright holder.
+```
+
+## AppImage type-2 runtime (the start of the Linux `.AppImage` file)
+
+Source, unmodified: https://github.com/AppImage/type2-runtime at tag `20251108`, which builds it with musl libc, libfuse
+3.15.0 (LGPL 2.1), squashfuse 0.5.2 (BSD 2-Clause), zstd (BSD 3-Clause) and zlib. Its licence file ships in the app's
+`licenses` folder (`AppImage-runtime-LICENSE.txt`) with the licence of each library. The game doesn't link to any
+of them: the runtime is a separate program at the front of the file. `--appimage-extract` unpacks the game without it.
+
+Copyright (c) 2004-23 probonopd. MIT License (the same text as under "OpenTK" above).
 
 ## System.IO.Hashing, the .NET runtime, .NET for Android and the .NET Windows Desktop runtime
 

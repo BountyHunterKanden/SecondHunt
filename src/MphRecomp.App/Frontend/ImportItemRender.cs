@@ -110,7 +110,7 @@ internal sealed class ImportItemRender
     // a worker: a Scout Drone's body (bodies/<name>) and its idle pose's box; null body = nothing to draw
     static (CampaignRetroBody?, (Vector3, Vector3)?) LoadNative(ImportRenderJob job)
     {
-        CampaignRetroBody? body = CampaignRetroBody.TryLoad(Path.GetDirectoryName(job.Folder)!, job.Name);
+        CampaignRetroBody? body = CampaignRetroBody.TryLoad(Path.GetDirectoryName(job.Folder)!, job.Name, keep: false);
         return body == null ? (null, null) : (body, body.StillBox());
     }
 

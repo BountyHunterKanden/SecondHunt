@@ -28,6 +28,7 @@ namespace MphRead
         public static void Run(string[] args)
         {
             if (!ToolPaths.UseDesktopExtraction()) return;
+            if (args.Length >= 4 && args[1] == "brawl") { Brawl(Path.GetFullPath(args[2]), Path.GetFullPath(args[3])); return; }
             string? hd = FindUp(AppContext.BaseDirectory, Path.Combine("brawl_extract", "Converted"));
             if (hd == null)
             {
@@ -69,7 +70,68 @@ namespace MphRead
             if (s_fails > 0) Environment.ExitCode = 1;
         }
 
-        private sealed class Harness
+        // -pickertest brawl <data>/hd <pictures>: a public build with the HD Brawl hunters imported (<data>/import/ssbb.json +
+        // <data>/bodies) -- each one's chooser has the skin, a pick goes into the lobby and START GAME's setup; then an
+        // empty data folder: no chooser entry, straight to the lobby. MP_SHOTS=1: picker_brawl_<hunter>[_lobby].png
+        private static void Brawl(string hd, string pictures)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), $"pickertest_{Environment.ProcessId}");
+            bool saved = MphRecomp.Config.RecompSettings.PublicBuild;
+            MphRecomp.Config.RecompSettings.PublicBuild = true;
+            try
+            {
+                foreach (bool imported in new[] { true, false })
+                {
+                    MultiplayerMenu.CharacterHdRoot = imported ? hd : Path.Combine(dir, "none", "hd");
+                    MultiplayerMenu.CharacterPicturesDir = imported ? pictures : Path.Combine(dir, "none", "pictures");
+                    Directory.CreateDirectory(MultiplayerMenu.CharacterHdRoot);
+                    CharacterPictures.Invalidate();
+                    for (int slot = 0; slot < 7; slot++)
+                    {
+                        string name = $"brawl{slot}{(imported ? "" : "_none")}";
+                        Directory.CreateDirectory(Path.Combine(dir, name));
+                        File.WriteAllText(Path.Combine(dir, name, "recomp_settings.json"), "{\"UnlockEverything\": true}");
+                        var h = new Harness(dir, name);
+                        h.ToSelectHunter();
+                        var icon = MultiplayerMenu.HunterIconTap(slot);
+                        h.Tap(icon.X, icon.Y);
+                        h.Tap(icon.X, icon.Y);
+                        var ch = h.S.Multiplayer.ChooserProbe;
+                        string? skin = ch?.Skins.FirstOrDefault(k => k.StartsWith("SSBB", StringComparison.Ordinal));
+                        if (!imported)
+                        {
+                            Check(skin == null, $"not imported, slot {slot}: no HD skin offered (page {h.Page})");
+                            continue;
+                        }
+                        if (slot == 0)
+                        {
+                            Check(skin == null, "Samus: no Brawl skin");
+                            continue;
+                        }
+                        Check(skin != null && ch!.Value.Skins[0] == Characters.Original, $"slot {slot}: {ch?.Title}: {(ch == null ? "no chooser" : String.Join(", ", ch.Value.Skins))}");
+                        if (skin == null) continue;
+                        h.Shot("brawl_" + skin);
+                        var tap = ch!.Value.Taps[ch.Value.Skins.IndexOf(skin)];
+                        h.Tap(tap.X, tap.Y, 90);
+                        h.Shot("brawl_" + skin + "_lobby");
+                        Check(h.Page == MultiplayerMenu.LobbyPage, $"{skin}: picked, in the lobby (page {h.Page})");
+                        h.Tap(223, 170); // ADD BOT, then START GAME as WithModels does
+                        foreach ((int x, int y, int wait) in new[] { (98, 139, 10), (154, 63, 10), (212, 139, 40), (195, 41, 140) }) h.Tap(x, y, wait);
+                        Check(h.Setup?.Contains(skin, StringComparison.Ordinal) == true, $"{skin}: START GAME's setup wears it ({(h.Setup == null ? "no start" : h.Setup.Length + " chars")})");
+                    }
+                }
+            }
+            finally
+            {
+                MphRecomp.Config.RecompSettings.PublicBuild = saved;
+                MultiplayerMenu.CharacterHdRoot = MultiplayerMenu.CharacterPicturesDir = null;
+                Directory.Delete(dir, recursive: true);
+            }
+            Console.WriteLine(s_fails == 0 ? "PASS pickertest brawl" : $"FAIL pickertest brawl ({s_fails} failed)");
+            if (s_fails > 0) Environment.ExitCode = 1;
+        }
+
+        internal sealed class Harness
         {
             public readonly FrontendSession S;
             public readonly List<string> Log = new();
@@ -541,6 +603,16 @@ namespace MphRead
                 }
                 return taken;
             }
+            // the skins are looked up on a worker: frames go by until its log line says they are all in (at most ~2 s)
+            List<string> Queued(Harness h, int lookups)
+            {
+                for (int i = 0; i < 200 && h.Log.Count(l => l.Contains("queued ahead of SELECT HUNTER")) < lookups; i++)
+                {
+                    System.Threading.Thread.Sleep(10);
+                    h.Run(1);
+                }
+                return Drain();
+            }
             Drain();
             CharacterPictures.HostRenders = true;
             CharacterPictures.Invalidate();
@@ -549,14 +621,14 @@ namespace MphRead
                 var h = new Harness(dir, "warm");
                 h.S.Start(18);
                 h.Run(30);
-                List<string> first = Drain();
                 string[] need = { "MP1PowerTrooper", "MP1IceTrooper", "MP1WaveTrooper", "MP1PlasmaTrooper", "MP2DarkSamus", "MP3DarkSamus", "MP1VariaSuit" };
+                List<string> first = Queued(h, 1);
                 Check(need.All(first.Contains), $"the menus' start queues every skin's pictures before SELECT HUNTER ({first.Count}: {String.Join(", ", first.Take(8))}...)");
                 h.Run(30);
                 Check(Drain().Count == 0, "... once (nothing queued again while nothing changed)");
                 h.S.Recomp.Import.Changed?.Invoke(); // (an import ended)
                 h.Run(5);
-                List<string> again = Drain();
+                List<string> again = Queued(h, 2);
                 Check(need.All(again.Contains), $"an import's end queues them again ({again.Count})");
             }
             finally

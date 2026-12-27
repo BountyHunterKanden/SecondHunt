@@ -18,7 +18,10 @@ namespace MphRead
     //   -replaypreptest ... live   the same, but the replay is fed to the child as a live match's would be (ReplayFeed:
     //       its first KeySteps, then about 600 steps a second, the end mark last) and the child follows the feed; a
     //       network match's events go in as its host records them (a step's events just before the step)
-    //   -replaypreptest ... guest[=cut|late|leave|rejoin]   (instant seek always [67c67ed8]) a network guest's live prepare: the
+    //       pause=<seconds>: the match paused that long at 40% (no steps written); its keyframes must still be whole
+    //   -replaypreptest <file> gone   a feed's app paused past StallMs, then killed: the prepare waits through the pause and
+    //       stops only once the app is gone (12-26: it gave up after 30 s of any pause)
+    //   -replaypreptest ... guest[=cut|late|leave|rejoin]   (instant seek always) a network guest's live prepare: the
     //       recording as a host makes it goes through ReplayLiveSender into a guest's ReplayLiveMirror (blobs out of order,
     //       the first record blob before the head), and the child follows the guest's feed; cut: the stream stops at 70%
     //       (the link lost) and the host's whole file fills the rest (ReplayLiveMirror.Complete); late: this guest joins at
@@ -40,6 +43,7 @@ namespace MphRead
             string target = args.Length > 1 && !args[1].Contains('=') ? args[1] : "all";
             string? prep = args.FirstOrDefault(a => a.StartsWith("prep="))?[5..];
             bool live = args.Contains("live");
+            _pauseSeconds = int.TryParse(args.FirstOrDefault(a => a.StartsWith("pause="))?[6..], out int ps) ? ps : 0;
             string? guest = args.Contains("guest") ? "whole" : args.FirstOrDefault(a => a.StartsWith("guest="))?[6..];
             int seeks = int.TryParse(args.FirstOrDefault(a => a.StartsWith("seeks="))?[6..], out int n) ? n : 16;
             _walkDiff = args.FirstOrDefault(a => a.StartsWith("walkdiff="))?[9..];
@@ -48,6 +52,11 @@ namespace MphRead
             if (target == "all") files.AddRange(Goldens.Select(g => Path.Combine(GoldenDir(), g.Name + ReplayLibrary.Extension)));
             else if (File.Exists(target)) files.Add(target);
             else files.AddRange(target.Split(',').Select(t => Path.Combine(GoldenDir(), t + ReplayLibrary.Extension)));
+            if (args.Contains("gone"))
+            {
+                GoneTest(files[0], child: args.Contains("feeder"));
+                return;
+            }
             if (prep != null)
             {
                 // (diagnostics) warm=<replay>: prepare another replay in this process first, as a reused Android prepare process does
@@ -116,6 +125,65 @@ namespace MphRead
         }
 
         static string? _walkDiff;
+        static int _pauseSeconds;
+
+        // gone: the feeder child feeds 1200 steps and then nothing, as a paused match; killed once the pause has lasted past
+        // StallMs. The prepare's end of the feed must still be waiting then, and stop soon after
+        static void GoneTest(string path, bool child)
+        {
+            ReplayFile rec = ReplayFile.Load(path);
+            if (child)
+            {
+                List<ReplayStep> all = rec.Steps.ToList();
+                rec.Steps.Clear();
+                rec.NetEvents.Clear();
+                var feed = new ReplayFeed(rec, Path.Combine(Path.GetTempPath(), "mph-prep", "gone-data"));
+                for (int i = 0; i < 1200; i++)
+                {
+                    rec.Steps.Add(all[i]);
+                    if (feed.Step()) Console.WriteLine("FED " + feed.ReplayPath);
+                    if (i % 60 == 0) System.Threading.Thread.Sleep(50);
+                }
+                Console.Out.Flush();
+                System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
+                GC.KeepAlive(feed);
+            }
+            string exe = Environment.ProcessPath ?? "dotnet";
+            var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false };
+            if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                psi.ArgumentList.Add(typeof(ReplayTest).Assembly.Location);
+            foreach (string a in new[] { "-replaypreptest", path, "gone", "feeder" }) psi.ArgumentList.Add(a);
+            using Process p = Process.Start(psi)!;
+            string? why = null;
+            try
+            {
+                string? fed = null;
+                while (fed == null && p.StandardOutput.ReadLine() is string line)
+                    if (line.StartsWith("FED ")) fed = line[4..].Trim();
+                if (fed == null) why = "the feed never began";
+                else
+                {
+                    ReplayFile got = ReplayFile.Load(fed);
+                    ReplayFeed.Follower follower = ReplayFeed.Follow(got, fed);
+                    var reading = System.Threading.Tasks.Task.Run(() => { while (follower.More()) { } });
+                    if (reading.Wait(ReplayFeed.StallMs + 12000)) why = $"the prepare gave up on a paused match (at {got.Steps.Count} steps)";
+                    else
+                    {
+                        var sw = Stopwatch.StartNew();
+                        p.Kill();
+                        if (!reading.Wait(ReplayFeed.StallMs + 5000)) why = "the prepare still waits for an app that's gone";
+                        else Console.WriteLine($"       waited through the pause; stopped {sw.Elapsed.TotalSeconds:0.0} s after the app went, {got.Steps.Count} steps");
+                        if (why == null && ReplayFeed.IsLive(fed)) why = "the feed's files weren't cleaned up";
+                    }
+                }
+            }
+            finally
+            {
+                if (!p.HasExited) p.Kill();
+            }
+            Console.WriteLine(why == null ? "PASS: a paused feed is kept, a dead one let go" : "FAIL: " + why);
+            Environment.ExitCode = why == null ? 0 : 1;
+        }
 
         // the probe's value in this copy (walkdiff=): null where the kind gives this side nothing
         static void SetWalkProbe(bool viewer)
@@ -340,6 +408,7 @@ namespace MphRead
                         child = System.Threading.Tasks.Task.Run(() => warm == null ? RunChild(ChildArgs("-replaypreptest", fed, "prep=" + sidecar)) : RunChild(ChildArgs("-replaypreptest", fed, "prep=" + sidecar, warm)));
                     }
                     if (i % 60 == 0) System.Threading.Thread.Sleep(100);
+                    if (i == all.Count * 4 / 10 && _pauseSeconds > 0) System.Threading.Thread.Sleep(_pauseSeconds * 1000);
                 }
                 while (nextEvent < events.Count) rec.NetEvents.Add(events[nextEvent++]); // (after the last step: none applied)
                 feed.End();

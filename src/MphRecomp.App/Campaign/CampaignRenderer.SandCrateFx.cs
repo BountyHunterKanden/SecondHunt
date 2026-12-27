@@ -67,7 +67,7 @@ internal sealed partial class CampaignRenderer
         // HOLIDAY MODE: a present bursts into paper and ribbon instead (CampaignRenderer.HolidayPresents.cs)
         if (MphRecomp.Holiday.HolidaySnow.Enabled)
         {
-            BurstPresent(at);
+            BurstPresent(at, PresentKind(s));
             return;
         }
         if (s.Debris.Count == 0) return;

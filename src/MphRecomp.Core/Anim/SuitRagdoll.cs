@@ -123,6 +123,7 @@ namespace MphRecomp.Anim
         public SuitRagdoll(PlayerRagdoll doll, Matrix4[] bones, int[] parent, string?[] dsName, Matrix4 model)
         {
             int n = bones.Length;
+            dsName = WithPelvis(dsName);
             _model = model;
             _modelInv = model.Inverted();
             _rest = new Matrix4[n];
@@ -215,6 +216,17 @@ namespace MphRecomp.Anim
             ("L_hip", "L_knee", PlayerRagdoll.LKnee), ("L_knee", "L_ankle", PlayerRagdoll.LAnkle),
             ("R_hip", "R_knee", PlayerRagdoll.RKnee), ("R_knee", "R_ankle", PlayerRagdoll.RAnkle),
         };
+
+        // Trace's and Noxus's DS rigs have no Pelvis: their hips hang from Skeleton_Root, so on a body mapped to one that bone
+        // is the ragdoll's pelvis (here only: the fitted ice places its pieces by the same names)
+        static string?[] WithPelvis(string?[] dsName)
+        {
+            int root = Array.IndexOf(dsName, "Skeleton_Root");
+            if (root < 0 || Array.IndexOf(dsName, "Pelvis") >= 0) return dsName;
+            var named = (string?[])dsName.Clone();
+            named[root] = "Pelvis";
+            return named;
+        }
 
         static int DriverOfBone(string?[] dsName, int i) => i < dsName.Length && dsName[i] is string s ? PlayerRagdoll.DriverOf(s) : -1;
 

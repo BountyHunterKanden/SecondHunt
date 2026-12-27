@@ -3,7 +3,7 @@ using OpenTK.Mathematics;
 
 namespace MphRead.Entities
 {
-    // recomp: a charged Hyper Beam shot (the release and its stream, Metadata/HyperBeam.cs) flies as Corruption's PhazonBurst
+    // recomp: Dark Samus's charged Hyper Beam shot (the release and its stream, Metadata/HyperBeam.cs) flies as Corruption's PhazonBurst
     // does (WPSC 019855c26606c969, SamGunFx.pak; owner 11-14 "curl the sim too": its damage goes where it's drawn). Each
     // frame (the sim's 60 Hz is Corruption's) its local velocity eases toward the WIND's: vel += (wind - vel) * 0.125, wind =
     // (RAND(-0.5, 0.5) taken afresh each frame, KEYP_Y, KEYP_Z at the percent of its life), in metres a frame; it starts at

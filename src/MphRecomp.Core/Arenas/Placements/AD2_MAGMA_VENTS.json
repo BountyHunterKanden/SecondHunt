@@ -2,7 +2,7 @@
   "Room": "AD2 MAGMA VENTS",
   "RoomId": 112,
   "Arena": "Council Chamber",
-  "Saved": "2026-10-10 13:51:30",
+  "Saved": "2026-12-27 01:42:55",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -21,9 +21,30 @@
         -18.225
       ],
       "RespawnSeconds": 10
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        -16.923,
+        22.08,
+        -0.692
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        -17.097,
+        22.085,
+        -2.391
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

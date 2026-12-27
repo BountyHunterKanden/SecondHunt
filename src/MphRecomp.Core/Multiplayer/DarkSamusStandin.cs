@@ -200,10 +200,12 @@ namespace MphRecomp.Multiplayer
                 int baseMesh = Enumerable.Range(0, src.Meshes.Count).First(m => src.Materials[src.Meshes[m].MaterialId].Name == baseName);
                 Material baseMat = src.Materials[src.Meshes[baseMesh].MaterialId];
 
-                (Texture tex, List<TextureData> data) = LoadPng(open, jm.GetProperty("image").GetString()!, lift: lift);
+                (Texture tex, TextureData[] data) = LoadPng(open, jm.GetProperty("image").GetString()!, lift: lift);
                 textures.Add(tex);
                 textureData.Add(data);
 
+                // the base mesh's most common colour mode, for the corners the recipe adds
+                float baseMode = romCorners[baseMesh].Length > 0 ? romCorners[baseMesh].GroupBy(c => c.Mode).MaxBy(g => g.Count())!.Key : 2;
                 bool newPart = true;
                 var corners = new List<Corner>();
                 foreach (JsonElement jc in jm.GetProperty("corners").EnumerateArray())
@@ -236,7 +238,7 @@ namespace MphRecomp.Multiplayer
                         {
                             Matrix = matrix, Pos = new Vector3(F(2), F(3), F(4)), Uv = new Vector2(F(5), F(6)),
                             R = F(7), G = F(8), B = F(9), Normal = new Vector3(F(10), F(11), F(12)),
-                            Mode = romCorners[baseMesh].Length > 0 ? romCorners[baseMesh].GroupBy(c => c.Mode).MaxBy(g => g.Count())!.Key : 2,
+                            Mode = baseMode,
                         });
                     }
                 }
@@ -256,7 +258,7 @@ namespace MphRecomp.Multiplayer
                 if (jm.TryGetProperty("glow", out JsonElement jg))
                 {
                     float strength = jm.TryGetProperty("glowStrength", out JsonElement js) ? js.GetSingle() : 1f;
-                    (Texture glowTex, List<TextureData> glowData) = LoadPng(open, jg.GetString()!, strength);
+                    (Texture glowTex, TextureData[] glowData) = LoadPng(open, jg.GetString()!, strength);
                     textures.Add(glowTex);
                     textureData.Add(glowData);
                     // only the triangles whose texture box holds some glow (the body's map lights a few percent of it)
@@ -366,7 +368,7 @@ namespace MphRecomp.Multiplayer
         }
 
         // whether any texel in the uv box of a triangle has alpha (texture repeat wraps)
-        static bool Glows(List<TextureData> data, int width, int height, Vector2 a, Vector2 b, Vector2 c)
+        static bool Glows(TextureData[] data, int width, int height, Vector2 a, Vector2 b, Vector2 c)
         {
             int x0 = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)) * width), x1 = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)) * width);
             int y0 = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) * height), y1 = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) * height);
@@ -390,12 +392,13 @@ namespace MphRecomp.Multiplayer
 
         // her PNG as a direct-colour texture (DS 1-bit alpha), its colour times lift (kept below the cap as a whole);
         // glow: a glow map drawn see-through over the body, standing in for Blender's added emission
-        static (Texture, List<TextureData>) LoadPng(Func<string, Stream?> open, string file, float? glow = null, float lift = 1f)
+        static (Texture, TextureData[]) LoadPng(Func<string, Stream?> open, string file, float? glow = null, float lift = 1f)
         {
             static uint Five(float v) => (uint)Math.Clamp((int)MathF.Round(v / 255f * 31), 0, 31);
             using Stream s = open(file) ?? throw new FileNotFoundException(file);
             using Image<Rgba32> img = Image.Load<Rgba32>(s);
-            var data = new List<TextureData>(img.Width * img.Height);
+            var data = new TextureData[img.Width * img.Height];
+            int at = 0;
             for (int y = 0; y < img.Height; y++)
             {
                 for (int x = 0; x < img.Width; x++)
@@ -413,13 +416,13 @@ namespace MphRecomp.Multiplayer
                         _ = g;
                         byte a = Math.Min(p.A, (byte)250);
                         uint gc = Five(p.R) | Five(p.G) << 5 | Five(p.B) << 10 | (a > 0 ? 0x8000u : 0);
-                        data.Add(new TextureData(gc, a));
+                        data[at++] = new TextureData(gc, a);
                         continue;
                     }
                     bool solid = p.A >= 128;
                     float l = max * lift > 255 ? 255f / max : lift;
                     uint c = Five(p.R * l) | Five(p.G * l) << 5 | Five(p.B * l) << 10 | (solid ? 0x8000u : 0);
-                    data.Add(new TextureData(c, solid ? (byte)255 : (byte)0));
+                    data[at++] = new TextureData(c, solid ? (byte)255 : (byte)0);
                 }
             }
             return (new Texture(TextureFormat.DirectRgb, (ushort)img.Width, (ushort)img.Height), data);

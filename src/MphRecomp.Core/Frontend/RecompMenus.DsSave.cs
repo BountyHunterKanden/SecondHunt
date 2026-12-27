@@ -13,7 +13,7 @@ namespace MphRecomp.Frontend
         private RowModel DsSaveTransferRow() => new()
         {
             Label = "import/export\nds save",
-            Description = "import a metroid prime hunters ds save into a campaign file, or export a file as a ds save for an emulator or flashcart.",
+            Description = "import a metroid prime hunters ds save into a campaign file, or export a file as a ds save",
             Value = () => "OPEN",
             Step = _ => DsSaveTransfer?.Invoke(),
             Action = true,

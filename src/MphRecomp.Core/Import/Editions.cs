@@ -21,6 +21,7 @@ namespace MphRecomp.Import
     //   A file entry may add "editionName": the recipe-style path this disc keeps the file under when it isn't "name" (the
     //   original Prime 3 disc has the revised Trilogy mixes as other files); the recipe then reads that file instead.
     //     "items": [ "guns/MP1PowerSuit", "hd/MP1PowerSuit" ] }
+    //   "revisions": [ 1 ] (optional): only discs with that header revision -- for a disc carrying the game's own id (USA Rev 1)
     // Only ids, paths and hashes: never game data (docs/IMPORT_PIPELINE.md section 3).
     public sealed class ImportEdition
     {
@@ -28,13 +29,31 @@ namespace MphRecomp.Import
         public string DiscFolder = "", RecipeFolder = "";   // "MP1/" on the disc is "" in the recipes; "" on the disc is "MP3/"
         public string[] DiscPrefixes = Array.Empty<string>();
         public string[] Extensions = Array.Empty<string>();
+        // "revisions": [ 1 ]: a disc carrying the game's own id (Metroid Prime USA Rev 1 / Rev 2 / Korea are all GM8E01) is
+        // this edition only at these header revisions; an edition with none matches its prefixes at any revision
+        public int[] Revisions = Array.Empty<int>();
         public readonly HashSet<string> Items = new(StringComparer.Ordinal);
+        // "labelled": { "tracks/MP3Bryyo": "Europe mix" }: songs this disc makes in its own mix (owner 2026-12-11 "Import,
+        // labelled"): made from this disc and marked with the label (TrackCatalog.LabelFile), the song list shows it
+        public readonly Dictionary<string, string> Labelled = new(StringComparer.Ordinal);
         // (recipe path, recipe SHA-1) -> the SHA-1 that file has on this disc
         readonly Dictionary<(string, string), string> _hashes = new();
         // recipe path (lower case) -> the recipe-style path this disc has that file under
         readonly Dictionary<string, string> _names = new();
 
+        // it changes nothing: same folders, no renamed files, every file the recipe's own (Trilogy Europe's Prime 3, whose
+        // R3MP01 id is already Prime 3's own "R3M": read as the game's own disc, with the same result)
+        public bool Identity => DiscFolder == RecipeFolder && _names.Count == 0 && _hashes.All(h => h.Key.Item2 == h.Value);
+
         public bool Matches(string discId) => DiscPrefixes.Any(p => discId.StartsWith(p, StringComparison.Ordinal));
+
+        public bool Matches(string discId, int revision) => Matches(discId) && (Revisions.Length == 0 || Revisions.Contains(revision));
+
+        // how closely it names the disc: the longest matching prefix, a listed revision counting above any prefix ("R3MP"
+        // Trilogy Europe beats "R3M" Trilogy for an R3MP01 disc, whatever order the files load in)
+        public int Closeness(string discId, int revision) =>
+            DiscPrefixes.Where(p => discId.StartsWith(p, StringComparison.Ordinal)).Select(p => p.Length).DefaultIfEmpty(0).Max()
+            + (Revisions.Contains(revision) ? 100 : 0);
 
         public bool Accepts(string path, string recipeSha1, string sha1) =>
             _hashes.TryGetValue((path.ToLowerInvariant(), recipeSha1.ToLowerInvariant()), out string? want)
@@ -55,6 +74,10 @@ namespace MphRecomp.Import
                 Game = Str("game"), Id = id, Title = Str("title"), Platform = Str("platform"),
                 DiscFolder = Str("discFolder"), RecipeFolder = Str("recipeFolder"), DiscPrefixes = Strs("discPrefixes"), Extensions = Strs("extensions"),
             };
+            if (r.TryGetProperty("revisions", out JsonElement revs) && revs.ValueKind == JsonValueKind.Array)
+            {
+                ed.Revisions = revs.EnumerateArray().Select(x => x.GetInt32()).ToArray();
+            }
             if (ed.Game.Length == 0 || ed.DiscPrefixes.Length == 0) throw new InvalidDataException($"edition {id}: game and discPrefixes are required");
             if (r.TryGetProperty("files", out JsonElement files))
             {
@@ -71,6 +94,10 @@ namespace MphRecomp.Import
                 }
             }
             foreach (string item in Strs("items")) ed.Items.Add(item);
+            if (r.TryGetProperty("labelled", out JsonElement lab) && lab.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty l in lab.EnumerateObject()) ed.Labelled[l.Name] = l.Value.GetString() ?? "";
+            }
             return ed;
         }
 

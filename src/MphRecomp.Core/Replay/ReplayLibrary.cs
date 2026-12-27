@@ -23,13 +23,16 @@ namespace MphRecomp.Replay
 
         // Writes the replay (to a temporary name first, so a crash mid-write never leaves a cut file under the real
         // name), then drops the oldest unpinned ones past KeepRecent. Returns the new file's path.
-        public static string Save(string dataDir, ReplayFile file, DateTime when)
+        // playedHere: a match this device played on this build (recorded it, or took part and got the host's file): it plays
+        // here from the moment it's saved (ReplayVerdict.MarkPlayable). false: one that came later from elsewhere (a served
+        // match's copy taken from the server's mailbox at a later login), which the menus' check plays first (ReplayProof).
+        // name: NameFor's, when it was made before (a save on another thread: SaveOnThread)
+        public static string Save(string dataDir, ReplayFile file, DateTime when, bool playedHere = true, string? name = null)
         {
             ReplayData.ReplaysRoot = dataDir;
             string dir = RecentDir(dataDir);
             Directory.CreateDirectory(dir);
-            string arena = MphRecomp.Multiplayer.MatchArenas.Find(file.Settings.Arena)?.InGameName ?? file.Settings.Arena;
-            string name = $"{when:yyyyMMdd-HHmmss} {file.Settings.Mode} {Clean(arena)}";
+            name ??= NameFor(file, when);
             string path = Path.Combine(dir, name + Extension);
             for (int i = 2; File.Exists(path); i++)
             {
@@ -38,8 +41,38 @@ namespace MphRecomp.Replay
             string tmp = path + ".tmp";
             file.Save(tmp);
             File.Move(tmp, path);
+            if (playedHere) ReplayVerdict.MarkPlayable(path, file, "played on this build");
             Prune(dataDir);
             return path;
+        }
+
+        // a saved match's file name, without its extension: "<when> <mode> <arena>"
+        public static string NameFor(ReplayFile file, DateTime when)
+        {
+            string arena = MphRecomp.Multiplayer.MatchArenas.Find(file.Settings.Arena)?.InGameName ?? file.Settings.Arena;
+            return $"{when:yyyyMMdd-HHmmss} {file.Settings.Mode} {Clean(arena)}";
+        }
+
+        // ---- a match's end saves on its own thread (MatchReplay.SaveAtMatchEnd) ----
+
+        private static System.Threading.Thread? s_saving;
+
+        // true while a finished match's replay is still being written (and marked playable)
+        public static bool Saving => s_saving is { IsAlive: true };
+
+        // `save` on a thread of its own, one at a time. A foreground thread: the app closing waits for it
+        public static void SaveOnThread(Action save)
+        {
+            WaitSaved();
+            var thread = new System.Threading.Thread(() => save()) { Name = "replay save", IsBackground = false };
+            s_saving = thread;
+            thread.Start();
+        }
+
+        // whoever lists the replays waits for one still being written (not the save itself)
+        public static void WaitSaved()
+        {
+            if (s_saving is { } thread && thread != System.Threading.Thread.CurrentThread) thread.Join();
         }
 
         // a part of a replay saved as a replay of its own (ReplayClip.Cut: steps from..to of `source`, read from
@@ -67,6 +100,8 @@ namespace MphRecomp.Replay
             string tmp = path + ".tmp";
             clip.Save(tmp);
             File.Move(tmp, path);
+            // (its steps are the source's: one that plays on this build makes a clip that does)
+            if (ReplayVerdict.Proven(sourcePath, source)) ReplayVerdict.MarkPlayable(path, clip, "a clip of a replay that plays on this build");
             return path;
         }
 
@@ -123,6 +158,7 @@ namespace MphRecomp.Replay
         // the most recently saved replay, pinned or not (null = none yet)
         public static string? Newest(string dataDir)
         {
+            WaitSaved();
             return Recent(dataDir).Concat(Pinned(dataDir)).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
         }
 
@@ -165,15 +201,18 @@ namespace MphRecomp.Replay
 
         public static IReadOnlyList<ReplayInfo> List(string dataDir)
         {
+            WaitSaved(); // (the match just played is in it)
             ReplayData.ReplaysRoot = dataDir;
             var list = new List<ReplayInfo>();
+            Func<IReadOnlyList<ReplayMod>, string?>? mods = null;
+            string? me = MphRecomp.Online.OnlineIdentity.Load(dataDir)?.FriendCode; // (whose seat in a shared one is "you": LocalSeat)
             foreach ((string path, bool pinned) in Recent(dataDir).Select(p => (p, false)).Concat(Pinned(dataDir).Select(p => (p, true))))
             {
-                list.Add(Describe(path, pinned));
+                list.Add(Describe(path, pinned, mods) with { MyCode = me });
             }
             foreach (string path in Shared(dataDir))
             {
-                list.Add(Describe(path, pinned: false) with { Shared = true });
+                list.Add(Describe(path, pinned: false, mods) with { Shared = true, MyCode = me });
             }
             return list.OrderByDescending(i => Path.GetFileName(i.Path), StringComparer.Ordinal).ToList();
         }
@@ -201,7 +240,14 @@ namespace MphRecomp.Replay
             return (header, steps);
         }
 
-        public static ReplayInfo Describe(string path, bool pinned)
+        // recorded with gameplay mods: never waits for the menus' check (ReplayProof skips it without a look at the mods)
+        internal static bool Modded(string path)
+        {
+            try { return LoadHeaderCached(path).Header.Mods.Count > 0; }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+        }
+
+        public static ReplayInfo Describe(string path, bool pinned, Func<IReadOnlyList<ReplayMod>, string?>? modsCheck = null)
         {
             string name = Path.GetFileNameWithoutExtension(path);
             DateTime? when = DateTime.TryParseExact(name.Length >= 15 ? name[..15] : "", "yyyyMMdd-HHmmss",
@@ -215,13 +261,18 @@ namespace MphRecomp.Replay
                 {
                     MphRecomp.Arenas.Editor.MapShare.FromReplay(ReplayFile.Load(path).Attachments);
                 }
-                string? refused = ReplayPlayer.CheckBeforeStart(header);
+                string? refused = ReplayPlayer.CheckBeforeStart(header, modsCheck);
                 if (refused == null && header.Data.Length > 0)
                 {
-                    refused = ReplayData.Compare(header.Data, ReplayData.Fingerprint(header.Settings.Arena, header.Settings.Mode), header.Settings.Arena);
+                    refused = ReplayData.Compare(header.Data, ReplayData.Fingerprint(header.Settings.Arena, header.Settings.Mode), header.Settings.Arena, header.Settings.Mode);
                 }
                 refused ??= ReplayVerdict.Refused(path, header);
-                return new ReplayInfo(path, pinned, when, title, header, steps, refused);
+                // not yet seen to play exactly on this build (another build's, a friend's, an opened file): greyed like a
+                // refused one until the menus' check has played it (ReplayProof; owner 2026-12-11). A modded match can't be
+                // played headless, so it keeps the checks above only (CheckBeforeStart's mods and version), as before.
+                bool pending = refused == null && header.Mods.Count == 0 && !ReplayVerdict.Proven(path, header);
+                if (pending) refused = ReplayProof.PendingText;
+                return new ReplayInfo(path, pinned, when, title, header, steps, refused) { Pending = pending };
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
@@ -293,6 +344,8 @@ namespace MphRecomp.Replay
         string? Refused)
     {
         public bool PlaysHere => Refused == null;
+        // greyed only until the menus' check has played it on this build (ReplayProof): Refused is ReplayProof.PendingText
+        public bool Pending { get; init; }
         // from someone else (replays/shared/: a friend's shared replay, or a file opened with or shared to the app)
         public bool Shared { get; init; }
         // a clip (ReplayClip) ends where it was cut, not early
@@ -313,10 +366,28 @@ namespace MphRecomp.Replay
         }
         public IReadOnlyList<MphRecomp.Multiplayer.MatchPlayer> Players =>
             (IReadOnlyList<MphRecomp.Multiplayer.MatchPlayer>?)Header?.Settings.Players ?? Array.Empty<MphRecomp.Multiplayer.MatchPlayer>();
-        // this device's player in it (the one who recorded it, or a guest's own seat in the host's file: ReplayFile.ViewerSeat)
-        public int LocalSeat => Header?.ViewerSeat ?? 0;
-        // whether a seat is this device's player (STREAMING: ReplayFile.IsOwnSeat)
-        public bool IsOwnSeat(int seat) => Header?.IsOwnSeat(seat) ?? seat == LocalSeat;
+        // this device's friend code when the list was read (null = never went online, or a row not from ReplayLibrary.List)
+        public string? MyCode { get; init; }
+        // this device's player in it, -1 = none (REPLAYS' "you", its ringed icon, win/loss). One this device saved: the seat it
+        // played (ReplayFile.ViewerSeat: the recorder, or a guest's own seat in the host's file), right even after its friend
+        // code changed. One from someone else (Shared), or a served match host's file with no seat of its own: only the seat
+        // with this device's friend code, none if it wasn't in the match (12-11, unprimed's report: a replay AB shared showed
+        // AB's seat as "you", so they looked like a player in a match they weren't in).
+        public int LocalSeat => Header == null ? -1
+            : !Shared && !(Header.Settings.ServedHost && Header.OwnSeat < 0) ? Header.ViewerSeat
+            : SeatWithCode(MyCode);
+        // whether a seat is this device's player (STREAMING: ReplayFile.IsOwnSeat; a shared one: LocalSeat, never the sender's)
+        public bool IsOwnSeat(int seat) => Shared ? seat >= 0 && seat == LocalSeat : Header?.IsOwnSeat(seat) ?? false;
+        private int SeatWithCode(string? code)
+        {
+            if (Header == null || string.IsNullOrEmpty(code)) return -1;
+            string want = code.Replace("-", "").Replace(" ", "");
+            foreach (ReplaySeatIdentity id in Header.Identities)
+            {
+                if (id.FriendCode != null && id.FriendCode.Replace("-", "").Replace(" ", "") == want) return id.Seat;
+            }
+            return -1;
+        }
         // "" a local match, "LAN", "online" (format 19)
         public string Net => Header?.Net ?? "";
         // a seat's online identity as the match had it (format 17+; null = none known: a bot, an older file)

@@ -41,6 +41,9 @@ namespace MphRecomp.Import.Retro
             public int LoopStart, LoopEnd;
             // KEYF (Corruption): the driver value at the first key (F: keys per driver unit)
             public float KeyStart;
+            // ISWT of an ADVn that reads its own PAPn (last frame's value plus a step: the Grenchler's 543f0fa7, its debris'
+            // turn): run frame by frame back to its first value whatever the library's rules (RetroParticles EvalReal)
+            public bool ReadsItself;
             public Elem? Kid(int i) => i < Kids.Length ? Kids[i] : null;
             public override string ToString() => Kind;
         }
@@ -51,8 +54,8 @@ namespace MphRecomp.Import.Retro
         public readonly Dictionary<string, Elem?> Props = new(StringComparer.Ordinal);
         public readonly List<Spawn> Spawns = new();
         public int SpawnEndFrame;
-        public bool Echoes { get; private set; }  // read from Echoes (RetroParticleSystem keys its KEYE by it)
-        public bool Mp3 { get; private set; }     // read from Corruption
+        public bool Echoes { get; internal set; }  // read from Echoes (RetroParticleSystem keys its KEYE by it)
+        public bool Mp3 { get; internal set; }     // read from Corruption
 
         public Elem? this[string tag] => Props.TryGetValue(tag, out Elem? e) ? e : null;
         public bool Flag(string tag) => this[tag]?.B ?? false;
@@ -123,6 +126,8 @@ namespace MphRecomp.Import.Retro
                     "PSIV" or "PSOV" or "ILOC" or "IVEC" or "POFS" or "PMOP" or "PMRT" or "PMSC" or "SSPO" or "SEPO" or "LOFF"
                         or "LDIR" => r.Vector(),
                     "PSVM" or "VEL1" or "VEL2" or "VEL3" or "VEL4" => r.Mod(),
+                    "VAV1" or "VAV2" or "VAV3" when mp3 || echoes => r.Vector(),
+                    "DFLG" when echoes => r.Flags(),
                     "PSTS" or "GRTE" or "SIZE" or "ROTA" or "LENG" or "WIDT" or "LINT" or "LFOR" or "LSLA" or "ADV1" or "ADV2"
                         or "ADV3" or "ADV4" or "ADV5" or "ADV6" or "ADV7" or "ADV8" => r.Real(),
                     "PSLT" or "PSWT" or "MBSP" or "MAXP" or "LTME" or "SEED" or "NCSY" or "CSSD" or "NDSY" or "PISY" or "SISY"
@@ -145,7 +150,18 @@ namespace MphRecomp.Import.Retro
                     _ => throw new InvalidDataException($"particle property {tag} at {r.O - 4:x} is not known"),
                 };
             }
+            for (char n = '1'; n <= '8'; n++)
+            {
+                if (p["ADV" + n] is Elem { Kind: "ISWT" } adv) adv.ReadsItself = Reads(adv, "PAP" + n);
+            }
             return p;
+        }
+
+        static bool Reads(Elem e, string kind)
+        {
+            if (e.Kind == kind) return true;
+            foreach (Elem? k in e.Kids) if (k != null && Reads(k, kind)) return true;
+            return false;
         }
 
         // A swoosh (SWHC, "SWSH"): a ribbon trailing the system that owns it (a PART's SSWH), read like a PART: Metaforce's
@@ -238,13 +254,19 @@ namespace MphRecomp.Import.Retro
 
             // quad n (1 or 2) as a PMUS system: one particle at the effect origin for nLFT frames, a square of nTEX scaled
             // 2 * nSZE across (PMUS corners are +-0.5), turned nROT about +Y, coloured nCLR; null when it has no texture
-            public Part? Quad(int n)
+            // (echoes: run by Echoes' rules, RetroParticles.EchoesFull)
+            // (prime1: by Prime 1's; neither: Corruption's. whole: its cannon's marks, see below)
+            public Part? Quad(int n, bool echoes = false, bool prime1 = false, bool whole = false)
             {
                 if (this[$"{n}TEX"] is not Elem tex || tex.Id is 0 or UInt32.MaxValue) return null;
                 static Elem R(float f) => new() { Cat = Cat.Real, Kind = "CNST", F = f };
                 static Elem I(int i) => new() { Cat = Cat.Int, Kind = "CNST", I = i };
-                Elem size = this[$"{n}SZE"] is Elem s ? new Elem { Cat = Cat.Real, Kind = "MULT", Kids = new Elem?[] { s, R(2) } } : R(2);
-                var p = new Part { Mp3 = true };
+                // nSZE is the square's whole width in Prime 1 and Echoes (their CDecal halves it before it sets the corners), and in
+                // Corruption (rs5mp3_p.dol 0x80494844, 0x804939a8, corners 0x80493d68). The shipped Hyper Beam mark stays at the
+                // +-nSZE it has always had; Corruption's cannon asks for the whole width
+                float across = echoes || prime1 || whole ? 1 : 2;
+                Elem size = this[$"{n}SZE"] is Elem s ? new Elem { Cat = Cat.Real, Kind = "MULT", Kids = new Elem?[] { s, R(across) } } : R(across);
+                var p = new Part { Mp3 = !echoes && !prime1, Echoes = echoes };
                 p.Props["PMUS"] = new Elem { Cat = Cat.Bool, Kind = "BOOL", B = true };
                 // a decal draws only its quads (CDecal), never the system's sprite (RDOP's default would add a SIZE 0.1
                 // billboard of nTEX, alpha-blended: quad 1's opaque-black glow showed as a dark square mid-mark)
@@ -361,6 +383,17 @@ namespace MphRecomp.Import.Retro
                 throw new InvalidDataException($"property {tag} at {save - 4:x} is not known");
             }
 
+            // Echoes' DFLG: CNST, a kind and its byte count, then the bits (BITF: 4 bytes)
+            public Elem Flags()
+            {
+                Tag();
+                string k = Tag();
+                int n = I32();
+                if (k == "BITF" && n == 4) return new Elem { Cat = Cat.Int, Kind = "CNST", I = I32() };
+                O += Math.Max(0, n);
+                return new Elem { Cat = Cat.Int, Kind = "CNST" };
+            }
+
             public Elem? Bool()
             {
                 Tag();
@@ -416,6 +449,7 @@ namespace MphRecomp.Import.Retro
                     case "KEYF" when Ext: return KeyF(Cat.Real);
                     case "KPIN" when Ext: return E(Cat.Real, k, Real());
                     case "GTCP" when Ext: return E(Cat.Real, k);
+                    case "OCSP" when Ext: return E(Cat.Real, k, Int()); // up and down over n frames each (RetroParticles.EvalReal)
                     case "TOCS" when Ext: return E(Cat.Real, k, Bool(), Int(), Int(), Int());   // Echoes, in a Splinter effect: shape read from the disc, meaning not known
                 }
                 throw new InvalidDataException($"real element {k} at {O - 4:x} is not known");
@@ -439,8 +473,16 @@ namespace MphRecomp.Import.Retro
                     case "RTOV": return E(Cat.Vector, k, Real());
                     case "PLOC": case "PLCO": case "PVEL": case "PSOF": case "PSOU": case "PSOR": case "PSTR": return E(Cat.Vector, k);
                     case "CTVC": return E(Cat.Vector, k, Color());
+                    // Corruption, of the bolt being born: where its start emitter put it, and that start's velocity made 1 long
+                    // (rs5mp3_p.dol 0x803e46d8 / 0x803e4660; PowerChargePost's arc 842a6a45, FEMT), no arguments
+                    case "PITR" or "PINV" when Mp3: return E(Cat.Vector, k);
                     case "RNDV" when Ext: return E(Cat.Vector, k, Real());
                     case "PNCV" when Ext: return E(Cat.Vector, k);   // Echoes, no arguments (Splinter PMOV, under PMOO false)
+                    case "NORM" when Ext: return E(Cat.Vector, k, Vector());   // Echoes: the vector's direction, one long
+                    // Echoes: a vector kept from the particle's birth (the two slots key its Y, Z beside X on the element)
+                    case "KPIN" when Ext: return E(Cat.Vector, k, Vector(), new Elem { Cat = Cat.Real, Kind = "SLOT" }, new Elem { Cat = Cat.Real, Kind = "SLOT" });
+                    // Echoes: the particle's own vector parameter n (VAVn), no arguments (PowerCharge's f033703c: COLR = VRTC(PAP1, ...))
+                    case "PAP1" or "PAP2" or "PAP3" or "PAP4" or "PAP5" or "PAP6" or "PAP7" or "PAP8" when Ext: return E(Cat.Vector, k);
                     case "KEYF" when Ext: return KeyF(Cat.Vector, 3);
                 }
                 throw new InvalidDataException($"vector element {k} at {O - 4:x} is not known");
@@ -484,6 +526,7 @@ namespace MphRecomp.Import.Retro
                     case "SWRL": return E(Cat.ModVector, k, Vector(), Vector(), Real(), Real());
                     case "BNCE": return E(Cat.ModVector, k, Vector(), Vector(), Real(), Real(), Bool());
                     case "SPHV" when Ext: return E(Cat.ModVector, k, Vector(), Real(), Mod());
+                    case "SWLC" when Ext: return E(Cat.ModVector, k, Real(), Real()); // Corruption: a room's own pull (none on a cannon's hit)
                 }
                 throw new InvalidDataException($"mod-vector element {k} at {O - 4:x} is not known");
             }
@@ -554,6 +597,7 @@ namespace MphRecomp.Import.Retro
         public uint DefaultEffect => Ids.TryGetValue("DEFS", out uint v) ? v : 0;
         public uint DefaultSound => Ids.TryGetValue("DSFX", out uint v) ? v : UInt32.MaxValue;
         public uint DefaultDecal => Ids.TryGetValue("DDCL", out uint v) ? v : 0;  // a DPSC (Part.Dpsc)
+        public uint BodyEffect => Ids.TryGetValue("CRTS", out uint v) ? v : 0;    // a living thing's (Corruption)
 
         public static Crsc Load(byte[] b, bool mp3 = false)
         {

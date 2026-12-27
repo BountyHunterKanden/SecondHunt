@@ -69,7 +69,9 @@ if ($Imports) {
     if (Test-Path $copy) { Remove-Item -Recurse -Force $copy }
     New-Item -ItemType Directory -Force "$copy\import" | Out-Null
     Copy-Item -Recurse (Join-Path $Imports 'arenas') "$copy\arenas"
-    Copy-Item (Join-Path $Imports 'import\mp2.json') "$copy\import\mp2.json"
+    # every game's manifest (mp1.json = Prime, mp2.json = Echoes): the folder below replaces the server's whole imports
+    # folder, so a missing manifest drops that game's arenas (2026-12-10: this copied mp2.json only)
+    Copy-Item (Join-Path $Imports 'import\*.json') "$copy\import\"
     Get-ChildItem -Recurse -File $copy -Include *.png, *.wav | Remove-Item
     $tar = Join-Path $env:TEMP 'secondhunt-imports.tar.gz'
     tar -czf $tar -C $copy .

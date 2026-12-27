@@ -99,6 +99,57 @@ namespace MphRecomp.Render
             "  return d * (x * x) / max(k.x + k.y * x + k.z * x * x, 1e-6);\n" +
             "}\n";
 
+        // uTint.w -2, a Prime cannon's lights under another beam (owner 2026-12-26: "the exact same type of gradient for the
+        // equivalent colors of the different beams"). The disc's strips are white, yellow and red mixed; the same mix of
+        // white, the weapon's light tone (uTint) and its deep tone (uTintDeep), so a pixel moves as the Power Beam's does
+        // (owner on vc 1170: a hue turn per pixel flickered at the strips' far, muted end)
+        public const string LightTurn = "uniform vec3 uTintDeep;\n" +
+            "vec3 lturn(vec3 c){ return vec3(c.b)+(c.g-c.b)*uTint.rgb+(c.r-c.g)*uTintDeep; }\n";
+
+        // MPH's own light colour for the Power Beam (and the Volt Driver, missiles and Omega Cannon): 255,189,0 on its gun
+        static readonly OpenTK.Mathematics.Vector3 s_mphAmber = new(1, 189 / 255f, 0);
+
+        // the uTint (and LightTurn's uTintDeep) that shows a Prime cannon's lights in MPH's colour for the weapon: the disc's own
+        // where MPH's is the Power Beam's. Else the disc's yellow and red each keep their hue's distance from the strip's mean
+        // around the weapon's hue: the yellow toward the weapon's lighter neighbour (yellow, cyan, magenta), the red toward its
+        // pure red, green or blue and never past it (red would turn pink), darker there by as much as the disc's red is darker
+        // than its mean. The mean hue is measured on the strip's texture: 56.7 degrees on Prime 1's and Echoes' discs, 58.8 on
+        // Corruption's
+        public static OpenTK.Mathematics.Vector4 LightTurnTint(OpenTK.Mathematics.Vector3 weapon, string game, out OpenTK.Mathematics.Vector3 deep)
+        {
+            deep = default;
+            float v = System.MathF.Max(weapon.X, System.MathF.Max(weapon.Y, weapon.Z)), d = v - System.MathF.Min(weapon.X, System.MathF.Min(weapon.Y, weapon.Z));
+            if ((weapon - s_mphAmber).LengthSquared < 0.0001f || d <= 0) return new(1, 1, 1, -1);
+            // (hues in sixths of the circle)
+            float h = v == weapon.X ? (weapon.Y - weapon.Z) / d : v == weapon.Y ? 2 + (weapon.Z - weapon.X) / d : 4 + (weapon.X - weapon.Y) / d;
+            if (h < 0) h += 6;
+            // which way is lighter: up from red, green and blue (0, 2, 4), down in the other sixths; pure green toward yellow,
+            // lighter than cyan
+            bool up = (int)h % 2 == 0 && h != 2;
+            float mean = (game == "mp3" ? 58.8f : 56.7f) / 60;
+            OpenTK.Mathematics.Vector3 Tone(float hue)
+            {
+                float o = hue - mean, t = up ? System.MathF.Max(h + o, System.MathF.Floor(h)) : System.MathF.Min(h - o, System.MathF.Ceiling(h));
+                float k = o < 0 ? System.Math.Clamp(System.MathF.Pow(HueLum(hue) / HueLum(mean) * HueLum(h) / HueLum(t), 1 / 2.2f), 0, 1) : 1;
+                return k * OpenTK.Mathematics.Vector3.Lerp(OpenTK.Mathematics.Vector3.One, HueColour(t), d / v);
+            }
+            deep = Tone(0);
+            return new(Tone(1), -2);
+        }
+
+        static OpenTK.Mathematics.Vector3 HueColour(float h)
+        {
+            float C(float at) => System.Math.Clamp(System.MathF.Abs((h + at) % 6 - 3) - 1, 0, 1);
+            return new(C(0), C(4), C(2));
+        }
+
+        // how much light a pure hue gives off (Rec. 709, the stored values taken to light by 2.2)
+        static float HueLum(float h)
+        {
+            OpenTK.Mathematics.Vector3 c = HueColour(h);
+            return 0.2126f * System.MathF.Pow(c.X, 2.2f) + 0.7152f * System.MathF.Pow(c.Y, 2.2f) + 0.0722f * System.MathF.Pow(c.Z, 2.2f);
+        }
+
         public const string Frag =
             "#version 300 es\n" +
             "precision highp float;\n" +
@@ -254,7 +305,17 @@ namespace MphRecomp.Render
             // Prime 4 Sylux (uTint2.w>0.5, only ever her): only her saturated blue armour takes the colour t; her grey
             // underlayer (chest core, waist, thighs) stays dark grey with a hint of the colour, as vanilla's (owner 2026-10-29)
             "vec3 tSyl(vec3 t, float ts, float tl){ if(uTint2.w<0.5) return t; float m=max(uTint.r,max(uTint.g,uTint.b));\n" +
-            "  return mix(tl*mix(vec3(0.85),uTint.rgb/max(m,0.01),0.3), t, smoothstep(0.38,0.5,ts)); }\n" +
+            "  return mix(tl*mix(vec3(0.85),uTint.rgb/max(m,0.01),0.3), t, uTint2.w>800.0 ? smoothstep(0.08,0.2,ts) : smoothstep(0.38,0.5,ts)); }\n" +
+            // the HD Brawl hunters (BrawlHunterColours; the same tint): uTint2.w + 400 = shaded by luminance (Spire's crystals
+            // are shaded by hue, orange to yellow, at full brightness), + 800 and more = faintly coloured armour takes the colour too
+            "float tLum(vec3 c, float tl){ return uTint2.w>400.0 && uTint2.w<800.0 ? clamp(dot(c,vec3(0.299,0.587,0.114))*1.5-0.4,0.0,1.0) : tl; }\n" +
+            // Weavel (uTint2.w + 1200): his visor, the line round it, his lamps and blades keep their own shading in the lights
+            // colour (a team's: the team's). wlm = is a texel of his colour map a lamp's (yellow to orange); wvl = the finished
+            // pixel c with its warm hue swapped for L's: as pale, as bright and as deep toward the edges as it was, by mask m over
+            // the body's colour b (one brightness for the lot drew the visor and blade flat, owner 2026-12-25)
+            "float wlm(vec3 t){ float v=max(t.r,max(t.g,t.b)), n=min(t.r,min(t.g,t.b)); return smoothstep(0.28,0.42,(v-n)/max(v,0.01))*smoothstep(0.2,0.45,v)*(1.0-smoothstep(50.0,62.0,tHue(t,v,n))); }" +
+            " vec3 wvl(vec3 b, vec3 c, float m){ vec3 L=uTint.w<8.5 ? uTint.rgb : uTint2.rgb; L/=max(max(L.r,max(L.g,L.b)),0.01); float v=max(c.r,max(c.g,c.b)), n=min(c.r,min(c.g,c.b));" +
+            " float p=dot(c,vec3(0.299,0.587,0.114))/max(v,0.01); vec3 o=v*mix(vec3(1.0),L,clamp(0.25+0.95*(v-n)/max(v,0.01),0.0,1.0))*mix(0.72,1.0,smoothstep(0.55,0.85,p)); return mix(b,o,m); }\n" +
             // a suit texel in the seat's colours; ro 0 paint (lit: a group's shading kept at 65% around its new colour), 1 a mask
             // (shine: hue only, its greys stay), 2 a glow
             "vec3 suitc(vec3 c, vec3 cb, vec4 k, int ro){ float v=max(c.r,max(c.g,c.b)), n=min(c.r,min(c.g,c.b)); \n" +
@@ -307,6 +368,7 @@ namespace MphRecomp.Render
             "    : (k.a>=0.5 && k.r>0.5) ? min(uTint2.rgb*(0.35+0.65*v/uTintRef.y),vec3(1.0)) : (k.a>=0.5 && k.g>0.5) ? min(uTint4.rgb*(0.35+0.65*v/uTint3.w),vec3(1.0))\n" +
             "    : uTintRef.w<0.5 ? c : min((uTintRef.w>1.5 ? uTint2.rgb : uTint.rgb)*(0.35+0.65*v/uTintRef.z),vec3(1.0));\n" +
             "  return gl ? r : mix(g, r, smoothstep(0.12,0.25,s)); }\n" +
+            LightTurn +
             "void main(){\n" +
             "  for(int i=0;i<4;i++){ gC[i]=uReg[i].rgb; gA[i]=uReg[i].a; }\n" +
             "  gPix = false; gNe = vec3(0.0, 0.0, 1.0);\n" +
@@ -315,7 +377,7 @@ namespace MphRecomp.Render
             "  bool anyFs=false;\n" +
             // the first texture's own colour, before lighting: a trooper copy colours only his coloured texels (the lit
             // colour made his black armour's shine bright enough to colour, owner 2026-10-29)
-            "  vec4 gT0=vec4(-1.0); vec3 gGl=vec3(0.0);\n" +
+            "  vec4 gT0=vec4(-1.0); vec3 gGl=vec3(0.0); float gM=1.0;\n" +
             // a trooper's glow layer: his 2nd stage adds a texture (x his KONST colour on Power) onto the lit black body; that
             // is exactly his coloured parts, so a copy swaps only it (owner 2026-10-29 "isolate the colored parts")
             "  vec3 gE=vec3(-1.0), gB=vec3(0.0), gS=vec3(0.0);\n" +
@@ -326,6 +388,9 @@ namespace MphRecomp.Render
             "    if(uTint.w>1.5 && uTint.w<2.5 && tm==uTintUnit) gTex.rgb=uTint.rgb*max(gTex.r,max(gTex.g,gTex.b));\n" +
             "    if(uGlowTint.w>1.5 && tm==uTintUnit){ gGl+=uGlowTint.rgb*max(gTex.r,max(gTex.g,gTex.b)); gTex.rgb=vec3(0.0); }\n" +
             "    if(tm>=0 && gT0.a<-0.5) gT0=vec4(gTex.rgb,1.0);\n" +
+            // (Weavel's lamps: his colour map's yellow, and all his glow map lights, the third of four stages; his plume, two
+            // stages, is red hair; one stage or no texture = a blade's glow, its trail)
+            "    if(uTint2.w>1200.0 && tm>=0){ if(s==0) gM=uNumStages==2 ? 0.0 : uNumStages==1 ? 1.0 : wlm(gTex.rgb); else if(s==2 && uNumStages==4) gM=max(gM, smoothstep(0.12,0.4,max(gTex.r,max(gTex.g,gTex.b)))); }\n" +
             "    if(uTintWarm==4 && tm>=0 && uNumStages==4 && (s==0 || s==3)) gTex.rgb = dZone(gTex.rgb);\n" +
             "    if(uTint2.w<-0.5 && uTintWarm!=4 && (s==0 || s==2) && tm>=0 && uTint.w>6.5 && uTint.w<10.5) gTex.rgb=trs(gTex.rgb, clamp(uTint.w>8.5 ? uTint.w-9.0 : uTint.w-7.0, 0.0, 1.0));\n" +
             "    bool fs=false; int roS=-1;\n" +
@@ -368,26 +433,28 @@ namespace MphRecomp.Render
             // sockets through the glass: under a full recolour a face pixel is one flat colour, the glass's, dark (owner 2026-10-24)
             "  if(anyFs && uTint.w>11.5){ float mf=max(uTint3.r,max(uTint3.g,uTint3.b)); fc=min(uTint3.rgb*(0.2/max(mf,0.01)),vec3(1.0)); }\n" +
             "  if(uTint.w>0.5 && uTint.w<1.5) fc=uTint.rgb*max(fc.r,max(fc.g,fc.b));\n" +
-            "  if(uTint.w<-0.5) fc*=uTint.rgb;\n" +
+            // (w -2: a Prime cannon's lights in a weapon's colour, their own gradient kept: LightTurn)
+            "  if(uTint.w<-1.5) fc=lturn(fc); else if(uTint.w<-0.5) fc*=uTint.rgb;\n" +
             "  if(uTint.w>2.5 && uTint.w<8.5){ bool glo=uTint.w>6.5; bool arm=uTint.w>4.5 && !glo; float tk=uTint.w-(glo?7.0:(arm?5.0:3.0));\n" +
-            "    float tl=max(fc.r,max(fc.g,fc.b)); float ts=tl>0.0?(tl-min(fc.r,min(fc.g,fc.b)))/tl:0.0;\n" +
+            "    float tl=max(fc.r,max(fc.g,fc.b)); float ts=tl>0.0?(tl-min(fc.r,min(fc.g,fc.b)))/tl:0.0; float tl0=tl; tl=tLum(fc,tl);\n" +
             "    vec3 tt=uTint.rgb*(0.16+0.84*tl);\n" +
             "    if(glo) tt=mix(tt*0.8, uTint.rgb*0.8+vec3(0.35), smoothstep(0.45,0.85,tl));\n" +
-            "    tt=tSyl(tt,ts,tl);\n" +
+            "    tt=tSyl(tt,ts,tl0);\n" +
             // uTint2.w -1, a trooper: only his coloured parts (saturated, or bright like the Ice trooper's white) take
             // the colour, his black armour kept (owner 2026-10-29)
             "    if(uTint2.w<-0.5 && gE.r>=0.0) tt=trg(gB+gC[0]-gS,gE); else if(uTint2.w<-0.5) tk*=trp(gT0,ts,tl);\n" +
             "    fc=mix(fc, tt, arm ? tk*(1.0-smoothstep(0.25,0.6,ts)) : tk); }\n" +
-            "  if(uTint.w>8.5 && uTint.w<10.5){ float tk=uTint.w-9.0; float tl=max(fc.r,max(fc.g,fc.b)); float ts=tl>0.0?(tl-min(fc.r,min(fc.g,fc.b)))/tl:0.0;\n" +
+            "  if(uTint.w>8.5 && uTint.w<10.5){ float tk=uTint.w-9.0; float tl=max(fc.r,max(fc.g,fc.b)); float ts=tl>0.0?(tl-min(fc.r,min(fc.g,fc.b)))/tl:0.0; float tl0=tl; tl=tLum(fc,tl);\n" +
             "    bool dsc=uTint2.w>-0.5 && uTint2.w<0.5; float lm=dsc ? max(smoothstep(0.2,0.7,ts)*smoothstep(0.25,0.75,tl), smoothstep(0.88,1.0,tl)*(1.0-smoothstep(0.2,0.45,ts))) : smoothstep(0.35,0.6,ts)*smoothstep(0.35,0.6,tl);\n" +
-            "    if(uTint2.w>0.5) lm=smoothstep(0.3,0.5,ts)*smoothstep(0.4,0.65,tl)*(1.0-smoothstep(18.0,30.0,tHd(tHue(fc,tl,min(fc.r,min(fc.g,fc.b))),uTint2.w-1.0)));\n" +
+            "    if(uTint2.w>0.5) lm=smoothstep(0.3,0.5,ts)*smoothstep(0.4,0.65,tl)*(1.0-smoothstep(18.0,30.0,tHd(tHue(fc,tl0,min(fc.r,min(fc.g,fc.b))),mod(uTint2.w,400.0)-1.0))); if(uTint2.w>1200.0) lm=0.0;\n" +
             "    if(uTint2.w<-0.5){ lm=0.0; tk*=trp(gT0,ts,tl); }\n" +
             "    if(uTintWarm>0) lm=0.0;\n" +
-            "    vec3 ta=tSyl(uTint.rgb*(0.28+1.0*tl),ts,tl); vec3 tb=min(uTint2.rgb*(0.55+0.75*tl)+vec3(0.10*tl),vec3(1.0));\n" +
+            "    vec3 ta=tSyl(uTint.rgb*(0.28+1.0*tl),ts,tl0); vec3 tb=min(uTint2.rgb*(0.55+0.75*tl)+vec3(0.10*tl),vec3(1.0));\n" +
             // Dark Samus copies (dsc): darker body, a wider soft lights mask, her white-hot visor core kept as a pale shade of the lights (owner 2026-11-06)
             "    if(dsc){ ta=uTint.rgb*(0.14+0.78*tl); tb=min(uTint2.rgb*(0.45+0.95*tl)+vec3(0.15*tl),vec3(1.0)); tb=mix(tb,vec3(1.0),0.7*smoothstep(0.9,1.0,tl)*(1.0-smoothstep(0.2,0.45,ts))); }\n" +
             "    if(uTint2.w<-0.5 && gE.r>=0.0){ ta=trg(gB+gC[0]-gS,gE); tk=uTint.w-9.0; }\n" +
             "    fc=mix(fc, mix(ta,tb,lm), tk); }\n" +
+            "  if(uTint2.w>1200.0) { if(uTint.w>6.5 && uTint.w<10.5) fc=wvl(fc,fc0,gM); }\n" +
             "  if(uTintWarm==1 || uTintWarm==3) fc=mix(fc, fc0, smoothstep(0.04,0.16,fc0.r-fc0.b));\n" +
             "  if(uTintWarm==3) fc=mix(fc, fc0, smoothstep(0.5,0.8,fc0.r));\n" +
             "  if(uTintWarm==4) fc=fc0;\n" +
@@ -476,9 +543,13 @@ namespace MphRecomp.Render
         static readonly float[] Identity3 = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 
         // The texture matrices at `seconds`: each scrolling layer moved by its speed x time (wrapped: textures repeat)
-        public static float[] ScrolledTexMtx(GxMaterial m, Params p, double seconds)
+        public static float[] ScrolledTexMtx(GxMaterial m, Params p, double seconds) =>
+            ScrolledTexMtx(m, p, seconds, new float[p.TexMtx.Length]);
+
+        // ... into the caller's own buffer (72 floats), for a draw every frame: no garbage
+        public static float[] ScrolledTexMtx(GxMaterial m, Params p, double seconds, float[] t)
         {
-            var t = (float[])p.TexMtx.Clone();
+            Array.Copy(p.TexMtx, t, p.TexMtx.Length);
             for (int i = 0; i < 8; i++)
             {
                 var L = m.Layers[i];

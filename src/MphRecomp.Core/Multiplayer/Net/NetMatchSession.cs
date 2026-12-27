@@ -145,7 +145,7 @@ namespace MphRecomp.Multiplayer.Net
             public string OversizeNote = ""; // (P8: the first oversize packet's blocks)
             // (P8: whole snapshots sent without extras + handoff because they didn't fit: the base this joiner really has)
             public readonly Dictionary<uint, SnapshotDelta.Encoded> Trimmed = new();
-            public int TrimmedSends, DeferredSends; // (Fruity P2: deltas sent with the base's extras + handoff)
+            public int TrimmedSends, DeferredSends, ShotsHeld, ItemsHeld, CoreSends; // (Fruity P2: deltas sent with the base's extras + handoff; 12-09: sends without the shot slots / the items / the ragdolls)
             // arrival jitter: each packet's arrival time less its input's due time (seq at 60 Hz), spread per window
             public double TransitMin = Double.MaxValue, TransitMax = Double.MinValue;
             public int JitterFrames, JitterFramesBefore;
@@ -188,6 +188,17 @@ namespace MphRecomp.Multiplayer.Net
 
         // ---------------------------------------------------------------- client state
         private Snapshot? _latestSnap;
+        // client (12-25): the snapshots a newer one passed before the game thread took them, oldest first: a Wi-Fi hold-up
+        // (100 ms every 10 s on the owner's router) hands over 6-8 at once, and with only the newest kept the others slid the
+        // way in between on a straight line, legs standing. The game takes the newest; RemoteSmoothing gets these too
+        private readonly Queue<Snapshot> _passedSnaps = new();
+        private const int MaxPassedSnaps = 32;
+        public static bool KeepPassedSnaps { get; set; } = Environment.GetEnvironmentVariable("MPH_PUPPET_OLD") != "1"; // (dev: 1 = as before)
+
+        public bool TryTakePassedSnapshot(out Snapshot snap)
+        {
+            lock (_lock) return _passedSnaps.TryDequeue(out snap!);
+        }
         private uint _lastSnapTick;
         private int _snapsReceived;
         // O5: deltas rebuilt here (and acked in every input), the last inputs sent (each packet carries 4)
@@ -649,7 +660,7 @@ namespace MphRecomp.Multiplayer.Net
             {
                 return;
             }
-            SnapshotDelta.Encoded? cur = null, noShots = null;
+            SnapshotDelta.Encoded? cur = null, noShots = null, bare = null, core = null;
             lock (_lock)
             {
                 LivesStamp(snap); // (Fruity P4: before it's encoded)
@@ -681,66 +692,74 @@ namespace MphRecomp.Multiplayer.Net
                     {
                         baseSnap = null; // (SnapshotDelta.Write sends it whole)
                     }
-                    byte[] packet = new byte[1 + SnapshotDelta.MaxSize(cur)];
+                    // Fruity's rule (their snapshot is laid out to fit one datagram: NetSession.cpp's static_assert, the items
+                    // getting what room is left): a joiner gets a snapshot that fits every turn, never none. Skipping an oversize
+                    // one left the joiner on an old base, so every later delta was as big and the whole as well: 2026-12-09
+                    // served Capture T1TXV9 (8 seats, whole 1421 B) and 12-07 D6FV9T skipped ~40% of sends, then all of them,
+                    // and every phone ended its match 10 s later. So these copies are tried in order and the first that fits
+                    // goes out and is remembered as what this joiner rebuilds (its next base):
+                    //   0 the delta; 1 with the base's extras + handoff (the client keeps its own a frame longer: Fruity P2, the
+                    //   11-13 8-seat rejoin); 2 also with only as many of the new shots as fit, oldest first (Fruity's items
+                    //   rule, ShotsThatFit: the rest stay in the host's slots for HostShotWindow frames and go next, so every
+                    //   send moves the joiner's shots on; all or none made a squeezed joiner's base fall further behind each
+                    //   time and its puppets missed shots); 3 also without the items (Items null = "not in this snapshot":
+                    //   the client keeps its own, and MatchNet sends them again within 4 frames);
+                    //   4-7 the same whole, the online extras + handoff left out from 5 on (P8), 6-7 with an empty shot block;
+                    //   8 the core: 7 without the dead seats' ragdoll poses + throws too (looks only: the client's own ragdoll
+                    //   stands in, as with a host from before 11-09). Header + seats + mode state + lives fits with 8 seats in
+                    //   every mode by construction (Tools -snapsizetest checks the worst case, our static_assert), so 8 always goes.
+                    byte[] packet = new byte[1 + SnapshotDelta.MaxSize(cur) + (baseSnap?.Extras.Length ?? 0) + (baseSnap?.Handoff.Length ?? 0)];
                     packet[0] = MsgSnapshot;
                     int ack = j.Applied < 0 ? -1 : j.Applied & 0xFFFF;
-                    int size = 1 + SnapshotDelta.Write(packet.AsSpan(1), cur, baseSnap, ack, j.Held, PaceByte(j));
-                    SnapshotDelta.Encoded sentAs = cur;
-                    if (size > _net.MaxPayload && baseSnap != null)
+                    int size = 0, step = baseSnap == null ? 4 : 0;
+                    SnapshotDelta.Encoded? sentAs = null;
+                    for (; step < 9; step++)
                     {
-                        // Fruity P2: a delta can pass MaxPayload too (8 seats: a mode block whose length changed goes literal, ~850 B
-                        // with the shot slots, as when a seat comes back). Dropping it left the joiner on that base, so each next delta
-                        // was as big (2026-11-13: an 8-seat rejoin cut every joiner off). Send it with the base's extras + handoff (the
-                        // client keeps its own a frame longer) and remember that copy as the base; still over: whole, trimmed below
-                        if (!cur.Extras.AsSpan().SequenceEqual(baseSnap.Extras) || !cur.Handoff.AsSpan().SequenceEqual(baseSnap.Handoff))
+                        bool whole = step >= 4, noShotSlots = step >= 8 || (step & 3) >= 2, noItemList = step >= 8 || (step & 3) == 3;
+                        if (!SnapLadder && (step is 2 or 3 or 7 or 8))
                         {
-                            var deferred = new SnapshotDelta.Encoded
+                            continue; // (A/B: the sends before 12-09: deltas 0-1, wholes 4-6, else skipped)
+                        }
+                        SnapshotDelta.Encoded body = cur;
+                        bool items = noItemList && snap.Items != null;
+                        if (step == 8)
+                        {
+                            body = core ??= EncodeWithout(snap, cur, items: true, null, ragdolls: false);
+                        }
+                        else if (noShotSlots && !whole && snap.Shots?.Events.Length > 0)
+                        {
+                            // (a delta: as many new shots as fit, per joiner)
+                            if (ShotsThatFit(snap, cur, items, baseSnap!, j, ack, ref packet) is (SnapshotDelta.Encoded fit, int fitSize))
                             {
-                                Tick = cur.Tick, Bytes = cur.Bytes, SeatCount = cur.SeatCount, ItemsStart = cur.ItemsStart,
-                                ObjectiveStart = cur.ObjectiveStart, SentAt = cur.SentAt, Extras = baseSnap.Extras, Handoff = baseSnap.Handoff
-                            };
-                            size = 1 + SnapshotDelta.Write(packet.AsSpan(1), deferred, baseSnap, ack, j.Held, PaceByte(j));
-                            if (size <= _net.MaxPayload)
-                            {
-                                sentAs = deferred;
-                                j.DeferredSends++;
+                                sentAs = fit;
+                                size = fitSize;
+                                break;
                             }
+                            continue;
                         }
-                        if (sentAs == cur)
+                        else if (noShotSlots && (items || whole && snap.Shots?.Events.Length > 0))
                         {
-                            baseSnap = null;
-                            size = 1 + SnapshotDelta.Write(packet.AsSpan(1), cur, null, ack, j.Held, PaceByte(j));
+                            // (a whole: an empty shot block, shared by the joiners; a delta with no shots: just no items)
+                            body = !whole ? EncodeWithout(snap, cur, items: true, cur.Shots)
+                                : items ? bare ??= EncodeWithout(snap, cur, items: true, null)
+                                : noShots ??= EncodeWithout(snap, cur, items: false, null);
                         }
-                    }
-                    if (size > _net.MaxPayload && baseSnap == null
-                        && (cur.Extras.Length > 0 || cur.Handoff.Length > 0 || snap.Shots?.Events.Length > 0))
-                    {
-                        // P8: a whole 8-seat snapshot can pass MaxPayload (Capture: ~1.5 KB). Send it without the online
-                        // extras + handoff (the client reads empty blocks as none) and remember that copy as this joiner's
-                        // base, so the next delta carries them literal against it.
-                        var trimmed = new SnapshotDelta.Encoded
+                        SnapshotDelta.Encoded copy = step == 0 || step == 4 ? cur
+                            : whole ? Copy(body, Array.Empty<byte>(), Array.Empty<byte>(), cur.SentAt)
+                            : Copy(body, baseSnap!.Extras, baseSnap.Handoff, cur.SentAt);
+                        if (packet.Length < 1 + SnapshotDelta.MaxSize(copy))
                         {
-                            Tick = cur.Tick, Bytes = cur.Bytes, SeatCount = cur.SeatCount, ItemsStart = cur.ItemsStart,
-                            ObjectiveStart = cur.ObjectiveStart, SentAt = cur.SentAt
-                        };
-                        size = 1 + SnapshotDelta.Write(packet.AsSpan(1), trimmed, null, ack, j.Held, PaceByte(j));
-                        if (size > _net.MaxPayload && snap.Shots?.Events.Length > 0)
-                        {
-                            // Fruity P2: the shot slots (up to 612 B with 8 seats) too: an empty Shots block in this one, so
-                            // the joiner's puppets fire nothing from it, and the next deltas bring the slots (the mode block
-                            // literal, the extras a frame later, above; a puppet fires what it hasn't seen from the last
-                            // HostShotWindow frames, so no shot is lost)
-                            noShots ??= EncodeWithoutShots(snap, cur);
-                            trimmed = noShots;
-                            size = 1 + SnapshotDelta.Write(packet.AsSpan(1), trimmed, null, ack, j.Held, PaceByte(j));
+                            packet = new byte[1 + SnapshotDelta.MaxSize(copy)]; // (the base's shot block can be the longer one)
+                            packet[0] = MsgSnapshot;
                         }
-                        if (size <= _net.MaxPayload)
+                        size = 1 + SnapshotDelta.Write(packet.AsSpan(1), copy, whole ? null : baseSnap, ack, j.Held, PaceByte(j));
+                        if (size <= SnapLimit)
                         {
-                            sentAs = trimmed;
-                            j.TrimmedSends++;
+                            sentAs = copy;
+                            break;
                         }
                     }
-                    if (size <= _net.MaxPayload)
+                    if (sentAs != null)
                     {
                         if (sentAs != cur)
                         {
@@ -750,6 +769,26 @@ namespace MphRecomp.Multiplayer.Net
                                 j.Trimmed.Remove(old);
                             }
                         }
+                        if (step is >= 1 and <= 3)
+                        {
+                            j.DeferredSends++;
+                        }
+                        else if (step >= 5)
+                        {
+                            j.TrimmedSends++;
+                        }
+                        if (step >= 6 && snap.Shots?.Events.Length > 0) // (a delta's held shots: ShotsThatFit counts them)
+                        {
+                            j.ShotsHeld++;
+                        }
+                        if ((step >= 8 || (step & 3) == 3) && snap.Items != null)
+                        {
+                            j.ItemsHeld++;
+                        }
+                        if (step == 8)
+                        {
+                            j.CoreSends++;
+                        }
                         _net.Send(j.Slot, packet.AsSpan(0, size));
                         j.BytesSent += size;
                         j.MaxSnapshot = Math.Max(j.MaxSnapshot, size);
@@ -758,9 +797,9 @@ namespace MphRecomp.Multiplayer.Net
                     {
                         if (j.Oversize++ == 0)
                         {
-                            j.OversizeNote = $" (first: {size} B {(baseSnap == null ? "whole" : "delta")}, seats {cur.SeatCount}, items "
-                                + $"{cur.Items.Length}, mode {cur.Objective.Length}, extras {cur.Extras.Length}, handoff {cur.Handoff.Length})";
-                            Console.WriteLine($"snapshot to seat {j.Seat} over {_net.MaxPayload} B{j.OversizeNote}");
+                            j.OversizeNote = $" (first: {size} B, the smallest copy tried, seats {cur.SeatCount}, "
+                                + $"items {cur.Items.Length}, mode {cur.Objective.Length}, extras {cur.Extras.Length}, handoff {cur.Handoff.Length})";
+                            Console.WriteLine($"snapshot to seat {j.Seat} over {SnapLimit} B{j.OversizeNote}");
                         }
                     }
                     j.LastSentTick = snap.Tick;
@@ -768,18 +807,145 @@ namespace MphRecomp.Multiplayer.Net
             }
         }
 
-        // a whole snapshot as SendSnapshot trims it last: no extras, no handoff, and a Shots block with its frame and no slots
-        private static SnapshotDelta.Encoded EncodeWithoutShots(Snapshot snap, SnapshotDelta.Encoded cur)
+        // tests: SECONDHUNT_SNAPLIMIT=<bytes> sends snapshots under a smaller limit than the transport's (forces the 8-seat
+        // overflow on a PC arena with fewer items than the live one; 1232 = Fruity's datagram size)
+        private static readonly int SnapLimitTest = Int32.TryParse(Environment.GetEnvironmentVariable("SECONDHUNT_SNAPLIMIT"), out int limit) ? limit : Int32.MaxValue;
+        private int SnapLimit => Math.Min(_net.MaxPayload, SnapLimitTest);
+
+        // A/B (tests): SECONDHUNT_SNAPLADDER=0 = the sends before 12-09 (no delta without shot slots or items, no whole without items)
+        public static readonly bool SnapLadder = Environment.GetEnvironmentVariable("SECONDHUNT_SNAPLADDER") != "0";
+
+        // SendSnapshot steps 2-3, a delta: the shot block with as many of the shots this joiner's base lacks as fit, oldest
+        // first (a seat's in order, so a puppet never takes a newer one before an older), on top of the base's slots when that
+        // keeps the mode block's length (its XOR runs then cost only the new slots) or on an empty block when the mode block
+        // goes literal anyway (a Taken list or a ragdoll changed its length: the base's ~600 B of slots would ride along).
+        // Null: not even none of them fits. Fruity fills its snapshot's room the same way (items, NetItemState.cpp _nextSpawn)
+        private (SnapshotDelta.Encoded, int)? ShotsThatFit(Snapshot snap, SnapshotDelta.Encoded cur, bool items,
+            SnapshotDelta.Encoded baseSnap, Joiner j, int ack, ref byte[] packet)
         {
-            NetHostShotBlock shots = snap.Shots!;
-            snap.Shots = new NetHostShotBlock(shots.Frame, Array.Empty<(byte, NetShotEvent)>());
-            SnapshotDelta.Encoded e = SnapshotDelta.Encode(snap);
+            NetHostShotBlock now = snap.Shots!;
+            var had = new Dictionary<int, ushort>();
+            foreach ((byte seat, NetShotEvent ev) in baseSnap.Shots?.Events ?? Array.Empty<(byte, NetShotEvent)>())
+            {
+                had[seat * PlayerEntity.NetHostShotsPerSeat + ev.Seq % PlayerEntity.NetHostShotsPerSeat] = ev.Seq;
+            }
+            var fresh = new List<(byte Seat, NetShotEvent Ev)>();
+            foreach ((byte seat, NetShotEvent ev) in now.Events)
+            {
+                int slot = seat * PlayerEntity.NetHostShotsPerSeat + ev.Seq % PlayerEntity.NetHostShotsPerSeat;
+                if ((!had.TryGetValue(slot, out ushort seq) || seq != ev.Seq) && (ushort)(now.Frame - ev.InputSeq) < PlayerEntity.NetHostShotWindow)
+                {
+                    fresh.Add((seat, ev));
+                }
+            }
+            fresh.Sort((a, b) => a.Ev.InputSeq != b.Ev.InputSeq ? ((short)(a.Ev.InputSeq - b.Ev.InputSeq)).CompareTo((short)0)
+                : a.Seat != b.Seat ? a.Seat.CompareTo(b.Seat) : ((short)(a.Ev.Seq - b.Ev.Seq)).CompareTo((short)0));
+            bool onBase = true;
+            (SnapshotDelta.Encoded, int)? best = null;
+            byte[] buffer = packet;
+            (SnapshotDelta.Encoded Copy, int Size) Try(int k)
+            {
+                var slots = new Dictionary<int, (byte, NetShotEvent)>();
+                if (onBase)
+                {
+                    foreach ((byte seat, NetShotEvent ev) in baseSnap.Shots?.Events ?? Array.Empty<(byte, NetShotEvent)>())
+                    {
+                        slots[seat * PlayerEntity.NetHostShotsPerSeat + ev.Seq % PlayerEntity.NetHostShotsPerSeat] = (seat, ev);
+                    }
+                }
+                for (int i = 0; i < k; i++)
+                {
+                    slots[fresh[i].Seat * PlayerEntity.NetHostShotsPerSeat + fresh[i].Ev.Seq % PlayerEntity.NetHostShotsPerSeat] = fresh[i];
+                }
+                SnapshotDelta.Encoded body = EncodeWithout(snap, cur, items, new NetHostShotBlock(now.Frame, slots.Values.ToArray()));
+                SnapshotDelta.Encoded copy = Copy(body, baseSnap.Extras, baseSnap.Handoff, cur.SentAt);
+                if (buffer.Length < 1 + SnapshotDelta.MaxSize(copy))
+                {
+                    buffer = new byte[1 + SnapshotDelta.MaxSize(copy)];
+                    buffer[0] = MsgSnapshot;
+                }
+                return (copy, 1 + SnapshotDelta.Write(buffer.AsSpan(1), copy, baseSnap, ack, j.Held, PaceByte(j)));
+            }
+            (SnapshotDelta.Encoded first, int firstSize) = Try(0);
+            if (first.Objective.Length != baseSnap.Objective.Length)
+            {
+                onBase = false; // (the mode block goes literal: the base's slots would only add bytes)
+                (first, firstSize) = Try(0);
+            }
+            if (firstSize > SnapLimit)
+            {
+                packet = buffer;
+                return null;
+            }
+            best = (first, firstSize);
+            // the most that fit (the size grows with k): a binary search, each try an encode
+            int lo = 0, hi = fresh.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                (SnapshotDelta.Encoded copy, int size) = Try(mid);
+                if (size <= SnapLimit)
+                {
+                    lo = mid;
+                    best = (copy, size);
+                }
+                else
+                {
+                    hi = mid - 1;
+                }
+            }
+            if (lo < fresh.Count)
+            {
+                j.ShotsHeld++; // (some wait for the next send)
+            }
+            // (the packet holds the last try's bytes: write the best again)
+            (SnapshotDelta.Encoded bestCopy, _) = best.Value;
+            int bestSize = 1 + SnapshotDelta.Write(buffer.AsSpan(1), bestCopy, baseSnap, ack, j.Held, PaceByte(j));
+            packet = buffer;
+            return (bestCopy, bestSize);
+        }
+
+        // a snapshot as SendSnapshot trims it: no extras, no handoff, the shot block baseShots (a delta's base's: the bytes the
+        // joiner has) or one with its frame and no slots (a whole, or a base with none), and with items: true no item list
+        // either (Items null: the client keeps its own), and with ragdolls: false no ragdoll poses or throws
+        public static SnapshotDelta.Encoded EncodeWithout(Snapshot snap, SnapshotDelta.Encoded cur, bool items, NetHostShotBlock? baseShots, bool ragdolls = true)
+        {
+            NetHostShotBlock? shots = snap.Shots;
+            NetItem[]? list = snap.Items;
+            PlayerNetState[] seats = snap.Seats;
+            if (!ragdolls)
+            {
+                snap.Seats = (PlayerNetState[])seats.Clone();
+                for (int i = 0; i < snap.Seats.Length; i++)
+                {
+                    snap.Seats[i].HasThrow = false;
+                    snap.Seats[i].HasDeathPose = false;
+                }
+            }
+            if (shots != null)
+            {
+                snap.Shots = baseShots ?? new NetHostShotBlock(shots.Frame, Array.Empty<(byte, NetShotEvent)>());
+            }
+            if (items)
+            {
+                snap.Items = null;
+            }
+            SnapshotDelta.Encoded e = SnapshotDelta.Encode(snap); // (e.Shots: the block it carries)
+            snap.Seats = seats;
             snap.Shots = shots;
+            snap.Items = list;
             e.Extras = Array.Empty<byte>();
             e.Handoff = Array.Empty<byte>();
             e.SentAt = cur.SentAt;
             return e;
         }
+
+        // the same snapshot bytes with other extras + handoff blocks
+        private static SnapshotDelta.Encoded Copy(SnapshotDelta.Encoded body, byte[] extras, byte[] handoff, long sentAt) => new()
+        {
+            Tick = body.Tick, Bytes = body.Bytes, SeatCount = body.SeatCount, ItemsStart = body.ItemsStart,
+            ObjectiveStart = body.ObjectiveStart, SentAt = sentAt, Extras = extras, Handoff = handoff, Shots = body.Shots
+        };
 
         // the link to each joiner (host) or the host (client), for status lines and the tests
         public string NetStats()
@@ -795,6 +961,7 @@ namespace MphRecomp.Multiplayer.Net
                     + $"inputs merged {j.Merged}, starved {j.Starved}, paced skip {j.PaceSlowed} double {j.PaceHurried}{(j.PaceKeep > 0 ? $" keep {j.PaceKeep}" : "")}, biggest snapshot {j.MaxSnapshot} B, oversize {j.Oversize}{j.OversizeNote}"
                     + (j.TrimmedSends > 0 ? $", whole without extras {j.TrimmedSends}" : "")
                     + (j.DeferredSends > 0 ? $", deltas with the base's extras {j.DeferredSends}" : "")
+                    + (j.ShotsHeld + j.ItemsHeld + j.CoreSends > 0 ? $", held back: shot slots {j.ShotsHeld}, items {j.ItemsHeld}, ragdolls {j.CoreSends}" : "")
                     + (j.LifeDrops > 0 ? $", stale-life packets dropped {j.LifeDrops}" : "")));
             }
         }
@@ -828,7 +995,7 @@ namespace MphRecomp.Multiplayer.Net
         {
             if (!IsHost && IsOwner)
             {
-                OwnerEdit(s => { if (seat >= 0 && seat < s.Players.Count) s.Players[seat].Team = team; }); // (NetMatchOwner.cs)
+                OwnerEdit(s => s.PutTeam(seat, team)); // (NetMatchOwner.cs)
                 return;
             }
             lock (_lock)
@@ -838,7 +1005,7 @@ namespace MphRecomp.Multiplayer.Net
                     return;
                 }
                 // (the seats hold the template's and the joiners' own players: the team stays through every Build)
-                Settings.Players[seat].Team = team;
+                Settings.PutTeam(seat, team);
                 Settings = Build();
             }
             BroadcastLobby();
@@ -1022,6 +1189,7 @@ namespace MphRecomp.Multiplayer.Net
                 {
                     summary = _guestStats.Finish(Environment.TickCount64, _receiver.MissingBase, GuestRttMs());
                     _latestSnap = null;
+                    _passedSnaps.Clear();
                     _lastSnapTick = 0; // (the next match's snapshots count from its own first tick)
                     ResetClientMatchState();
                 }
@@ -1077,6 +1245,9 @@ namespace MphRecomp.Multiplayer.Net
             }
         }
 
+        // -netlobbytest: a LOOK (an older app sends it without its last byte)
+        internal static bool IsLook(ReadOnlySpan<byte> m) => m.Length > 5 && m[0] == MsgLook && m[1..5].SequenceEqual(Magic);
+
         private void SendLook()
         {
             var ms = new MemoryStream();
@@ -1089,6 +1260,7 @@ namespace MphRecomp.Multiplayer.Net
             w.Write((sbyte)_lookRank);
             w.Write((sbyte)_lookTeam); // (the optional tail: RequestTeam)
             w.Write(_lookTeamAsk);
+            w.Write((byte)1); // (the ask is a colour, Capture too, 2026-12-23; an older host stops reading before it)
             _net.Send(_hostSlot, ms.ToArray());
         }
 
@@ -1485,10 +1657,12 @@ namespace MphRecomp.Multiplayer.Net
             // (the optional tail, from release 0.2.0: the team this joiner asked for and the ask's number; an older joiner's
             // LOOK ends before it)
             int team = -1, ask = -1;
+            bool colour = false;
             if (r.BaseStream.Length - r.BaseStream.Position >= 2)
             {
                 team = r.ReadSByte();
                 ask = r.ReadByte();
+                colour = r.BaseStream.Length > r.BaseStream.Position; // (else an older joiner's: in Capture its side, 0 / 1)
             }
             bool changed = false;
             lock (_lock)
@@ -1520,7 +1694,15 @@ namespace MphRecomp.Multiplayer.Net
                 if (team is >= 0 and < MatchSettings.MaxTeams && ask != j.TeamAsk)
                 {
                     j.TeamAsk = ask;
-                    if (j.Player.Team != team)
+                    if (Settings is { Mode: GameMode.Capture } now)
+                    {
+                        (int low, int high) = CaptureTeams.Pair(now.TeamAssignment());
+                        if (!colour) team = team == 0 ? low : high;
+                        now.PutTeam(j.Seat, team);
+                        Settings = Build();
+                        changed = true;
+                    }
+                    else if (j.Player.Team != team)
                     {
                         j.Player.Team = team;
                         Settings = Build();
@@ -1696,6 +1878,11 @@ namespace MphRecomp.Multiplayer.Net
                     if (newest)
                     {
                         _lastSnapTick = snap.Tick;
+                        if (_latestSnap != null && KeepPassedSnaps)
+                        {
+                            if (_passedSnaps.Count >= MaxPassedSnaps) _passedSnaps.Dequeue();
+                            _passedSnaps.Enqueue(_latestSnap);
+                        }
                         _latestSnap = snap;
                     }
                 }
@@ -1778,6 +1965,7 @@ namespace MphRecomp.Multiplayer.Net
                 lock (_lock)
                 {
                     _latestSnap = null;
+                    _passedSnaps.Clear();
                     _lastSnapTick = 0;
                     ResetClientMatchState();
                     _guestStats.Reset(Environment.TickCount64, _receiver.MissingBase);
@@ -1835,6 +2023,7 @@ namespace MphRecomp.Multiplayer.Net
                 }
                 _hostSlot = slot;
                 _latestSnap = null;
+                _passedSnaps.Clear();
                 _lastSnapTick = 0; // (the new host's ticks are its own frames)
                 ResetClientMatchState();
                 HostLeft = false;

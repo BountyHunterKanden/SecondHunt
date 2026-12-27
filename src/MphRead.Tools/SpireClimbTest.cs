@@ -28,6 +28,11 @@ namespace MphRead
                 Wedge();
                 return;
             }
+            if (args.Length >= 2 && args[1] == "mouth")
+            {
+                SpireMouthTest.Run();
+                return;
+            }
             static float[] Parse(string t) => Array.ConvertAll(t.Split(','), x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture));
             string room = Environment.GetEnvironmentVariable("SPIRECLIMB_ROOM") ?? "MP3 PROVING GROUND";
             string? spotEnv = Environment.GetEnvironmentVariable("SPIRECLIMB_SPOT");

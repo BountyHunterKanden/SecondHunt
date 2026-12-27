@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using MphRecomp.Config;
@@ -61,6 +62,30 @@ namespace MphRead
                 Check("public, no state file", ImportedContent.Usable(hd, r.Name), false);
                 RecompSettings.PublicBuild = false;
                 Check("dev, no state file", ImportedContent.Usable(hd, r.Name), true);
+
+                // OneLook (the front end builds its pages under one): every recipe's answer, and odd names', as without it;
+                // a folder made while one is open shows once it is closed
+                foreach (bool isPublic in new[] { false, true })
+                {
+                    RecompSettings.PublicBuild = isPublic;
+                    Write(r.Sha1, ImporterVersions.For("hd"));
+                    var ask = store.All.Select(x => (x.Kind, x.Name)).Concat(new[] { ("hd", "Kanden"), ("hd", "KANDEN"), ("hd", r.Name.ToLowerInvariant()),
+                        ("hd", "NoSuchSuit"), ("hd", ".."), ("hd", "Kanden/x"), ("nokind", "x") }).ToList();
+                    List<bool> plain = ask.Select(a => ImportedContent.Usable(root, a.Item1, a.Item2)).ToList(), looked;
+                    bool during, after;
+                    using (ImportedContent.OneLook())
+                    {
+                        looked = ask.Select(a => ImportedContent.Usable(root, a.Item1, a.Item2)).ToList();
+                        Directory.CreateDirectory(Path.Combine(hd, "MadeMeanwhile"));
+                        during = ImportedContent.Usable(hd, "MadeMeanwhile");
+                    }
+                    after = ImportedContent.Usable(hd, "MadeMeanwhile");
+                    Directory.Delete(Path.Combine(hd, "MadeMeanwhile"));
+                    Check($"{(isPublic ? "public" : "dev")}, one look: {ask.Count} answers as without it ({plain.Count(b => b)} usable)", plain.SequenceEqual(looked), true);
+                    Check($"{(isPublic ? "public" : "dev")}, a folder made during a look", during, false);
+                    Check($"{(isPublic ? "public" : "dev")}, the same folder after it", after, !isPublic);
+                }
+                RecompSettings.PublicBuild = false;
 
                 // the skin picker (Characters.Skins): a hand-pushed Prime 4 suit (no in-app producer yet, audit B5) is listed
                 // in a dev build only; the imported suit in both

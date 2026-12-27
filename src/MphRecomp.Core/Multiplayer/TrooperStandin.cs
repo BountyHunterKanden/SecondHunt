@@ -131,9 +131,12 @@ namespace MphRecomp.Multiplayer
             m.TorsoRoot = "waist";
             m.AimBone = "waist";
             m.WallPin = ("upperarm.L", "forearm.L", "hand.L");   // the blade arm, hooked in above
-            m.SetTorso(PlayerAnimation.Shoot, C("shoot"), true);
-            m.SetTorso(PlayerAnimation.ChargeShoot, C("shoot"), true);
+            m.ShotKicks = true;
+            m.SetTorso(PlayerAnimation.Shoot, C("shoot"), false);
+            m.SetTorso(PlayerAnimation.ChargeShoot, C("shoot"), false); // (one kick)
             m.SetTorso(PlayerAnimation.Charge, C("gun_hold"), true);
+            m.TorsoStill.Add(PlayerAnimation.Charge); // (the gun up, not firing)
+            m.TorsoEnd[PlayerAnimation.ChargeShoot] = BodyClips.TapShot;
             m.SetTorso(PlayerAnimation.DamageFront, C("flinch_1"), false);
             m.SetTorso(PlayerAnimation.DamageBack, C("flinch_2"), false);
             m.SetTorso(PlayerAnimation.DamageLeft, C("flinch_1"), false);
@@ -165,48 +168,58 @@ namespace MphRecomp.Multiplayer
             lock (_folderLock)
             {
                 if (_folder != null) return _folder;
-                try
+                _folder = ExtractShipped(root, "Trooper", "Trooper", Files, out string? message);
+                LastMessage = message;
+                return _folder;
+            }
+        }
+
+        // a shipped body's embedded files (recipes/standin/<recipe>/) written once under root/standin/<cache>-<hash>, an
+        // older version's copy deleted; null (and why) when one is missing. Also Limoki's arm cannon (TrooperStandinArm)
+        internal static string? ExtractShipped(string root, string recipe, string cache, string[] files, out string? message)
+        {
+            message = null;
+            try
+            {
+                System.Reflection.Assembly asm = typeof(TrooperStandin).Assembly;
+                string[] names = asm.GetManifestResourceNames();
+                var data = new byte[files.Length][];
+                using var sha = System.Security.Cryptography.SHA1.Create();
+                for (int i = 0; i < files.Length; i++)
                 {
-                    System.Reflection.Assembly asm = typeof(TrooperStandin).Assembly;
-                    string[] names = asm.GetManifestResourceNames();
-                    var data = new byte[Files.Length][];
-                    using var sha = System.Security.Cryptography.SHA1.Create();
-                    for (int i = 0; i < Files.Length; i++)
+                    string want = "recipes/standin/" + recipe + "/" + files[i];
+                    string? res = Array.Find(names, n => n.Replace('\\', '/') == want);
+                    if (res == null)
                     {
-                        string want = "recipes/standin/Trooper/" + Files[i];
-                        string? res = Array.Find(names, n => n.Replace('\\', '/') == want);
-                        if (res == null)
-                        {
-                            LastMessage = $"{want} isn't in the app";
-                            return null;
-                        }
-                        using System.IO.Stream st = asm.GetManifestResourceStream(res)!;
-                        using var ms = new System.IO.MemoryStream();
-                        st.CopyTo(ms);
-                        data[i] = ms.ToArray();
-                        sha.TransformBlock(data[i], 0, data[i].Length, null, 0);
+                        message = $"{want} isn't in the app";
+                        return null;
                     }
-                    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                    string dir = System.IO.Path.Combine(root, "standin", "Trooper-" + Convert.ToHexString(sha.Hash!)[..8].ToLowerInvariant());
-                    string done = System.IO.Path.Combine(dir, ".done");
-                    if (!System.IO.File.Exists(done))
-                    {
-                        System.IO.Directory.CreateDirectory(dir);
-                        for (int i = 0; i < Files.Length; i++) System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, Files[i]), data[i]);
-                        System.IO.File.WriteAllText(done, "");
-                        // (an older version's copy goes)
-                        foreach (string old in System.IO.Directory.GetDirectories(System.IO.Path.GetDirectoryName(dir)!, "Trooper-*"))
-                        {
-                            if (old != dir) try { System.IO.Directory.Delete(old, true); } catch (System.IO.IOException) { }
-                        }
-                    }
-                    return _folder = dir;
+                    using System.IO.Stream st = asm.GetManifestResourceStream(res)!;
+                    using var ms = new System.IO.MemoryStream();
+                    st.CopyTo(ms);
+                    data[i] = ms.ToArray();
+                    sha.TransformBlock(data[i], 0, data[i].Length, null, 0);
                 }
-                catch (Exception ex)
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                string dir = System.IO.Path.Combine(root, "standin", cache + "-" + Convert.ToHexString(sha.Hash!)[..8].ToLowerInvariant());
+                string done = System.IO.Path.Combine(dir, ".done");
+                if (!System.IO.File.Exists(done))
                 {
-                    LastMessage = ex.Message;
-                    return null;
+                    System.IO.Directory.CreateDirectory(dir);
+                    for (int i = 0; i < files.Length; i++) System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, files[i]), data[i]);
+                    System.IO.File.WriteAllText(done, "");
+                    // (an older version's copy goes)
+                    foreach (string old in System.IO.Directory.GetDirectories(System.IO.Path.GetDirectoryName(dir)!, cache + "-*"))
+                    {
+                        if (old != dir) try { System.IO.Directory.Delete(old, true); } catch (System.IO.IOException) { }
+                    }
                 }
+                return dir;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                return null;
             }
         }
 
@@ -233,7 +246,7 @@ namespace MphRecomp.Multiplayer
         public static bool IsSkin(string? skin) => LookOfSkin(skin) != LookAlikes.Look.None;
 
         // in her pictures' names (CharacterPictures): a new framing draws them again
-        public const string PictureStamp = "lowpoly1";
+        public const string PictureStamp = "lowpoly2"; // (2: her corrected glow, 2026-12-18)
 
         // a texture's pixels (RGBA bytes, as the app uploads them) for a look; the same array when it keeps her paint
         public static int[] Repaint(LookAlikes.Look look, string texture, int[] px)

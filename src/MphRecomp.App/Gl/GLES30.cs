@@ -539,6 +539,16 @@ public static unsafe class GLES30
         }
     }
 
+    // the bytes in place (a span over the caller's pixels: no copy made for the call)
+    public static void GlTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format,
+        int type, System.ReadOnlySpan<byte> pixels)
+    {
+        fixed (byte* p = pixels)
+        {
+            p_glTexImage2D(target, level, internalformat, width, height, border, format, type, p);
+        }
+    }
+
     // packed pixels, one int per RGBA texel (the byte order in memory is what GL reads)
     public static void GlTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format,
         int type, int[] pixels)
@@ -555,6 +565,15 @@ public static unsafe class GLES30
     static delegate* unmanaged<int, int, int, int, int, int, int, int, void*, void> p_glTexSubImage2D;
     public static void GlTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format,
         int type, byte[] pixels)
+    {
+        fixed (byte* p = pixels)
+        {
+            p_glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, p);
+        }
+    }
+
+    public static void GlTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format,
+        int type, System.ReadOnlySpan<byte> pixels)
     {
         fixed (byte* p = pixels)
         {

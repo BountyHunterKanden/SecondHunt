@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Numerics;
+using MphRecomp.Config;
 using MphRecomp.Input;
 using MphRecomp.Sim;
 
@@ -176,6 +177,46 @@ namespace MphRead
             Check("toggle: TOGGLE flips on each press, stays between", tog);
             latch.Clear();
             Check("toggle: cleared = off, a button still down must be pressed again", !latch.Next(true, true) && !latch.Next(false, true) && latch.Next(true, true));
+
+            // the control customizer's rear buttons, M1 / M2 (owner 2026-12-24: their own buttons, not a copy of a front one)
+            Check("rear buttons: M1 and M2 can be given out, alone and in a combo",
+                ControlBinds.Allowed(false, "M1") && ControlBinds.Allowed(false, "M2") && ControlBinds.Allowed(false, "M1+M2"));
+            Check("rear buttons: shown as M1 and M2", ControlBinds.Short("M1") == "M1" && ControlBinds.Short("M2") == "M2");
+            Check("rear buttons: no function has them until the player says so",
+                Array.TrueForAll(ControlBinds.PadFunctions, f => !Array.Exists(f.Defaults, b => b.Contains("M1") || b.Contains("M2"))));
+            var rear = new RecompSettings();
+            int others = ControlBinds.SetSlot(rear, false, ControlBinds.Fire, 1, "M1").Count + ControlBinds.SetSlot(rear, false, ControlBinds.Chat, 0, "M2+L1").Count;
+            ControlBinds.Tidy(rear);
+            Check("rear buttons: M1 = a second fire button, shared with nothing, kept by Tidy", others == 0
+                && string.Join(",", ControlBinds.Get(rear, false, ControlBinds.Fire)) == ControlBinds.Get(new RecompSettings(), false, ControlBinds.Fire)[0] + ",M1");
+            Check("rear buttons: M2 in a combo", string.Join(",", ControlBinds.Get(rear, false, ControlBinds.Chat)) == "L1+M2");
+
+            // the keyboard's MAP row (Discord, Albino 2026-12-21): M by default, any key, blank or a combo (KeyboardMouseInput.MapPress)
+            var mapKeys = new RecompSettings();
+            Check("map key: a keyboard function, M by default", string.Join(",", ControlBinds.Get(mapKeys, true, ControlBinds.Map)) == "M");
+            Check("map key: M can be given out, Esc and the arrows still can't", ControlBinds.Allowed(true, "M") && !ControlBinds.Allowed(true, "Escape") && !ControlBinds.Allowed(true, "Up"));
+            Check("map key: no other function has M by default", Array.TrueForAll(ControlBinds.KeyFunctions, f => f.Id == ControlBinds.Map || !Array.Exists(f.Defaults, b => b == "M")));
+            Check("map key: Tab beside M, no heads-up about the scoreboard", ControlBinds.SetSlot(mapKeys, true, ControlBinds.Map, 1, "Tab").Count == 0);
+            ControlBinds.Tidy(mapKeys);
+            Check("map key: M and Tab kept by Tidy", string.Join(",", ControlBinds.Get(mapKeys, true, ControlBinds.Map)) == "M,Tab");
+            ControlBinds.Clear(mapKeys, true, ControlBinds.Map);
+            ControlBinds.Tidy(mapKeys);
+            Check("map key: CLEAR leaves it with none", ControlBinds.Get(mapKeys, true, ControlBinds.Map).Length == 0);
+
+            // the cutscene layout (GitHub issue #25): kept through a save and load, side by side in a file from before it
+            string layoutFile = Path.Combine(Path.GetTempPath(), $"mph-cutscene-layout-{Guid.NewGuid():N}", "recomp_settings.json");
+            try
+            {
+                Check("cutscene layout: side by side by default", new RecompSettings().CutsceneLayout == "sidebyside");
+                new RecompSettings { CutsceneLayout = "stacked" }.Save(layoutFile);
+                Check("cutscene layout: stacked is still stacked after a restart", RecompSettings.Load(layoutFile).CutsceneLayout == "stacked");
+                File.WriteAllText(layoutFile, "{}");
+                Check("cutscene layout: an older settings file loads as side by side", RecompSettings.Load(layoutFile).CutsceneLayout == "sidebyside");
+            }
+            finally
+            {
+                if (Directory.Exists(Path.GetDirectoryName(layoutFile))) Directory.Delete(Path.GetDirectoryName(layoutFile)!, true);
+            }
 
             Console.WriteLine($"\nINPUT TESTS: {_pass} passed, {_fail} failed  =>  {(_fail == 0 ? "ALL GREEN" : "FAILURES")}");
             Environment.ExitCode = _fail == 0 ? 0 : 1;

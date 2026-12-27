@@ -40,6 +40,25 @@ namespace MphRecomp.Import
             ["b9594a2c38e3e8a3b392c6d4cd698856a8c4b0ae"] = "ecdd9605540ea6ec42acdb40dccb8dd37c0925ac", // P1_PhendranaShorelines
         };
 
+        // an import a released version made that isn't today's, but still works as it did: the game goes on using it (IMPORT
+        // GAMES still offers the update). Without this an update to the app takes the item out of the player's lists until
+        // it's imported again (owner 2026-12-25 "nothing like this slips past release"). By recipe -> the stamps the
+        // releases wrote (0.6.2's; Tools -upgradetest holds every one of them and fails on any that stopped working). A
+        // change an earlier import can't work with raises the kind's ImporterVersions number instead.
+        static readonly Dictionary<string, string[]> StillPlays = new(StringComparer.Ordinal)
+        {
+            // the pads marked too heavy for an octolith carrier (12-25) only add bot routes round them
+            ["arenas/M01_SidehopperStation"] = new[] { "613bf862f0eddcc9d6e57fa04cf36fbc9f70a4d6" },
+            ["arenas/M05_SpiderComplex"] = new[] { "0ccb915ec7a8f35bf361488dc67f526dde2b0e98" },
+            ["arenas/M06_ShootingGallery"] = new[] { "fdffdf805b257d62b505b60c3f31ce312d69c66f" },
+            // "hyperfxCsmps" (12-11): the Corruption discs' two extra ball impact sounds left out; the rest is the same
+            ["bodies/MP3DarkSamus"] = new[] { "54e869ccbe4ad8701cf14d0a5864726927f9c0a7" },
+        };
+
+        // the game may use an import with this stamp: today's, or a released version's that still works
+        public bool Plays(string? stamped) => IsCurrent(stamped)
+            || stamped != null && StillPlays.TryGetValue(Id, out string[]? released) && Array.IndexOf(released, stamped) >= 0;
+
         public string Str(string key) => Root.GetProperty(key).GetString() ?? throw new InvalidDataException($"{Id}: {key} is null");
         public string? OptStr(string key) => Root.TryGetProperty(key, out JsonElement e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
         public int Int(string key, int def = 0) => Root.TryGetProperty(key, out JsonElement e) ? e.GetInt32() : def;
@@ -101,24 +120,51 @@ namespace MphRecomp.Import
             return s;
         }
 
-        // the recipes built into this library (EmbeddedResource "recipes/<kind>/<Name>.json")
+        // the recipes built into this library (EmbeddedResource "recipes/<kind>/<Name>.json"), read once: IMPORT GAMES, the
+        // menus' lists and the song list each have a store of the same recipes
         public static RecipeStore Embedded()
         {
             var s = new RecipeStore { Origin = "embedded" };
+            s.All.AddRange(s_embedded.Value);
+            return s;
+        }
+
+        static readonly Lazy<List<ImportRecipe>> s_embedded = new(ReadEmbedded);
+
+        static List<ImportRecipe> ReadEmbedded()
+        {
+            var all = new List<ImportRecipe>();
             Assembly asm = typeof(RecipeStore).Assembly;
             string[] names = asm.GetManifestResourceNames();
             Array.Sort(names, StringComparer.Ordinal);
+            var found = new List<(string Res, string Kind, string Name)>();
             foreach (string res in names)
             {
                 string n = res.Replace('\\', '/');
                 if (!n.StartsWith("recipes/", StringComparison.Ordinal) || !n.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
                 string[] parts = n["recipes/".Length..].Split('/');
-                if (parts.Length != 2) continue;
-                using Stream st = asm.GetManifestResourceStream(res)!;
-                using var rd = new StreamReader(st, Encoding.UTF8);
-                s.All.Add(ImportRecipe.Parse(parts[0], Path.GetFileNameWithoutExtension(parts[1]), rd.ReadToEnd()));
+                if (parts.Length == 2) found.Add((res, parts[0], Path.GetFileNameWithoutExtension(parts[1])));
             }
-            return s;
+            ImportRecipe One(int i)
+            {
+                using Stream st = asm.GetManifestResourceStream(found[i].Res)!;
+                using var rd = new StreamReader(st, Encoding.UTF8);
+                return ImportRecipe.Parse(found[i].Kind, found[i].Name, rd.ReadToEnd());
+            }
+            // over 200 small files, shared out over a few cores: the menus' first lists and the arena list wait for them. The
+            // shipped placements an arena's recipe looks at are read before (one read, not one a core)
+            _ = MphRecomp.Arenas.PlacedPickups.Files;
+            var read = new ImportRecipe[found.Count];
+            try
+            {
+                System.Threading.Tasks.Parallel.For(0, read.Length, new() { MaxDegreeOfParallelism = 4 }, i => read[i] = One(i));
+            }
+            catch (AggregateException ex)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerExceptions[0]).Throw();
+            }
+            all.AddRange(read); // (in the names' order, as before)
+            return all;
         }
     }
 }

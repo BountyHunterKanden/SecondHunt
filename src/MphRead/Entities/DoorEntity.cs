@@ -233,7 +233,7 @@ namespace MphRead.Entities
             }
             if (!GameState.InRoomTransition)
             {
-                if (_autoOpen)
+                if (_autoOpen || _data.DoorType == DoorType.MorphBall && PlayerEntity.Main.HyperBallStory) // (Dark Samus is on Samus's rig, but has no bombs)
                 {
                     Flags |= DoorFlags.ShotOpen;
                 }

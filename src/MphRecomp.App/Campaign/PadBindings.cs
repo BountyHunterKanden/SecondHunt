@@ -15,7 +15,7 @@ namespace MphRecomp.App;
 // button does only that until it's let go (so D-down stepping out of the zoom doesn't pick missiles as the zoom ends);
 // the rest of the time it does its own functions, and zoom in / out are held as usual (the game ignores them unzoomed).
 // No allocation per step.
-internal sealed class PadBindings
+internal sealed partial class PadBindings
 {
     static readonly ControlBinds.Function[] Functions = ControlBinds.PadFunctions;
     readonly PadButton[][][] _binds = new PadButton[Functions.Length][][];
@@ -139,10 +139,22 @@ internal sealed class PadBindings
         {
             foreach (PadButton[] y in _binds[Index[b]])
             {
-                if (x.Length == y.Length && x.All(y.Contains)) return true;
+                if (x.Length == y.Length && AllIn(x, y)) return true;
             }
         }
         return false;
+    }
+
+    // (plain loops: asked every frame, and LINQ made garbage each time)
+    static bool AllIn(PadButton[] x, PadButton[] y)
+    {
+        foreach (PadButton b in x)
+        {
+            bool found = false;
+            foreach (PadButton c in y) found |= b == c;
+            if (!found) return false;
+        }
+        return true;
     }
 
     public bool Held(string id) => _held[Index[id]];
@@ -167,7 +179,7 @@ internal sealed class PadBindings
     {
         foreach (PadButton[] x in _binds[function])
         {
-            if (x.Length == combo.Length && x.All(combo.Contains)) return true;
+            if (x.Length == combo.Length && AllIn(x, combo)) return true;
         }
         return false;
     }

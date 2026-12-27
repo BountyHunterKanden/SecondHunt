@@ -293,6 +293,12 @@ namespace MphRead.Entities.Enemies
             }
         }
 
+        // recomp: Dark Samus's Hyper Ball in place of bombs (PlayerHyperBallStory.cs)
+        public void HitByHyperBall()
+        {
+            _hitByBomb = true;
+        }
+
         public bool CheckTemroidHitByBomb(BombEntity bomb)
         {
             if (Flags.TestFlag(EnemyFlags.Invincible) || !bomb.Flags.TestFlag(BombFlags.Exploding) || bomb.Flags.TestFlag(BombFlags.Exploded))

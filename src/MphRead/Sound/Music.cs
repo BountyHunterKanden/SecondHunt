@@ -821,7 +821,25 @@ namespace MphRead
             }
         }
 
-        public static bool Loading { get; private set; }
+        public static bool Loading
+        {
+            get => _loading;
+            private set
+            {
+                _loading = value;
+                if (HostTraceLoading)
+                {
+                    HostLoadingTrace = $"{(value ? "set" : "cleared")} on thread {Environment.CurrentManagedThreadId} at {DateTime.Now:HH:mm:ss.fff}"
+                        + $" (Host {(Host == null ? "none" : Host.GetType().Name)}):\n{Environment.StackTrace}";
+                }
+            }
+        }
+        private static bool _loading;
+
+        // Host (recomp, dev): the last change to Loading, with its stack (the menus' backdrop wait prints it: a campaign quit's
+        // backdrop build stuck in Music.Init's WaitForLoad, Odin 2026-12-12)
+        public static bool HostTraceLoading { get; set; }
+        public static string? HostLoadingTrace { get; private set; }
         public static bool StopLoading { get; set; }
 
         public static void Load(SeqId seqId, ushort tracks = UInt16.MaxValue, float volume = 1)
@@ -893,6 +911,12 @@ namespace MphRead
 
         public static void WaitForLoad(int sleepMs = 100)
         {
+            // (recomp: a host's load is done in a few ms; looked at every 100, Init's empty song alone held each campaign
+            // start and landing 100-200 ms, 2026-12-23)
+            if (Host != null)
+            {
+                sleepMs = 1;
+            }
             while (MusicPlayer.Loading)
             {
                 Thread.Sleep(sleepMs);

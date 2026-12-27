@@ -641,6 +641,10 @@ namespace MphRead.Entities
                                 player.TakeDamage(wholeDamage, damageFlags, damageDir, this);
                                 HostHitPush?.Invoke(this, player, -1);
                             }
+                            else
+                            {
+                                player.HostCreditZeroHit(this); // recomp: falloff left 0, still a hit (true efficiency, BeamShotCredit.cs)
+                            }
                             // recomp (11-13): a match client takes its health from the host's snapshots, so it doesn't drain
                             // itself (the host does, and its own claims drain there too). Draining here ran the client's health
                             // ahead, and each snapshot then read as a hit on the Shock Coil user (hurt flash and sound, uneven heal).
@@ -655,7 +659,9 @@ namespace MphRead.Entities
                             }
                             if (!player.IsMainPlayer || player.IsAltForm || player.IsMorphing)
                             {
+                                HostHitBody = true;
                                 SpawnCollisionEffect(anyRes, noSplat: true);
+                                HostHitBody = false;
                             }
                         }
                         OnCollision(anyRes, colWith);
@@ -691,7 +697,9 @@ namespace MphRead.Entities
                             if (damage > 0 && (Beam != BeamType.ShockCoil || _scene.FrameCount % 2 == 0)) // todo: FPS stuff
                             {
                                 enemy.TakeDamage((uint)damage, this);
+                                HostHitBody = true;
                                 SpawnCollisionEffect(anyRes, noSplat: true);
+                                HostHitBody = false;
                             }
                             OnCollision(anyRes, colWith);
                             PlayBeamHitSfx();
@@ -993,7 +1001,8 @@ namespace MphRead.Entities
                     {
                         flags |= BeamSpawnFlags.Charged;
                     }
-                    Spawn(Owner, _ricochetEquip, colRes.Position, spawnDir, flags, NodeRef, _scene);
+                    Spawn(Owner, _ricochetEquip, colRes.Position, spawnDir, flags, NodeRef, _scene,
+                        hostBounceCredit: HostShotCredit, hostBounce: true); // recomp: the same shot (BeamShotCredit.cs)
                 }
             }
             if (!Flags.TestFlag(BeamFlags.Continuous))
@@ -1010,6 +1019,19 @@ namespace MphRead.Entities
         }
 
         private void CheckSplashDamage(EntityBase? colWith)
+        {
+            HostCreditSplash = true; // recomp: hits from here are splash hits (true efficiency, BeamShotCredit.cs)
+            try
+            {
+                CheckSplashDamageHits(colWith);
+            }
+            finally
+            {
+                HostCreditSplash = false;
+            }
+        }
+
+        private void CheckSplashDamageHits(EntityBase? colWith)
         {
             _splashHitMask = 0; // recomp (BeamBodySplash.cs)
             foreach (PlayerEntity player in _scene.GetPlayerEntities())
@@ -1142,6 +1164,8 @@ namespace MphRead.Entities
         public static Func<BeamProjectileEntity, EntityBase, Vector3, float?>? HostSplashDistance { get; set; }
         public static Func<BeamProjectileEntity, EntityBase, int, bool>? HostSplashHit { get; set; }
         public static Action<BeamProjectileEntity, CollisionResult, bool>? HostImpact { get; set; }
+        // recomp: while HostImpact runs, the hit is on a player or an enemy (Corruption's cannon throws bits off them)
+        public bool HostHitBody { get; private set; }
         // recomp: this shot is a Pirate Blaster bolt in the app's own look (PlayerEntity.HostOwnPirateBlasterLook, set per
         // shot in Spawn: a pool slot it had goes back to MphRead's look for the next weapon's shot)
         public bool HostBlasterLook { get; private set; }
@@ -1149,6 +1173,15 @@ namespace MphRead.Entities
         public bool HostParalyzerLook { get; private set; }
         // recomp: a Hyper Beam shot in the app's own look (PlayerEntity.HostOwnHyperBeamLook, set per shot in Spawn)
         public bool HostHyperBeamLook { get; private set; }
+        // (whose shot it is counts: the low poly Dark Samus keeps the stand-in's, PlayerEntity.HostHyperBeamStandIn)
+        private static bool HyperLookOwned(EntityBase owner)
+            => PlayerEntity.HostOwnHyperBeamLook && owner is not PlayerEntity { HostHyperBeamStandIn: true };
+        // recomp: a Power Beam shot out of a Prime 2 / Prime 3 cannon, in that game's look (PlayerEntity.HostOwnPowerBeamShots,
+        // set per shot in Spawn); its charge, 0..1 of a full one (0: a plain shot), sizes the charged one. Draw only
+        public bool HostPowerBeamLook { get; private set; }
+        public float HostPowerBeamCharge { get; private set; }
+        private static bool PowerLookOwned(WeaponInfo weapon, EntityBase owner)
+            => weapon.Beam == BeamType.PowerBeam && owner is PlayerEntity { HostOwnPowerBeamShots: true };
         // recomp: a shot of a weapon the app draws itself (HostOwnLookWeapon says which: the app's Echoes turret look,
         // CampaignRenderer.TurretFx.cs), set per shot in Spawn like the two above; draw only
         public bool HostWeaponLook { get; private set; }
@@ -1196,6 +1229,7 @@ namespace MphRead.Entities
             {
                 return;
             }
+            HyperTakeShift(); // (BeamHyperShot.cs)
             if (HostDrawShift == null && HostDrawHide <= 0)
             {
                 DrawFunc();
@@ -1223,7 +1257,15 @@ namespace MphRead.Entities
 
         private void DrawFunc()
         {
-            if (DrawFuncId == 0)
+            if (HyperOrb)
+            {
+                DrawHyperOrb(); // recomp: BeamHyperOrb.cs
+            }
+            else if (Beam == BeamType.HyperBeam)
+            {
+                DrawHyperShot(); // recomp: BeamHyperShot.cs
+            }
+            else if (DrawFuncId == 0)
             {
                 Draw00();
             }
@@ -1567,8 +1609,10 @@ namespace MphRead.Entities
             return equip.Beams[end - 1];
         }
 
+        // recomp: hostBounce = a ricochet weapon's bounce off a wall (OnCollision): part of the shot that hit the wall, so not
+        // counted as fired again; it shares that shot's efficiency allowance, hostBounceCredit (BeamShotCredit.cs)
         public static BeamResultFlags Spawn(EntityBase owner, EquipInfo equip, Vector3 position, Vector3 direction,
-            BeamSpawnFlags spawnFlags, NodeRef nodeRef, Scene scene)
+            BeamSpawnFlags spawnFlags, NodeRef nodeRef, Scene scene, ShotCredit? hostBounceCredit = null, bool hostBounce = false)
         {
             BeamResultFlags result = BeamResultFlags.Spawned;
             WeaponInfo weapon = equip.Weapon;
@@ -1639,7 +1683,9 @@ namespace MphRead.Entities
                     // recomp: HostOwnLook's pool: its muzzle flash runs but isn't drawn
                     scene.HostSpawnHidden = equip.Beams.Length > 0 && equip.Beams[0].HostOwnLook && !equip.Beams[0].HostBlasterLook
                         || weapon.Beam == BeamType.Paralyzer && PlayerEntity.HostOwnParalyzerLook // recomp: the app's Brawl look
-                        || weapon.Beam == BeamType.HyperBeam && PlayerEntity.HostOwnHyperBeamLook // recomp: Corruption's look
+                        // recomp: Corruption's look, or the shots' own flash (BeamHyperShot.cs; the orb shot has none)
+                        || weapon.Beam == BeamType.HyperBeam && (HyperLookOwned(owner) || !charged || HyperBeam.Streams(weapon))
+                        || PowerLookOwned(weapon, owner) // recomp: a Prime 2 / 3 cannon's own shot
                         || HostOwnLookWeapon?.Invoke(weapon) == true; // recomp: a weapon the app draws (Echoes' turret)
                     // the game does this by spawning a CBeamEffect, but that's unncessary for muzzle effects
                     if (spawnFlags.TestFlag(BeamSpawnFlags.DestroyMuzzle))
@@ -1877,7 +1923,7 @@ namespace MphRead.Entities
                     }
                 }
                 // recomp: a Hyper Beam shot in the app's look (Corruption's), its hit sound the app's too when it has them
-                bool hyperLook = weapon.Beam == BeamType.HyperBeam && PlayerEntity.HostOwnHyperBeamLook;
+                bool hyperLook = weapon.Beam == BeamType.HyperBeam && HyperLookOwned(owner);
                 if (hyperLook || beam.HostHyperBeamLook)
                 {
                     beam.HostHyperBeamLook = hyperLook;
@@ -1887,13 +1933,25 @@ namespace MphRead.Entities
                         beam.HostOwnSfx = hyperLook && PlayerEntity.HostOwnHyperBeamHitSfx;
                     }
                 }
+                // recomp: a Power Beam shot in its shooter's Prime 2 / 3 cannon's look
+                bool powerLook = PowerLookOwned(weapon, owner);
+                if (powerLook || beam.HostPowerBeamLook)
+                {
+                    beam.HostPowerBeamLook = powerLook;
+                    beam.HostPowerBeamCharge = charged ? Math.Clamp(equip.ChargeLevel / (weapon.FullCharge * 2f), 0, 1) : 0;
+                    beam.HostOwnLook = blasterLook || paralyzerLook || hyperLook || powerLook;
+                    if (!blasterLook && !paralyzerLook && !hyperLook)
+                    {
+                        beam.HostOwnSfx = powerLook && ((PlayerEntity)owner).HostOwnPowerBeamHitSfx;
+                    }
+                }
                 beam.HostTurretShot = weapon.Description == TurretWeaponName; // recomp: (HEAVY TURRET)
                 // recomp: a weapon in the app's own look (HostOwnLookWeapon: Shooting Gallery's turret in Echoes')
                 bool weaponLook = HostOwnLookWeapon?.Invoke(weapon) == true;
                 if (weaponLook || beam.HostWeaponLook)
                 {
                     beam.HostWeaponLook = weaponLook;
-                    beam.HostOwnLook = blasterLook || paralyzerLook || hyperLook || weaponLook;
+                    beam.HostOwnLook = blasterLook || paralyzerLook || hyperLook || powerLook || weaponLook;
 
                 }
                 beam.BeamKind = weapon.BeamKind;
@@ -1934,11 +1992,14 @@ namespace MphRead.Entities
                 beam.RicochetLossV = ricochetLossV;
                 beam.RicochetWeapon = ricochetWeapon;
                 beam.Equip = equip;
-                if (owner.Type == EntityType.Player)
+                if (owner.Type == EntityType.Player && !hostBounce) // recomp: !hostBounce (true efficiency, BeamShotCredit.cs)
                 {
                     var ownerPlayer = (PlayerEntity)owner;
                     GameState.BeamDamageMax[ownerPlayer.SlotIndex] += damage;
                 }
+                // recomp: the shot's efficiency allowance = what it just added to BeamDamageMax, before the Shock Coil lock-on
+                // bonus below (a Halfturret's beams: none, they were never counted as fired)
+                beam.HostShotCredit = HostNewShotCredit(owner, damage, hostBounceCredit, hostBounce);
                 if (instantAoe)
                 {
                     beam.SpawnIceWave(weapon, chargePct);
@@ -1964,9 +2025,12 @@ namespace MphRead.Entities
                 }
                 beam.Velocity = velocity;
                 beam.Acceleration = acceleration;
-                // recomp: a charged Hyper Beam shot flies Corruption's curl (BeamHyperWind.cs), seeded by its shot event and stream
+                // recomp: Dark Samus's charged Hyper Beam shot flies Corruption's curl (BeamHyperWind.cs), seeded by its shot
+                // event and stream; anyone else's is the orb shot, straight (BeamHyperOrb.cs)
                 beam.HyperWind = false;
-                if (weapon.Beam == BeamType.HyperBeam && flags.TestFlag(BeamFlags.Charged))
+                beam._hyperRelease = weapon == HyperBeam.WeaponMPAffinity; // draw only (BeamHyperShot.cs)
+                beam.HyperOrb = weapon.Beam == BeamType.HyperBeam && flags.TestFlag(BeamFlags.Charged) && !HyperBeam.Streams(weapon);
+                if (HyperBeam.Streams(weapon) && flags.TestFlag(BeamFlags.Charged))
                 {
                     beam.StartHyperWind(owner is PlayerEntity shooter ? shooter.HyperWindShotSeed(position) : HyperReleaseSeed(-1, (int)MathF.Round(position.X * 16), (int)MathF.Round(position.Z * 16)));
                 }
@@ -2043,6 +2107,7 @@ namespace MphRead.Entities
                 beam.HostDrawShift = null;
                 beam.HostDrawFadeAt = 0;
                 beam.HostDrawHide = 0;
+                beam._hyperLead = Vector3.Zero;
                 HostSpawned?.Invoke(beam);
                 PlayerEntity.HitClaimBeamSpawned(beam); // recomp: the shot this beam belongs to, for hit claims (PlayerHitClaims.cs)
                 if (beam.HostDrawShift != null || beam.HostDrawHide > 0)
@@ -2066,10 +2131,14 @@ namespace MphRead.Entities
 
         private static bool CheckHomingTargets(BeamProjectileEntity beam, EquipInfo equip, Scene scene)
         {
+            return CheckHomingTargets(beam, equip, scene, Fixed.ToFloat(equip.HomingTolerance));
+        }
+
+        private static bool CheckHomingTargets(BeamProjectileEntity beam, EquipInfo equip, Scene scene, float tolerance)
+        {
             bool result = false;
             WeaponInfo weapon = equip.Weapon;
             Debug.Assert(beam.Owner != null);
-            float tolerance = Fixed.ToFloat(equip.HomingTolerance);
             float curDiv = tolerance;
             for (int i = 0; i < _homingTargetTypes.Count; i++)
             {

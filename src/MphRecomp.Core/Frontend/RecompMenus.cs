@@ -34,12 +34,16 @@ namespace MphRecomp.Frontend
         // a tap on the X box beside it (RowModel.Delete)
         private const int RowNext = 1100, RowPrev = 1200, RowAlt = 1300, PageNext = 1400, PagePrev = 1401;
         private const int RowRight = 1500, RowLeft = 1600, RowTap = 1700, RowDelete = 1800, RowRemove = 2900;
+        // a two-checkbox row's taps (SONG LIST: the ARENA box and the MENU box)
+        private const int RowCheck1Tap = 4100, RowCheck2Tap = 4200;
         // D-pad down on a page with DELETE ALL: the next live row, from the last one DELETE ALL; up from DELETE ALL: the
         // last live row (the engine's own D-pad finds neither: the rows' boxes have no rectangle, so it compares their
         // item offsets with the button's touch rectangle)
         private const int RowDown = 1900, DeleteAllUp = 1021, DeleteAllStay = 1022; // Stay: down / left / right there
         // DELETE IMPORT FILES (RowsPage.DeleteFiles), left of DELETE ALL: left from DELETE ALL onto it, right back
         private const int DeleteAllLeft = 1023, DeleteFilesCall = 1024, DeleteFilesRight = 1025;
+        // a rows page's tabs (RowsPage.TabNames): L2 / R2, and a tap on one (RowTabTap + its place)
+        private const int RowTabPrev = 1026, RowTabNext = 1027, RowTabTap = 1028, RowTabMax = 2;
         private const int RowsPerPage = 6;
         private const float RowPitch = 22;
         // the resize (menu units): value box wider (SENSITIVITY's fits 30px of text, "DETAILED" is 49), the rows' panel
@@ -64,6 +68,23 @@ namespace MphRecomp.Frontend
         private readonly RecompSettings _settings;
         private readonly string? _settingsPath;
         private readonly List<ModEntry> _mods = new();
+        // the installed mods in load order, each with its problem (bad mod.json, missing requirement, conflict) worked out:
+        // read on a worker while the pages are built (MenuHeadStart) and taken by whoever asks first
+        private List<ModEntry> ModList
+        {
+            get
+            {
+                if (_modsAhead is { } ahead)
+                {
+                    _modsAhead = null;
+                    ModManager manager = LiveMods.Arrange(ahead.GetAwaiter().GetResult(), _settings);
+                    manager.Resolve();
+                    _mods.AddRange(manager.Available);
+                }
+                return _mods;
+            }
+        }
+        private System.Threading.Tasks.Task<ModManager>? _modsAhead;
 
         public int SettingsPage => _gamePage?.Page ?? -1; // SECOND HUNT SETTINGS: its first tab (RecompMenus.SettingsPages.cs)
         public int ModsPage => _modsRows?.Page ?? -1;
@@ -118,11 +139,18 @@ namespace MphRecomp.Frontend
         // the imported Trooper bodies (Characters.Trooper.Known order): the CAMPAIGN TROOPER TYPE row, hidden with none
         private readonly List<string> _trooperSkins = new();
         private readonly List<string> _syluxSkins = new(); // ORIGINAL first, then his imported skins (none: no row)
+        private readonly List<string> _darkSamusSkins = new(); // her imported skins, then the low-poly one (that alone: no row)
+        // the lists as read on a worker while the pages are built (MenuHeadStart), taken by whoever asks first
+        private List<string> Suits { get { TakeSuits(); return _suits; } }
+        private List<string> TrooperSkins { get { TakeSuits(); return _trooperSkins; } }
+        private List<string> SyluxSkins { get { TakeSuits(); return _syluxSkins; } }
+        private List<string> DarkSamusSkins { get { TakeSuits(); return _darkSamusSkins; } }
+        private System.Threading.Tasks.Task<SuitLists>? _suitsAhead;
         // the campaign's saves (FrontendSession): CAMPAIGN TROOPER TYPE shows only once the hunters are unlocked and a file
         // plays the Trooper (owner 2026-10-28)
         public string? SavesDir { get; set; }
-        // a campaign's pause (PauseOverlay): the file being played, as Characters.Trooper.Id / Characters.Sylux.Id, null for
-        // any other hunter. There CAMPAIGN TROOPER/SYLUX TYPE follow that file alone (owner 2026-11-09: a Samus file doesn't
+        // a campaign's pause (PauseOverlay): the file being played, as Characters.Trooper.Id / Sylux.Id / DarkSamus.Id, null
+        // for any other hunter. There CAMPAIGN TROOPER/SYLUX/DARK SAMUS TYPE follow that file alone (owner 2026-11-09: a Samus file doesn't
         // get the Sylux row because file B plays Sylux); unset (the front end) = any file counts
         public Func<string?>? CampaignPlays { get; set; }
         // ... and that file's suit colour (0 default, 1-7 the lobby's colours 2-8) and a new one for it, for FILE COLOUR
@@ -160,6 +188,17 @@ namespace MphRecomp.Frontend
             public Func<bool>? Check;
             public bool NoLock; // with Check: no lock beside the ticked box (the checkbox pairs no row)
             public Func<bool>? Partly; // with Check: a group with some of its songs on (a half-lit box)
+            // a second checkbox beside the first (SONG LIST, owner 2026-12-10: "one picker and two check columns for
+            // arenas and menus"): A and a tap on the first box run Step, Y and a tap on the second run Remove
+            public Func<bool>? Check2;
+            public Func<bool>? Partly2;
+            // a two-checkbox page's first line (owner 2026-12-10: the columns' names "inside panel", not over it): an
+            // empty row nothing focuses, the two names where its boxes would be (Refresh puts one at each page's top)
+            public bool Heading;
+            // on a two-checkbox page, a row that opens a group (a game, an area): its button spans the two columns and
+            // shows each list's count under its name ("3/4" on for arenas, "0/4" for menus; owner 2026-12-10: the
+            // counter stays, and the buttons line up with the boxes)
+            public Func<(string First, string Second)>? Counts;
             // the song lists' play / pause (owner 2026-10-29): a box where the X box goes, a triangle or two bars in it;
             // X or a tap on it runs Play
             public Action? Play;
@@ -182,6 +221,18 @@ namespace MphRecomp.Frontend
             // songs page): moved to the X box's place (CheckDx right), the play box left of it (DrawRowMarks)
             public bool CheckRight;
             public float Squeeze, CheckDx;
+            // two checkbox columns (RowModel.Check2; BuildRowsPage twoChecks): each row's second box and the two boxes'
+            // taps (items), the columns' headers (items, -1 = none). The first box is the row's own, drawn ColGap left
+            // of the second (the names over them are ~33 and ~28 wide) and the play box another ColGap left
+            // (DrawRowMarks; owner 2026-12-10: evenly spaced)
+            public int[] Chk2 = Array.Empty<int>(), Chk1Tap = Array.Empty<int>(), Chk2Tap = Array.Empty<int>();
+            // the play box's own tap, where DrawRowMarks draws it (2 ColGaps left of the second box): the drawing moves
+            // the X box's look, not its tap, so without this a tap hit the value text's area right of the drawn box
+            // (owner 2026-12-10 on vc 916: "its like the actual button is to the right of what is drawn as the button")
+            public int[] PlayTap = Array.Empty<int>();
+            public int[] Chk1Text = Array.Empty<int>(), Chk2Text = Array.Empty<int>(); // the taps' texts (strings): a Counts row's two counts
+            public int Head1 = -1, Head2 = -1;
+            public const float ColGap = 38;
             // the DELETE ALL button and its text (items, -1 = none), and what it runs now (null = nothing: hidden)
             public int DelAll = -1, DelAllText = -1;
             public Func<Action?> DeleteAll = () => null;
@@ -196,32 +247,104 @@ namespace MphRecomp.Frontend
             public int Offset;
             public List<int> Starts = new() { 0 }; // where each page starts (RowsPages): every six rows and at each new Section
             public Action? Entered; // runs as its page comes in, before the rows are read (REPLAYS reads its folder then)
+            // the page its B goes to (-1: a call decides); and the row (in Rows) that opened a deeper list from here, so
+            // back from that list lands on the same page and row (owner 2026-12-10, SONG LIST: "when players hit the back
+            // arrow can they be on the page they were"; RememberRow, OnPageEntered)
+            public int BackPage = -1;
+            public int ReturnRow = -1;
+            // tabs over the list, on each page's first line (a RowModel.Heading row keeps it clear), each chip drawn
+            // (DrawRowTabs) over its own tap item, so a tap lands where the chip is; L2 / R2 step them. MATCH MUSIC /
+            // MENU MUSIC's PLAYLIST / ALL (owner 2026-12-10: "tabs you could switch between when you clicked that row").
+            // TabAt: the one shown, -1 = no tabs now (the same pages as SONG LIST have none)
+            public int[] TabTap = Array.Empty<int>();
+            public string[] TabNames = Array.Empty<string>();
+            public Func<int> TabAt = () => -1;
+            public Action<int>? TabTo;
+            public bool TabsOn => TabTap.Length > 0 && TabAt() >= 0;
+            // the chips across the panel (menu x), the same width each, as the settings' sub-tabs
+            public const float TabX0 = 24, TabX1 = 232, TabGapX = 8, TabBottom = -3, TabTop = 11;
+            public static float TabCentre(int t, int count) => TabX0 + (TabX1 - TabX0 + TabGapX) / count * (t + 0.5f) - TabGapX / 2;
+            public static float TabWidth(int count) => (TabX1 - TabX0 - TabGapX * (count - 1)) / count;
         }
 
-        public RecompMenus(MenuFile file, MenuStrings strings, RecompSettings settings, string? settingsPath, string? modsDir)
+        public RecompMenus(MenuFile file, MenuStrings strings, RecompSettings settings, string? settingsPath, string? modsDir,
+            MenuHeadStart? ahead = null)
         {
             _file = file;
             _strings = strings;
             _settings = settings;
             _settingsPath = settingsPath;
-            if (modsDir != null)
+            HookResultSwap(); // (this device's hunter for signed results and the LAN join's proof: OnlineMenus.Records.cs)
+            if (ahead != null && (ahead.SettingsPath != settingsPath || ahead.ModsDir != modsDir)) ahead = null; // (for other folders)
+            _modsAhead = ahead?.Mods;
+            if (ahead == null && modsDir != null)
             {
-                // in load order, with each mod's problem (bad mod.json, missing requirement, conflict) worked out
-                ModManager manager = LiveMods.Discover(modsDir, settings);
-                manager.Resolve();
-                _mods.AddRange(manager.Available);
+                // no head start (the pause menu in a match, a test): read here, and only what these menus list
+                var manager = new ModManager();
+                manager.Discover(modsDir);
+                _modsAhead = System.Threading.Tasks.Task.FromResult(manager);
             }
             // imports go beside the settings file too: hd/ and guns/ are read from there (below, CampaignSuit, HdGun)
-            Import = new ImportGames(settingsPath != null ? System.IO.Path.GetDirectoryName(settingsPath) : null);
+            Import = new ImportGames(settingsPath != null ? System.IO.Path.GetDirectoryName(settingsPath) : null, ahead?.Imports);
             Import.Changed = OnImportChanged;
-            ScanSuits();
+            _suitsAhead = ahead?.Suits ?? System.Threading.Tasks.Task.FromResult(ReadSuits(settingsPath));
+            if (ahead == null) TakeHeadStart();
         }
 
-        // the suit row's list: what's in guns/ and hd/ now (again after an import)
+        // the mods and the suits in, if nothing has asked for them yet: the load's last step (FrontendSession.Load)
+        public void TakeHeadStart()
+        {
+            _ = ModList;
+            TakeSuits();
+        }
+
+        // the replay and song lists' first reads and the import pages' icons, on workers once the menus have drawn
+        // (FrontendRenderer): the first of those pages to open doesn't hitch, and the menus' first pictures don't share the
+        // cores with them
+        public void WarmLists()
+        {
+            if (_listsWarm || ReplayDir is not string dir) return;
+            _listsWarm = true;
+            MphRecomp.Replay.ReplayLibrary.Preload(dir); // (the replays' file fingerprints)
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                ImportCardPictures.DrawAhead();
+                DrawSuitAhead(_file);
+                WarmSongs(dir);
+            });
+        }
+
+        private bool _listsWarm;
+
+        // the suit row's list, what's in guns/ and hd/ now: again after an import
         private void ScanSuits()
         {
+            TakeSuits();
+            _suitsAhead = System.Threading.Tasks.Task.FromResult(ReadSuits(_settingsPath));
+            TakeSuits();
+        }
+
+        private void TakeSuits()
+        {
+            if (_suitsAhead is not { } ahead) return;
+            _suitsAhead = null;
+            SuitLists lists = ahead.GetAwaiter().GetResult();
             _suits.Clear();
-            string? settingsPath = _settingsPath;
+            _trooperSkins.Clear(); // (else an import listed them twice and a deleted one stayed until a restart)
+            _syluxSkins.Clear();
+            _darkSamusSkins.Clear();
+            _suits.AddRange(lists.Suits);
+            _trooperSkins.AddRange(lists.Trooper);
+            _syluxSkins.AddRange(lists.Sylux);
+            _darkSamusSkins.AddRange(lists.DarkSamus);
+        }
+
+        // the suits in guns/ and hd/, the imported Trooper bodies, Sylux's skins and Dark Samus's
+        public readonly record struct SuitLists(List<string> Suits, List<string> Trooper, List<string> Sylux, List<string> DarkSamus);
+
+        internal static SuitLists ReadSuits(string? settingsPath)
+        {
+            List<string> suits = new(), trooper = new(), syluxSkins = new(), darkSamus = new();
             // guns/ sits beside the settings file (both under the external files dir; see CampaignActivity, MainActivity)
             string? gunsRoot = settingsPath != null
                 ? System.IO.Path.Combine(System.IO.Path.GetDirectoryName(settingsPath) ?? "", "guns") : null;
@@ -235,7 +358,7 @@ namespace MphRecomp.Frontend
                     foreach (string d in System.IO.Directory.GetDirectories(gunsRoot))
                         if (System.IO.File.Exists(System.IO.Path.Combine(d, "gun.bin")) && !NotSuits.Contains(System.IO.Path.GetFileName(d))
                             && MphRecomp.Multiplayer.Characters.IsSamusSuit(System.IO.Path.GetFileName(d)))
-                            _suits.Add(System.IO.Path.GetFileName(d));
+                            suits.Add(System.IO.Path.GetFileName(d));
                 }
                 catch (Exception ex) when (ex is UnauthorizedAccessException or System.IO.IOException)
                 {
@@ -252,45 +375,51 @@ namespace MphRecomp.Frontend
                 foreach (string d in SafeDirectories(hdRoot))
                 {
                     string id = System.IO.Path.GetFileName(d);
-                    if (_suits.Contains(id, StringComparer.OrdinalIgnoreCase) || id.EndsWith("Rest", StringComparison.OrdinalIgnoreCase)
+                    if (suits.Contains(id, StringComparer.OrdinalIgnoreCase) || id.EndsWith("Rest", StringComparison.OrdinalIgnoreCase)
                         || id.EndsWith("Tpose", StringComparison.OrdinalIgnoreCase) || NotSuits.Contains(id)) continue;
                     if (!MphRecomp.Multiplayer.Characters.IsSamusSuit(id)) continue; // no Dark Samus (her own hunter)
                     // only imported, up-to-date models (a public build lists nothing hand-dropped: no Brawl trophies)
                     if (!MphRecomp.Import.ImportedContent.Usable(hdRoot, id)) continue;
                     try
                     {
-                        if (System.IO.Directory.EnumerateFiles(d, "*.dae").Any()) _suits.Add(id);
+                        if (System.IO.Directory.EnumerateFiles(d, "*.dae").Any()) suits.Add(id);
                     }
                     catch (Exception ex) when (ex is UnauthorizedAccessException or System.IO.IOException) { }
                 }
             }
-            _suits.Sort((x, y) => string.Compare(SuitLabel(x), SuitLabel(y), StringComparison.OrdinalIgnoreCase));
-            _suits.Add("original"); // MPH's own DS gun, no HD
+            suits.Sort((x, y) => string.Compare(SuitLabel(x), SuitLabel(y), StringComparison.OrdinalIgnoreCase));
+            suits.Add("original"); // MPH's own DS gun, no HD
             if (hdRoot != null && System.IO.Directory.Exists(hdRoot))
-                _trooperSkins.AddRange(MphRecomp.Multiplayer.Characters.Skins(MphRecomp.Multiplayer.Characters.Trooper, hdRoot));
+                trooper.AddRange(MphRecomp.Multiplayer.Characters.Skins(MphRecomp.Multiplayer.Characters.Trooper, hdRoot));
             if (hdRoot != null && System.IO.Directory.Exists(hdRoot))
             {
                 List<string> sylux = MphRecomp.Multiplayer.Characters.Skins(MphRecomp.Multiplayer.Characters.Sylux, hdRoot);
-                if (sylux.Count > 1) _syluxSkins.AddRange(sylux); // ORIGINAL alone is nothing to pick
+                if (sylux.Count > 1) syluxSkins.AddRange(sylux); // ORIGINAL alone is nothing to pick
+                List<string> dark = MphRecomp.Multiplayer.Characters.Skins(MphRecomp.Multiplayer.Characters.DarkSamus, hdRoot);
+                if (dark.Count > 1) darkSamus.AddRange(dark); // (nor the low-poly one alone)
             }
+            return new SuitLists(suits, trooper, syluxSkins, darkSamus);
         }
 
         // the Trooper type a Trooper campaign file plays: the picked one when it's imported, else the first imported
         private string ShownTrooper() =>
-            _trooperSkins.FirstOrDefault(x => x.Equals(_settings.TrooperSkin, StringComparison.OrdinalIgnoreCase))
-            ?? _trooperSkins.FirstOrDefault() ?? MphRecomp.Multiplayer.Characters.Trooper.Known[0];
+            TrooperSkins.FirstOrDefault(x => x.Equals(_settings.TrooperSkin, StringComparison.OrdinalIgnoreCase))
+            ?? TrooperSkins.FirstOrDefault() ?? MphRecomp.Multiplayer.Characters.Trooper.Known[0];
 
         // the hunters are unlocked for new files (an ending reached) and a campaign file plays the Trooper
-        private bool HasTrooperFile()
+        private bool HasTrooperFile() => HasCharacterFile(MphRecomp.Multiplayer.Characters.Trooper);
+
+        // ... or another app character (Dark Samus)
+        private bool HasCharacterFile(MphRecomp.Multiplayer.Character who)
         {
-            if (CampaignPlays != null) return CampaignPlays() == MphRecomp.Multiplayer.Characters.Trooper.Id;
+            if (CampaignPlays != null) return CampaignPlays() == who.Id;
             if (SavesDir == null || !System.IO.Directory.Exists(SavesDir)) return false;
             var saves = new MphRecomp.Campaign.CampaignSaves(SavesDir);
             if (!saves.HuntersUnlocked()) return false;
             for (int slot = 1; slot <= 3; slot++)
             {
                 if (saves.TryLoad(slot, out MphRecomp.Campaign.CampaignSaveFile? file, out _)
-                    && file!.Character == MphRecomp.Multiplayer.Characters.Trooper.Id)
+                    && file!.Character == who.Id)
                 {
                     return true;
                 }
@@ -298,9 +427,18 @@ namespace MphRecomp.Frontend
             return false;
         }
 
+        // the look a Dark Samus campaign file plays: the picked one when it's here, else her first
+        private string ShownDarkSamus() =>
+            DarkSamusSkins.FirstOrDefault(x => x.Equals(_settings.DarkSamusSkin, StringComparison.OrdinalIgnoreCase))
+            ?? DarkSamusSkins.FirstOrDefault() ?? MphRecomp.Multiplayer.Characters.DarkSamusStandinSkin;
+
+        // ECHOES / CORRUPTION / OVERCHARGED / LOW-POLY
+        private static string DarkSamusValue(string skin) =>
+            MphRecomp.Multiplayer.Characters.Label(skin).Replace(" DARK SAMUS", "", StringComparison.OrdinalIgnoreCase);
+
         // the look a Sylux campaign file plays: the picked one when it's imported, else ORIGINAL
         private string ShownSylux() =>
-            _syluxSkins.FirstOrDefault(x => x.Equals(_settings.SyluxSkin, StringComparison.OrdinalIgnoreCase))
+            SyluxSkins.FirstOrDefault(x => x.Equals(_settings.SyluxSkin, StringComparison.OrdinalIgnoreCase))
             ?? MphRecomp.Multiplayer.Characters.Original;
 
         // the hunters are unlocked for new files and a campaign file plays Sylux (a plain hunter file: no character)
@@ -330,7 +468,7 @@ namespace MphRecomp.Frontend
         // fresh install showed "P1 PWR" with nothing imported; the campaign wore MPH's Samus). The setting itself is kept, so
         // importing that suit later puts it on.
         private string ShownSuit() =>
-            _suits.FirstOrDefault(x => x.Equals(_settings.SamusSuit, StringComparison.OrdinalIgnoreCase)) ?? "original";
+            Suits.FirstOrDefault(x => x.Equals(_settings.SamusSuit, StringComparison.OrdinalIgnoreCase)) ?? "original";
 
         // a folder's subfolders, or none when it can't be read (see the guns/ note above)
         private static string[] SafeDirectories(string dir)
@@ -490,7 +628,7 @@ namespace MphRecomp.Frontend
 
         // write the settings file now (OPTIONS > AUDIO's changes, AudioOptions)
         internal void SaveSettings() => _settings.Save(_settingsPath);
-        public IReadOnlyList<ModEntry> Mods => _mods;
+        public IReadOnlyList<ModEntry> Mods => ModList;
         public bool IsModEnabled(string id) => !_settings.DisabledMods.Contains(id);
 
         // ---- the game's pieces the recomp screens are cloned from ----
@@ -613,12 +751,9 @@ namespace MphRecomp.Frontend
             AddControlsButtons(controls); // last: the pages above are cloned from the Controls page as the ROM has it
             InstallControlsCopy(controls);
             HideSaveButtons();
-            foreach (RowsPage p in AllRowPages()) Refresh(p);
+            // (the list pages stay empty until their page comes in, which reads them anyway: OnPageEntered. Filled here too, the
+            // song and mod lists were 60 ms of a cold start on the Odin; WarmSongs has their first-time cost)
         }
-
-        private IEnumerable<RowsPage> AllRowPages() => new[] { _modsRows, _modSettingRows, _importRows, _importGameRows,
-                _songRows, _songFilterRows, _songGameRows, _songAreaRows }
-            .Where(p => p != null)!;
 
         private static IEnumerable<MenuAction> PagingActions()
             => new[] { Call(MenuKeys.R, PageNext), Call(MenuKeys.L, PagePrev) };
@@ -743,6 +878,49 @@ namespace MphRecomp.Frontend
                     Value = () => _settings.SmoothTextures ? "SMOOTH" : "PIXEL",
                     Step = _ => _settings.SmoothTextures = !_settings.SmoothTextures
                 },
+                // owner 2026-12-26 (CampaignRenderer.PrimeShotFx.cs); only with a Prime cannon imported (SuitBeamsOffered)
+                new()
+                {
+                    Label = SuitBeamsLabel,
+                    Description = "prime: an imported prime suit's power beam looks and sounds as in its own game. vanilla: the ds game's beams, with no prime effects. looks and sound only.",
+                    Value = () => _settings.SuitBeams == "vanilla" ? "VANILLA" : "PRIME",
+                    Step = _ => _settings.SuitBeams = _settings.SuitBeams == "vanilla" ? "prime" : "vanilla"
+                },
+                // (owner 2026-12-24, GitHub #33; where, corner and background: owner 2026-12-26) every build; the developer
+                // STATUS TEXT is its own row
+                new()
+                {
+                    Label = "fps\ncounter",
+                    Description = "your frame rate in a corner of the screen. in game: only while you play. always: on every screen.",
+                    Value = () => !_settings.FpsCounter ? "OFF" : _settings.FpsCounterAlways ? "ALWAYS" : "IN GAME",
+                    Step = d =>
+                    {
+                        int at = Next(new[] { 0, 1, 2 }, !_settings.FpsCounter ? 0 : _settings.FpsCounterAlways ? 2 : 1, d);
+                        (_settings.FpsCounter, _settings.FpsCounterAlways) = (at > 0, at == 2);
+                    }
+                },
+                new()
+                {
+                    Label = "fps\ncorner",
+                    Description = "the corner of the screen the frame rate shows in.",
+                    Value = () => (RecompSettings.FpsCornerBottom(_settings.FpsCounterCorner) ? "BOTTOM " : "TOP ")
+                        + (RecompSettings.FpsCornerRight(_settings.FpsCounterCorner) ? "RIGHT" : "LEFT"),
+                    Step = d => _settings.FpsCounterCorner = Next(RecompSettings.FpsCorners, _settings.FpsCounterCorner, d)
+                },
+                new()
+                {
+                    Label = "fps\nbackground",
+                    Description = "on: a dark box behind the frame rate.",
+                    Value = () => _settings.FpsCounterBox ? "ON" : "OFF",
+                    Step = _ => _settings.FpsCounterBox = !_settings.FpsCounterBox
+                },
+                new()
+                {
+                    Label = "background\nopacity",
+                    Description = "how solid the box behind the frame rate is.",
+                    Value = () => $"{_settings.FpsCounterBoxOpacity}%",
+                    Step = d => _settings.FpsCounterBoxOpacity = Math.Clamp(_settings.FpsCounterBoxOpacity / 10 * 10 + d * 10, 10, 100)
+                },
                 // OPTIONS > AUDIO's volumes here too (owner 2026-10-17: "we should also get all the sound settings from the
                 // audio menu in here as well. the sfx volume, music volume, and quality"), steps 0-9 as that page's, heard
                 // at once (FrontendRenderer / CampaignAudio read the saved values); RESET puts back 9
@@ -833,7 +1011,7 @@ namespace MphRecomp.Frontend
                     Description = $"samus's suit in the campaign: {SuitLabel(ShownSuit()).ToLowerInvariant()}. "
                         + "changes her model and morph ball. original is her vanilla suit.",
                     Value = () => SuitValue(ShownSuit()),
-                    Step = s => _settings.SamusSuit = Next(_suits.ToArray(), ShownSuit(), s)
+                    Step = s => _settings.SamusSuit = Next(Suits.ToArray(), ShownSuit(), s)
                 },
                 // owner 2026-10-28: a picker like the suit's for a Trooper campaign file (the new-file box has one TROOPER)
                 new()
@@ -842,7 +1020,7 @@ namespace MphRecomp.Frontend
                     Description = $"trooper armour on your trooper campaign files: {TrooperValue(ShownTrooper()).ToLowerInvariant()}. "
                         + "power, ice, wave or plasma, whichever you've imported.",
                     Value = () => TrooperValue(ShownTrooper()),
-                    Step = s => _settings.TrooperSkin = Next(_trooperSkins.ToArray(), ShownTrooper(), s)
+                    Step = s => _settings.TrooperSkin = Next(TrooperSkins.ToArray(), ShownTrooper(), s)
                 },
                 // owner 2026-11-08: the same for a Sylux campaign file (original or Beyond's Sylux)
                 new()
@@ -851,7 +1029,15 @@ namespace MphRecomp.Frontend
                     Description = $"sylux's look on your sylux campaign files: {MphRecomp.Multiplayer.Characters.Label(ShownSylux()).ToLowerInvariant()}. "
                         + "original is his vanilla look, or whichever sylux you've imported.",
                     Value = () => MphRecomp.Multiplayer.Characters.Label(ShownSylux()),
-                    Step = s => _settings.SyluxSkin = Next(_syluxSkins.ToArray(), ShownSylux(), s)
+                    Step = s => _settings.SyluxSkin = Next(SyluxSkins.ToArray(), ShownSylux(), s)
+                },
+                // 2026-12-27: the same for a Dark Samus campaign file (the new-file box has one DARK SAMUS)
+                new()
+                {
+                    Label = "campaign dark\nsamus type",
+                    Description = "the dark samus look your dark samus campaign files wear.",
+                    Value = () => DarkSamusValue(ShownDarkSamus()),
+                    Step = s => _settings.DarkSamusSkin = Next(DarkSamusSkins.ToArray(), ShownDarkSamus(), s)
                 },
                 // owner 2026-12-03: the campaign file's suit colour, changed in its pause (CampaignColour). Owner 2026-12-07
                 // (#14): a new file starts in the default colour; this row is HUNTER COLOUR ("make it hunter color not file
@@ -859,7 +1045,7 @@ namespace MphRecomp.Frontend
                 new()
                 {
                     Label = "hunter\ncolour",
-                    Description = "the colour your hunter wears on this campaign file: the multiplayer lobby's colours. pick one in the colour box and the file keeps it.",
+                    Description = "the colour your hunter wears on this campaign file",
                     Value = () => CampaignColour?.Invoke() is int c && c > 0 ? $"COLOUR {c + 1}" : "DEFAULT",
                     Step = s => OpenHunterColour(s),
                     Action = true
@@ -892,8 +1078,8 @@ namespace MphRecomp.Frontend
                 new()
                 {
                     Label = "map\nlook",
-                    Description = "map: the game's own map models. detailed: every room drawn from its real shape. y switches it in the map.",
-                    Value = () => _settings.MapDetailed ? "DETAILED" : "MAP",
+                    Description = "mph: the game's own map models. detailed: every room drawn from its real shape. y switches it in the map.",
+                    Value = () => _settings.MapDetailed ? "DETAILED" : "MPH",
                     Step = _ => _settings.MapDetailed = !_settings.MapDetailed
                 },
                 new()
@@ -1062,7 +1248,7 @@ namespace MphRecomp.Frontend
                 new()
                 {
                     Label = "rumble",
-                    Description = "on: the controller (or the phone) vibrates wherever the game's rumble pak did. greyed with nothing to vibrate.",
+                    Description = "the controller (or the phone) vibrates wherever the game's rumble pak did.", // per-value hints: SettingHints rumble.on/off
                     Value = () => _settings.Rumble && MphRead.Rumble.Output != null ? "ON" : "OFF",
                     Step = _ =>
                     {
@@ -1450,6 +1636,7 @@ namespace MphRecomp.Frontend
                 ExportProfileRow(), // APP > FILES: the profile pack (RecompMenus.Profile.cs, docs/PROFILE_SYNC.md Phase 1)
                 ImportProfileRow(),
                 CloudSaveRow(), // CLOUD SAVE (RecompMenus.Cloud.cs, docs/PROFILE_SYNC.md Phase 2)
+                ReplacedFilesRow(), // what a sync or an import replaced, to bring back (RecompMenus.Profile.cs)
                 // owner 2026-10-11: also checked once at launch in the background (ON by default), asking on the main menu
                 // only when an update is out (FrontendSession.TickLaunchCheck); OFF = only when CHECK is pressed
                 new()
@@ -1512,25 +1699,34 @@ namespace MphRecomp.Frontend
             if (!RenderScaleOffered) rows.RemoveAll(r => r.Label == "render\nscale");
             if (!MapMakerOffered) rows.RemoveAll(r => r.Label == "map\nmaker");
             if (DataFolderPlace() == null) rows.RemoveAll(r => r.Label == "data\nfolder");
+            if (!SuitBeamsOffered()) rows.RemoveAll(r => r.Label == SuitBeamsLabel);
+            AddScreenRows(rows); // a PC's SCREEN MODE and WINDOW SIZE (RecompMenus.Screen.cs)
             if (!_settings.DeveloperMode) rows.RemoveAll(r => r.Label == "dev\ntools" || r.Label == "status\ntext");
             if (!_settings.SkipBootLogos) rows.RemoveAll(r => r.Label == "skip\nintro");
+            // the fps counter's own choices only while it's on
+            if (!_settings.FpsCounter) rows.RemoveAll(r => r.Label is "fps\ncorner" or "fps\nbackground");
+            if (!_settings.FpsCounter || !_settings.FpsCounterBox) rows.RemoveAll(r => r.Label == "background\nopacity");
             // (owner 2026-11-09: VANILLA ORBS only when DEATH isn't VANILLA)
             if (!(_settings.DeathAnimation == "ragdoll" || _settings.DeathAnimation == "firsthunt" && fhOffered))
             {
                 rows.RemoveAll(r => r.Label == "vanilla\norbs");
             }
             // no Trooper imported, or no Trooper campaign file yet (owner 2026-10-28: only once he's unlocked and has a save)
-            if (_trooperSkins.Count == 0 || !HasTrooperFile()) rows.RemoveAll(r => r.Label == "campaign trooper\ntype");
+            if (TrooperSkins.Count == 0 || !HasTrooperFile()) rows.RemoveAll(r => r.Label == "campaign trooper\ntype");
             // no Sylux skin imported, or no Sylux campaign file yet (owner 2026-11-08: the same rule as the Trooper's)
-            if (_syluxSkins.Count == 0 || !HasSyluxFile()) rows.RemoveAll(r => r.Label == "campaign sylux\ntype");
+            if (SyluxSkins.Count == 0 || !HasSyluxFile()) rows.RemoveAll(r => r.Label == "campaign sylux\ntype");
+            // no Dark Samus imported, or no Dark Samus campaign file yet (the same rule)
+            if (DarkSamusSkins.Count == 0 || !HasCharacterFile(MphRecomp.Multiplayer.Characters.DarkSamus)) rows.RemoveAll(r => r.Label == "campaign dark\nsamus type");
+            // in her campaign's pause SAMUS SUIT does nothing: she never wears one of Samus's suits
+            if (CampaignPlays?.Invoke() == MphRecomp.Multiplayer.Characters.DarkSamus.Id) rows.RemoveAll(r => r.Label == "samus\nsuit");
             // FILE COLOUR only in a campaign file's pause (owner 2026-12-03)
             if (CampaignColour?.Invoke() == null) rows.RemoveAll(r => r.Label == "hunter\ncolour");
             // (in categories, each its own page: RecompMenus.SettingsPages.cs)
             return rows;
         }
 
-        // (owner 2026-10-07: IMPORT GAMES, the samus suit and the hd menu art are public now; the arm cannons stay held,
-        // out of the importers in every build since Reports R8: see ImportGames.Offered and CampaignRenderer.StartGearLoad)
+        // (owner 2026-10-07: IMPORT GAMES, the samus suit and the hd menu art are public now; her Prime arm cannons too
+        // since 0.7.0, owner 2026-12-26: see ImportGames.OfferedGuns)
         private static readonly HashSet<string> HiddenInPublic = new(StringComparer.Ordinal)
         {
             "developer", "dev\ntools", "controls\npage", // (CUSTOMIZE HUD: public since 0.6.0-beta, owner passed it 2026-12-01)
@@ -1541,13 +1737,12 @@ namespace MphRecomp.Frontend
             "map\nmode",
             // high frame rate (owner 2026-10-18: "leave high frame rate out for now"): the PC's frame rate and smooth
             // frames stay at the display's rate and off (CampaignRenderer, DesktopApp)
-            "frame\nrate", "smooth\nframes",
+            "frame\nrate", "smooth\nframes", "smooth\nmotion",
             // not in the fixes-only release (owner 2026-11-17: the fixes first, the features right after; a public
-            // build keeps each at its default, which is the old behaviour): the arena menu background, holiday mode,
-            // the third-person camera's side, the profile pack and cloud save, the per-game song lists
+            // build keeps each at its default, which is the old behaviour)
             // (ARENA BACKGROUND and HOLIDAY MODE: public since 0.6.0-beta, owner 2026-12-03; CAMERA SIDE too, Beta 6 walk 2)
-            "export\nprofile", "import\nprofile", "cloud save",
-            "arena\nsongs", "menu\nsongs",
+            // (ARENA SONGS / MENU SONGS: public again, owner 2026-12-10; they are 0.5.1's SONG LIST, which was public)
+            // (EXPORT / IMPORT PROFILE, CLOUD SAVE, REPLACED FILES: public since 0.7.0, owner 2026-12-15 "Yes, all three in 0.6.3")
             // GUARDIAN SKINS (issue 16, 2026-12-03): not in 0.6.0-beta (ReleaseSwitches.GuardiansInMatches)
             "guardian\nskins",
         };
@@ -1557,7 +1752,24 @@ namespace MphRecomp.Frontend
         // the file says. (TEXTURE FILTER, the other graphics option, ships in every build since 0.6.0-beta; HUD FILTER is gone)
         public static bool RenderScaleOffered => !RecompSettings.PublicBuild;
 
-        // MULTIPLAYER > MAP MAKER: the PC only (the editor has no touch or pad controls yet), and a dev build until the
+        // SUIT BEAM VISUALS' row: only with a Prime suit's cannon imported that has its game's beam effects
+        internal const string SuitBeamsLabel = "suit beam\nvisuals";
+        private bool SuitBeamsOffered()
+        {
+            if (_settingsPath == null) return false;
+            try
+            {
+                string guns = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_settingsPath) ?? "", "guns");
+                return System.IO.Directory.Exists(guns) && System.IO.Directory.EnumerateDirectories(guns).Any(d =>
+                    System.IO.Directory.Exists(System.IO.Path.Combine(d, "shot")) || System.IO.Directory.Exists(System.IO.Path.Combine(d, "fx")));
+            }
+            catch (Exception)
+            {
+                return false; // (an unreadable folder: ReadSuits)
+            }
+        }
+
+        // EXTRAS > MAP MAKER (was MULTIPLAYER > MAP MAKER until 2026-12-20): the PC only (the editor has no touch or pad controls yet), and a dev build until the
         // owner has tested it for Wave 1b (owner 2026-11-23); the map sharing it feeds has the same gate (MapShare.On)
         public static bool MapMakerOffered => RecompSettings.DesktopHost && !RecompSettings.PublicBuild;
 
@@ -1645,7 +1857,7 @@ namespace MphRecomp.Frontend
         }
 
         // a mod's row: why it can't run (mod.json, requires / conflicts) or its last error in a game, else its description
-        private List<RowModel> ModRows() => _mods.Select(m => new RowModel
+        private List<RowModel> ModRows() => ModList.Select(m => new RowModel
         {
             Label = Short(m.Manifest.Name.Length > 0 ? m.Manifest.Name : m.Manifest.Id),
             Description = (ModTrouble(m) is string trouble ? "can't run: " + trouble
@@ -1660,10 +1872,11 @@ namespace MphRecomp.Frontend
             Alt = m.Manifest.Settings.Count == 0 ? null : () => _modSettingsFilter = m.Manifest.Id
         }).ToList();
 
+
         private List<RowModel> ModSettingRows()
         {
             var rows = new List<RowModel>();
-            foreach (ModEntry m in _mods)
+            foreach (ModEntry m in ModList)
             {
                 ModManifest mod = m.Manifest;
                 if (_modSettingsFilter != null ? mod.Id != _modSettingsFilter : !IsModEnabled(mod.Id)) continue;
@@ -1865,14 +2078,15 @@ namespace MphRecomp.Frontend
         // than SENSITIVITY's the value boxes are.
         private RowsPage BuildRowsPage(MenuPage controls, string title, int back, IEnumerable<MenuAction> extraActions, string? empty,
             int backCall = -1, float valueGrow = ValueGrow, string? deleteAll = null, bool removeKey = false, float labelGrow = 0,
-            string? deleteFiles = null, bool checkRight = false)
+            string? deleteFiles = null, bool checkRight = false, (string First, string Second)? twoChecks = null, string[]? tabs = null)
         {
+            if (twoChecks != null) removeKey = true; // Y: the second checkbox
             int BackItem = _p.Frame.Length + 1; // after the frame items and the header
             int backPage = back == -1 ? ModsPage : back;
             MenuAction pageBack = backCall >= 0
                 ? new MenuAction { Kind = (ushort)MenuKeys.B, Calls = new[] { (0, backCall) }, TargetPage = 0xFF, Item = (ushort)BackItem, Field17 = 4 }
                 : new MenuAction { Kind = (ushort)MenuKeys.B, TargetPage = (byte)backPage, Item = (ushort)BackItem, Field17 = 4 };
-            var result = new RowsPage();
+            var result = new RowsPage { BackPage = backCall >= 0 ? -1 : backPage };
             MenuPage page = _file.AddPage(index => new MenuPage
             {
                 Index = index,
@@ -1885,7 +2099,8 @@ namespace MphRecomp.Frontend
                 Flags = controls.Flags,
                 Items = Array.Empty<MenuItem>(),
                 // B flashes our back button and goes back
-                Actions = new[] { pageBack }.Concat(extraActions).ToArray(),
+                Actions = new[] { pageBack }.Concat(extraActions)
+                    .Concat(tabs != null ? new[] { Call(MenuKeys.L2, RowTabPrev), Call(MenuKeys.R2, RowTabNext) } : Array.Empty<MenuAction>()).ToArray(),
                 Timers = Array.Empty<MenuTimer>()
             });
             result.Page = page.Index;
@@ -1949,10 +2164,56 @@ namespace MphRecomp.Frontend
                 result.Del[r] = page.AddItem(i => Clone(_p.Box, i, dx + delDx, dy, init: MenuState.Hidden, stretchX: -16)).Index;
                 result.DelX[r] = page.AddItem(i => Clone(_p.Value, i, dx + delDx, dy, stringId: delString, init: MenuState.Hidden,
                     actions: new[] { TouchRect(-10, -7, 10, 15, RowDelete + row) })).Index;
+                if (twoChecks != null)
+                {
+                    // the second checkbox, where the X box goes, and a tap for each of the two (after the X box's tap
+                    // in the list, so they win over it and the value's); shown on the rows with a Check2 (ShowDisabled)
+                    if (r == 0)
+                    {
+                        result.Chk2 = new int[RowsPerPage];
+                        result.Chk1Tap = new int[RowsPerPage];
+                        result.Chk2Tap = new int[RowsPerPage];
+                        result.Chk1Text = new int[RowsPerPage];
+                        result.Chk2Text = new int[RowsPerPage];
+                        result.PlayTap = new int[RowsPerPage];
+                    }
+                    int text1 = result.Chk1Text[r] = _strings.Add(""), text2 = result.Chk2Text[r] = _strings.Add("");
+                    result.Chk2[r] = page.AddItem(i => Clone(_p.Box, i, dx + delDx, dy, init: MenuState.Hidden, stretchX: -16)).Index;
+                    result.Chk1Tap[r] = page.AddItem(i => Clone(_p.Value, i, dx + delDx - RowsPage.ColGap, dy, stringId: text1, init: MenuState.Hidden,
+                        actions: new[] { TouchRect(-12, -7, 12, 15, RowCheck1Tap + row) })).Index;
+                    result.Chk2Tap[r] = page.AddItem(i => Clone(_p.Value, i, dx + delDx, dy, stringId: text2, init: MenuState.Hidden,
+                        actions: new[] { TouchRect(-12, -7, 12, 15, RowCheck2Tap + row) })).Index;
+                    int playText = _strings.Add("");
+                    result.PlayTap[r] = page.AddItem(i => Clone(_p.Value, i, dx + delDx - 2 * RowsPage.ColGap, dy, stringId: playText, init: MenuState.Hidden,
+                        actions: new[] { TouchRect(-12, -7, 12, 15, RowDelete + row) })).Index;
+                }
                 result.Box[r] = box;
                 result.Label[r] = label;
                 result.Value[r] = value;
                 result.Desc[r] = desc;
+            }
+            if (twoChecks is (string first, string second))
+            {
+                // the two columns' names, on the first row's line (a RowModel.Heading row keeps it clear)
+                float hx = -60 + labelGrow / 2 + delDx, hy = 74;
+                int s1 = _strings.Add(first), s2 = _strings.Add(second);
+                result.Head1 = page.AddItem(i => Clone(_p.Value, i, hx - RowsPage.ColGap, hy, stringId: s1, init: MenuState.Hidden)).Index;
+                result.Head2 = page.AddItem(i => Clone(_p.Value, i, hx, hy, stringId: s2, init: MenuState.Hidden)).Index;
+            }
+            if (tabs != null)
+            {
+                // the tabs' taps: empty texts on the first row's line, one a chip, the chip's rectangle round each
+                int count = Math.Min(tabs.Length, RowTabMax), blank = _strings.Add("");
+                float w = RowsPage.TabWidth(count);
+                result.TabNames = tabs[..count];
+                result.TabTap = new int[count];
+                for (int t = 0; t < count; t++)
+                {
+                    int call = RowTabTap + t;
+                    float cx = RowsPage.TabCentre(t, count) - _p.Value.X;
+                    result.TabTap[t] = page.AddItem(i => Clone(_p.Value, i, cx, 74, stringId: blank, init: MenuState.Hidden,
+                        actions: new[] { TouchRect(-w / 2, RowsPage.TabBottom, w / 2, RowsPage.TabTop, call) })).Index;
+                }
             }
             if (deleteAll != null && _p.EraseAll is MenuItem ea && _p.EraseAllText is MenuItem et)
             {
@@ -2190,7 +2451,9 @@ namespace MphRecomp.Frontend
             // MODS and RECOMP SETTINGS under IMPORT GAMES and ERASE ALL DATA (a button's box is centred 1 left of its cx)
             // MODS: hidden in public builds for now (owner 2026-11-07 "remove for now"; LiveMods.Attach runs none there either)
             if (!RecompSettings.PublicBuild) Button("mods", "", c[2] + 1, 76, OpenMods, out _modsValueString);
-            Button("second hunt\nsettings", "open",c[3] + 1, 84, OpenSettings, out _);
+            // (a public build has no MODS button, so SECOND HUNT SETTINGS takes its place under IMPORT GAMES: the bottom row
+            // reads CREDITS, RUMBLE PAK, SECOND HUNT SETTINGS with no empty spot between them; owner 2026-12-10 "Close gap")
+            Button("second hunt\nsettings", "open", RecompSettings.PublicBuild ? c[2] + 1 : c[3] + 1, 84, OpenSettings, out _);
             UpdateModsCount();
             AddRulesLink(options); // the privacy / code of conduct / 13+ line (RecompMenus.OnlineRules.cs)
             OptionsWidened = true;
@@ -2223,6 +2486,7 @@ namespace MphRecomp.Frontend
         {
             DrawRulesLink(menu, tris); // (RecompMenus.OnlineRules.cs)
             DrawRowMarks(menu, tris); // the rows pages' checkboxes and play / pause boxes (RecompMenus.Music.cs)
+            DrawRowTabs(menu, tris); // a rows page's tabs (MATCH MUSIC / MENU MUSIC's PLAYLIST / ALL)
             if (_importPill < 0 || menu.Page?.Index != OptionsPage) return;
             UiTextureCache textures = menu.Widgets.Textures;
             for (int t = 0; t < tris.Count; t++)
@@ -2490,10 +2754,13 @@ namespace MphRecomp.Frontend
         public void Tick()
         {
             Import.Tick();
+            TickScreen(); // F11 with VISUALS open (RecompMenus.Screen.cs)
             TickTabs(); // a settings tab switched to at once (RecompMenus.SettingsPages.cs)
             TickProfile(); // IMPORT PROFILE: the file picker's answer (RecompMenus.Profile.cs)
             TickCloud(); // CLOUD SAVE: a pull due (RecompMenus.Cloud.cs)
             TickReplays(); // REPLAYS: PLAY's launch waits for the file-start sound (RecompMenus.Replays.cs)
+            // the replay gate: replays this build hasn't seen play are checked here, in the menus only (MphRecomp Replay/ReplayProof.cs)
+            if (ReplayDir is string proofDir) MphRecomp.Replay.ReplayProof.Tick(proofDir, _settings.PrepareReplays);
             TickOnline(); // ONLINE PLAY: the network's results and the server's pushes (OnlineMenus.cs)
             if (_captureId != null && Environment.TickCount64 - _captureStart > CaptureMs)
             {
@@ -2505,7 +2772,7 @@ namespace MphRecomp.Frontend
 
         // ---- runtime ----
 
-        // (looked up every frame: a loop over the kept fields, not AllRowPages' array and LINQ, 2026-11-11)
+        // (looked up every frame: a loop over the kept fields, no array and LINQ, 2026-11-11)
         private RowsPage? RowsFor(int page)
         {
             if (_modsRows?.Page == page) return _modsRows;
@@ -2525,13 +2792,24 @@ namespace MphRecomp.Frontend
             RowsPage? rows = RowsFor(page);
             if (rows != null)
             {
-                rows.Offset = 0;
+                // back from the deeper list a row here opened: that row's page, that row focused; any other way in: the top
+                int keep = RowsFor(_lastPage) is RowsPage from && from.BackPage == page ? rows.ReturnRow : -1;
+                rows.ReturnRow = -1;
+                rows.Offset = Math.Max(keep, 0);
                 rows.Entered?.Invoke();
-                Refresh(rows);
+                Refresh(rows); // (PageStarts takes the offset back to the start of the row's page)
                 ShowRows(menu, rows);
+                int r = keep - rows.Offset;
+                if (keep >= 0 && keep < rows.Rows.Count && r > 0 && r < RowsShown(rows) && rows.Rows[keep].Disabled?.Invoke() != true)
+                {
+                    for (int k = 0; k < RowsShown(rows); k++)
+                        if (menu.ItemState(rows.Box[k]) == MenuState.Focused) menu.SetState(rows.Box[k], MenuState.Idle);
+                    menu.SetState(rows.Box[r], MenuState.Focused);
+                }
             }
             EnterReplays(menu, page); // REPLAYS' list and details pages (RecompMenus.Replays.cs)
             EnterOnline(menu, page); // ONLINE PLAY's pages (OnlineMenus.cs)
+            RestoreTyped(page); // (RESTORE's typed backup code, now that its page is in: OnlineMenus.Settings.cs)
             EnterImportCards(menu, page); // IMPORT GAMES' cards (RecompMenus.ImportCards.cs)
             EnterSections(menu, page); // CONTROLS (RecompMenus.Controls.cs)
             EnterRumble(menu, page); // OPTIONS > RUMBLE PAK (RecompMenus.Rumble.cs)
@@ -2646,6 +2924,23 @@ namespace MphRecomp.Frontend
                     if (last >= 0) menu.SetState(up.Box[last], MenuState.Focused);
                 }
                 return true;
+            case RowTabPrev:
+            case RowTabNext:
+            case RowTabTap:
+            case RowTabTap + 1:
+                if (menu.Page != null && RowsFor(menu.Page.Index) is RowsPage tp && tp.TabsOn && tp.TabTo != null)
+                {
+                    int n = tp.TabNames.Length, at = tp.TabAt();
+                    int to = call >= RowTabTap ? call - RowTabTap : ((at + (call == RowTabNext ? 1 : -1)) % n + n) % n;
+                    if (to != at && to < n)
+                    {
+                        tp.TabTo(to);
+                        tp.Offset = 0;
+                        Refresh(tp);
+                        ShowRows(menu, tp);
+                    }
+                }
+                return true;
             case PageNext:
             case PagePrev:
                 if (menu.Page != null && RowsFor(menu.Page.Index) is RowsPage p && PageCount(p) > 1)
@@ -2676,8 +2971,22 @@ namespace MphRecomp.Frontend
             // so taps follow the picture (A still ticks, X still plays)
             // a tap on a checkbox or play box also selects its row, so touch alone shows the row's description (owner
             // 2026-10-29: no hover on touch)
-            if (kind is RowTap or RowDelete && (model.Check != null || model.Play != null)) menu.SetState(rows.Box[row], MenuState.Focused);
-            if (rows.CheckRight && model.Check != null && model.Play != null)
+            if (kind is RowTap or RowDelete or RowCheck1Tap or RowCheck2Tap && (model.Check != null || model.Play != null)) menu.SetState(rows.Box[row], MenuState.Focused);
+            if (model.Check2 != null && rows.Chk2.Length > 0)
+            {
+                // two checkboxes: a tap on the first is A, on the second Y, on the play box (RowsPage.PlayTap) X; a tap
+                // between the boxes only selects the row
+                if (kind == RowCheck1Tap) kind = RowNext;
+                else if (kind == RowCheck2Tap) kind = RowRemove;
+                else if (kind == RowTap) return true;
+                else if (kind == RowDelete && model.Play == null) return true;
+            }
+            else if (kind is RowCheck1Tap or RowCheck2Tap)
+            {
+                if (model.Counts == null) return true;
+                kind = RowNext; // a tap on a count: the row's button
+            }
+            else if (rows.CheckRight && model.Check != null && model.Play != null)
             {
                 if (kind == RowDelete) kind = RowNext;
                 else if (kind == RowTap) kind = RowDelete;
@@ -2711,6 +3020,8 @@ namespace MphRecomp.Frontend
             if (kind == RowTap && !model.Action) return true; // a value row's box: the touch arrows step it
             if (kind is RowRight or RowLeft && model.Action) return true; // no arrows: the D-pad doesn't run it
             int count = rows.Rows.Count;
+            // SONG LIST's game and area rows open the next list: back from it lands on this row again (OnPageEntered)
+            if (rows == _songFilterRows || rows == _songGameRows) rows.ReturnRow = rows.Offset + row;
             model.Step(kind is RowPrev or RowLeft ? -1 : 1);
             _settings.Save(_settingsPath);
             Refresh(rows);
@@ -2736,18 +3047,19 @@ namespace MphRecomp.Frontend
             {
                 int box = p.Box[r];
                 bool action = r < shown && p.Rows[p.Offset + r].Action;
+                bool heading = r < shown && p.Rows[p.Offset + r].Heading; // (nothing of the row drawn: the columns' names)
                 for (int k = box - 1; k <= box + 4; k++)
                 {
-                    if (k == box && r < shown && menu.ItemState(k) != MenuState.Hidden) continue; // keep it (maybe focused)
+                    if (k == box && r < shown && !heading && menu.ItemState(k) != MenuState.Hidden) continue; // keep it (maybe focused)
                     bool arrow = k == box - 1 || k >= box + 3;
                     // always through SetState: it also marks a not-yet-started item as placed, so the page's own start
                     // doesn't bring a hidden row back
-                    menu.SetState(k, r < shown && !(arrow && action)
+                    menu.SetState(k, r < shown && !heading && !(arrow && action)
                         ? (k == box && r == 0 ? MenuState.Focused : MenuState.Idle) : MenuState.Hidden);
                 }
-                if (r >= shown) menu.SetState(box - 2, MenuState.Hidden); // its description
+                if (r >= shown || heading) menu.SetState(box - 2, MenuState.Hidden); // its description
             }
-            if (p.EmptyItem >= 0) menu.SetState(p.EmptyItem, p.Rows.Count == 0 ? MenuState.Idle : MenuState.Hidden);
+            if (p.EmptyItem >= 0) menu.SetState(p.EmptyItem, p.Rows.All(m => m.Heading) ? MenuState.Idle : MenuState.Hidden);
             if (p.Pager >= 0) menu.SetState(p.Pager, PageCount(p) > 1 ? MenuState.Idle : MenuState.Hidden);
             ShowDisabled(menu, p);
         }
@@ -2766,6 +3078,7 @@ namespace MphRecomp.Frontend
                 int box = p.Box[r];
                 bool off = p.Rows[p.Offset + r].Disabled?.Invoke() ?? false;
                 if (!off && firstOn < 0) firstOn = r;
+                if (p.Rows[p.Offset + r].Heading) continue; // (hidden: ShowRows)
                 for (int k = box; k <= box + 2; k++)
                 {
                     if (off) menu.SetState(k, MenuState.State5);
@@ -2783,7 +3096,26 @@ namespace MphRecomp.Frontend
                 MenuState x = (m?.Delete != null || m?.Play != null) && m.Disabled?.Invoke() != true ? MenuState.Idle : MenuState.Hidden;
                 menu.SetState(p.Del[r], x);
                 menu.SetState(p.DelX[r], x);
+                if (p.Chk2.Length > r)
+                {
+                    bool live = m != null && m.Disabled?.Invoke() != true;
+                    MenuState c = live && m!.Check2 != null ? MenuState.Idle : MenuState.Hidden;
+                    MenuState t = live && (m!.Check2 != null || m.Counts != null) ? MenuState.Idle : MenuState.Hidden;
+                    menu.SetState(p.Chk2[r], c);
+                    menu.SetState(p.Chk1Tap[r], t);
+                    menu.SetState(p.Chk2Tap[r], t);
+                    menu.SetState(p.PlayTap[r], live && m!.Play != null ? MenuState.Idle : MenuState.Hidden);
+                }
             }
+            bool headed = Enumerable.Range(0, shown).Any(r => p.Rows[p.Offset + r].Heading), tabsOn = p.TabsOn;
+            if (p.Head1 >= 0)
+            {
+                // the column names while the page shows a two-checkbox row (not under tabs)
+                MenuState h = headed && !tabsOn ? MenuState.Idle : MenuState.Hidden;
+                menu.SetState(p.Head1, h);
+                menu.SetState(p.Head2, h);
+            }
+            foreach (int tab in p.TabTap) menu.SetState(tab, headed && tabsOn ? MenuState.Idle : MenuState.Hidden);
             // DELETE ALL while there's something to delete (a focused button stays focused; hidden, its focus goes to the
             // first live row)
             if (p.DelAll >= 0)
@@ -2838,6 +3170,17 @@ namespace MphRecomp.Frontend
         private void Refresh(RowsPage p)
         {
             p.Rows = p.Source();
+            bool tabs = p.TabsOn;
+            if (tabs || p.Head1 >= 0 && p.Rows.Any(m => m.Check2 != null || m.Counts != null))
+            {
+                // a two-checkbox list: each page's first line is the columns' names; a list with tabs: the tabs (there
+                // even with nothing under them, to switch back)
+                if (tabs && p.Rows.Count == 0) p.Rows.Add(new RowModel { Heading = true, Action = true, Disabled = () => true });
+                for (int i = 0; i < p.Rows.Count; i += RowsPerPage)
+                {
+                    if (!p.Rows[i].Heading) p.Rows.Insert(i, new RowModel { Heading = true, Action = true, Disabled = () => true });
+                }
+            }
             PageStarts(p);
             int pages = PageCount(p), shown = RowsShown(p);
             string? section = shown > 0 ? p.Rows[p.Offset].Section : null;
@@ -2847,17 +3190,24 @@ namespace MphRecomp.Frontend
             {
                 RowModel? m = r < shown ? p.Rows[p.Offset + r] : null;
                 _strings.Set(p.Label[r], m?.Label ?? "");
-                _strings.Set(p.Value[r], m == null || m.Check != null ? "" : m.Value()); // (a checkbox: drawn, DrawRowMarks)
+                bool counts = m?.Counts != null && p.Chk1Text.Length > r;
+                _strings.Set(p.Value[r], m == null || m.Check != null || counts ? "" : m.Value()); // (a checkbox: drawn, DrawRowMarks)
+                if (p.Chk1Text.Length > r)
+                {
+                    (string first, string second) = counts ? m!.Counts!() : ("", "");
+                    _strings.Set(p.Chk1Text[r], first);
+                    _strings.Set(p.Chk2Text[r], second);
+                }
                 if (p.DelText.Length > r) _strings.Set(p.DelText[r], m?.Play != null ? "" : "X");
                 _strings.Set(p.Desc[r], m?.Hint ?? "");
             }
         }
 
-        private void UpdateModsCount()
+        internal void UpdateModsCount()
         {
             if (_modsValueString < 0) return;
-            int on = _mods.Count(m => IsModEnabled(m.Manifest.Id));
-            _strings.Set(_modsValueString, $"{on}/{_mods.Count}");
+            int on = ModList.Count(m => IsModEnabled(m.Manifest.Id));
+            _strings.Set(_modsValueString, $"{on}/{ModList.Count}");
         }
 
         // ---- cloning the game's items ----

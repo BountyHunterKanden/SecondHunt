@@ -13,6 +13,8 @@ using MphRecomp.Frontend;
 using MphRecomp.Replay;
 using OpenTK.Mathematics;
 
+using OpenTK.Windowing.GraphicsLibraryFramework;
+
 namespace MphRecomp.App;
 
 // Replays of local matches against bots (docs/REPLAY_MODE.md R2). Every such match is recorded unless RECOMP SETTINGS'
@@ -126,12 +128,15 @@ internal sealed partial class CampaignRenderer
     CampaignHost? StartMatchReplayed(MphRecomp.Multiplayer.MatchSettings settings, int width, int height)
     {
         PlayerEntity.HostNoRespawnPrompt = _replayPlayer != null; // nobody watching a replay can press FIRE
+        // the menus' replay check (ReplayProof) stops while a match or a replay plays: this match's own prepare and frames first
+        if (ReplayDataDir is string proofDir) ReplayProof.MatchBegan(proofDir);
         if (_replayPlayer != null)
         {
             // here, not in ConfigureReplay: MatchArenas knows the imported (Echoes) arenas only after Paths is set up,
             // so a replay of one was refused as "not on this device" (Odin 2026-10-08 01:01)
             if ((ReplayPlayer.CheckBeforeStart(_replayPlayer.File)
-                ?? (_replayPath != null ? ReplayVerdict.Refused(_replayPath, _replayPlayer.File) : null)) is string refused)
+                ?? (_replayPath != null ? ReplayVerdict.Refused(_replayPath, _replayPlayer.File) : null)
+                ?? NotYetProven()) is string refused)
             {
                 _error = "REPLAY REFUSED: " + refused;
                 Log.Warn("MPHReplay", $"refused {_replayPath}: {refused}");
@@ -177,7 +182,8 @@ internal sealed partial class CampaignRenderer
         // the player's gameplay mods start over for each match (none online / LAN: LiveMods wasn't attached there)
         List<MphRecomp.Replay.ReplayMod> mods = MphRecomp.Mods.LiveMods.StartMatch(null, out ulong modSeed, settings);
         CampaignHost host = CampaignHost.StartMatch(settings, collectDrawItems: true, viewWidth: width, viewHeight: height);
-        if (_netSession != null) StartReplayLink(settings, keep);
+        if (_leadInNet) _leadInKeep = keep; // (built during the lead-in: the link waits for the match screen, BindLeadInNet)
+        else if (_netSession != null) StartReplayLink(settings, keep);
         if (recorder != null)
         {
             if (_netSession != null) recorder.Started(host, _netSession.Kind);
@@ -197,12 +203,15 @@ internal sealed partial class CampaignRenderer
             _replayFeed = mods.Count == 0 && ReplayDataDir is string feedDir && ReplayPrepHost.Start != null
                 && RecompSettings.Load(SettingsPath).PrepareReplays is not ("after" or "off")
                 ? new ReplayFeed(recorder.File, feedDir) : null;
-            // (and streams it to each guest that prepares during the match, so theirs seek instantly too: ReplayLive.cs)
-            _replayLive = _replayLink is { IsHost: true } && mods.Count == 0 ? new ReplayLiveSender(recorder.File, _replayLink) : null;
+            _replayLive = null;
+            if (mods.Count == 0) StartReplayLive();
         }
         SelfTestMatchStarted(recorder != null, mods.Count); // (dev --es replayselftest: MatchReplaySelfTest.cs)
         return host;
     }
+
+    // the recording streamed to each guest that prepares during the match, so theirs seek instantly too: ReplayLive.cs
+    void StartReplayLive() => _replayLive = _replayLink is { IsHost: true } ? new ReplayLiveSender(_replayRecorder!.File, _replayLink) : null;
 
     long _recordOffNoticeMs;
     string RecordOffNotice() => Environment.TickCount64 < _recordOffNoticeMs ? "RECORD REPLAYS IS OFF: this match isn't recorded" : "";
@@ -310,10 +319,26 @@ internal sealed partial class CampaignRenderer
         }
     }
 
+    // a replay this build hasn't seen play exactly (ReplayProof: REPLAYS greys it until the menus' check has played it).
+    // Public builds refuse it here too; a dev build plays it with a log line (sessions open the owner's replays with
+    // --replay to look into them)
+    string? NotYetProven()
+    {
+        if (_replayPath == null || ReplayDataDir == null || _replayPlayer!.File.Mods.Count > 0
+            || ReplayVerdict.Proven(_replayPath, _replayPlayer.File)) return null;
+        if (!RecompSettings.PublicBuild)
+        {
+            Log.Info("MPHReplay", "not yet proven on this build (dev build: played anyway): " + Path.GetFileName(_replayPath));
+            return null;
+        }
+        return ReplayProof.PendingText;
+    }
+
     // TryEndMatch (complete: the match ended) and Shutdown (complete: false, the screen went first)
     void EndReplay(bool complete)
     {
         PlayerEntity.HostNoRespawnPrompt = false;
+        ReplayProof.MatchEnded();
         ResetReplayViewHooks();
         if (_host != null) { _host.Scene.HostBeforeCamera = null; _host.Scene.HostPortalEye = null; }
         if (_netSession != null && _replayPlayer == null)
@@ -420,6 +445,11 @@ internal sealed partial class CampaignRenderer
                     if (id.Seat != recorder.File.Settings.LocalSeat) recorder.File.Identities.Add(id);
                 }
             }
+            if (complete)
+            {
+                SaveAtMatchEnd(dir, recorder.File);
+                return;
+            }
             var sw = Stopwatch.StartNew();
             string path = ReplayLibrary.Save(dir, recorder.File, DateTime.Now);
             Log.Info("MPHReplay", $"saved {Path.GetFileName(path)}: {steps} steps{(complete ? "" : " (incomplete)")}, "
@@ -428,7 +458,6 @@ internal sealed partial class CampaignRenderer
             // (PREPARE REPLAYS: AFTER MATCH, or a fed match whose feed failed: prepared now; a fed one's prepare is running)
             PrepareAfter(dir, path, recorder.File);
             SelfTestSaved(path, complete); // (dev --es replayselftest: its replay opened now)
-            // a network match's host: its recording to each guest that keeps replays (a complete match only)
             TakeRejoins(); // (a guest that left and came back gets this one too)
             if (_replayLink != null && !complete)
             {
@@ -452,22 +481,57 @@ internal sealed partial class CampaignRenderer
                     Log.Info("MPHReplay", $"seat {seat} keeps replays: sent the recording so far as the host left ({steps} steps)");
                 }
             }
-            if (_replayLink != null && complete)
-            {
-                byte[] bytes = File.ReadAllBytes(path);
-                List<int> seats = _replayLink.SeatsWantingReplay.Where(s => !_replayGiven.Contains(s)).ToList();
-                foreach (int seat in seats)
-                {
-                    _replayLink.SendReplay(seat, bytes);
-                }
-                Log.Info("MPHReplay", $"sending the recording to {seats.Count} guest(s)");
-            }
         }
         catch (Exception ex)
         {
             Log.Error("MPHReplay", "save failed: " + ex);
         }
     }
+
+    // GL thread, a match that ran to its end: its recording is finished (nothing adds to it any more), so packing and
+    // writing the file, and sending it to the guests, run on their own thread while the screen goes on to RESULTS (28 ms on
+    // the Odin for a 3.5 minute match of two, more with more players, on the frame that ended the match).
+    // ReplayLibrary.Saving: whoever lists the replays waits for it. A foreground thread: closing the app waits for it too
+    void SaveAtMatchEnd(string dir, ReplayFile file)
+    {
+        // a network match's host: its recording to each guest that keeps replays
+        TakeRejoins(); // (a guest that left and came back gets this one too)
+        ReplayLink? link = _replayLink;
+        List<int> seats = link?.SeatsWantingReplay.Where(s => !_replayGiven.Contains(s)).ToList() ?? new();
+        _replayToSend = seats.Count > 0; // (the link stays up until it has the recording: ReplayLinkHold)
+        DateTime when = DateTime.Now;
+        string name = ReplayLibrary.NameFor(file, when); // (the arena's name: MphRead's tables, the menus' next)
+        int steps = file.Steps.Count;
+        ReplayLibrary.SaveOnThread(() =>
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                string path = ReplayLibrary.Save(dir, file, when, name: name);
+                Log.Info("MPHReplay", $"saved {Path.GetFileName(path)}: {steps} steps, {file.Identities.Count} identities, "
+                    + $"{file.NetEvents.Count} network events, {new FileInfo(path).Length / 1024} KB in {sw.ElapsedMilliseconds} ms");
+                // (PREPARE REPLAYS: AFTER MATCH, or a fed match whose feed failed: prepared now; a fed one's prepare is running)
+                PrepareAfter(dir, path, file);
+                SelfTestSaved(path, complete: true); // (dev --es replayselftest: its replay opened now)
+                if (link != null)
+                {
+                    byte[] bytes = seats.Count > 0 ? File.ReadAllBytes(path) : Array.Empty<byte>();
+                    foreach (int seat in seats) link.SendReplay(seat, bytes);
+                    Log.Info("MPHReplay", $"sending the recording to {seats.Count} guest(s)");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("MPHReplay", "save failed: " + ex);
+            }
+            finally
+            {
+                _replayToSend = false;
+            }
+        });
+    }
+
+    volatile bool _replayToSend; // the save thread still has the recording to hand to the link
 
     // ---- LAN / online matches (O10) ----
 
@@ -566,7 +630,9 @@ internal sealed partial class CampaignRenderer
             };
             try
             {
-                link.SendIdentity(ReplayLink.OwnIdentity(dir, localSeat, OnlineMe), wantReplay: keep, wantLive: mirror != null);
+                // (a hunter who has never been online: its LAN-only key's code, for the result it signs at RESULTS: ResultSwap)
+                string? lanCode = MphRecomp.Online.OnlineIdentity.Load(dir) == null ? MphRecomp.Online.OnlineIdentity.ForLan(dir).FriendCode : null;
+                link.SendIdentity(ReplayLink.OwnIdentity(dir, localSeat, OnlineMe), wantReplay: keep, wantLive: mirror != null, lanCode);
             }
             catch (Exception ex)
             {
@@ -577,8 +643,9 @@ internal sealed partial class CampaignRenderer
         // (0.3.8: both ends wait while the recording is still moving, not a fixed time: the host until its link has every piece
         // acked or gives up (ReplayLink StallMs), the guest until no new piece came for HoldStallMs; a fixed 20 s cut a long
         // recording off on a slower link, 2026-10-22. MaxHoldMs only stops a trickle from holding the session for ever.)
-        _netOwner = new ReplayLinkHold(_netOwner, link, () => link.IsHost ? link.Sending : _replayWanted && !_replayArrived
-            && (_netSession as MphRecomp.Multiplayer.Net.NetMatchSession)?.Migrations is not > 0, link.IsHost ? 0 : HoldStallMs);
+        // (0.13.6: and while the result's signatures are swapped at RESULTS: ResultSwap, a few seconds at most)
+        _netOwner = new ReplayLinkHold(_netOwner, link, () => MphRecomp.Replay.ResultSwap.Busy || (link.IsHost ? _replayToSend || link.Sending : _replayWanted && !_replayArrived
+            && (_netSession as MphRecomp.Multiplayer.Net.NetMatchSession)?.Migrations is not > 0), link.IsHost ? 0 : HoldStallMs);
     }
 
     // NetStep (MatchSession.cs), after a network match's step: its host records the step (its own input; the remote seats'
@@ -726,6 +793,7 @@ internal sealed partial class CampaignRenderer
     bool _seekBurstEnding, _seekBurstDone;
     int _seekSeenLeft;
     bool _replayStepUnseen;
+    int _seekBurstFrom; // the position the frame's burst began at
     // the step just run was a seek's unseen one (CampaignRenderer's step loop skips the looks: gun, smooth frames, skins)
     bool ReplayStepUnseen => _replayStepUnseen;
     // dragging the scrub bar moved the finger since the last frame (the picture follows it: ScrubPreview)
@@ -786,17 +854,18 @@ internal sealed partial class CampaignRenderer
             _replayPrev[i] = down;
             return pressed;
         }
-        bool left = Edge(0, pad[PadButton.DpadLeft] || pad.HatX < -0.5f);
-        bool right = Edge(1, pad[PadButton.DpadRight] || pad.HatX > 0.5f);
-        bool up = Edge(2, pad[PadButton.DpadUp] || pad.HatY <= -0.5f);
-        bool down = Edge(3, pad[PadButton.DpadDown] || pad.HatY >= 0.5f);
-        bool a = Edge(4, pad[PadButton.A]);
-        bool x = Edge(5, pad[PadButton.X]);
-        bool l1 = Edge(6, pad[PadButton.L1]), r1 = Edge(7, pad[PadButton.R1]);
-        bool l2 = Edge(8, pad[PadButton.L2] || pad.L2 >= 0.5f), r2 = Edge(9, pad[PadButton.R2] || pad.R2 >= 0.5f);
-        bool cam = Edge(10, pad[PadButton.ThumbR]) | Edge(11, pad[PadButton.Y]);
-        bool b = Edge(12, pad[PadButton.B]);
-        bool clip = Edge(13, pad[PadButton.Select]); // (the keyboard's M: DesktopInput.ReplayKey)
+        bool left = Edge(0, pad[PadButton.DpadLeft] || pad.HatX < -0.5f || KeyLeft);
+        bool right = Edge(1, pad[PadButton.DpadRight] || pad.HatX > 0.5f || KeyRight);
+        bool up = Edge(2, pad[PadButton.DpadUp] || pad.HatY <= -0.5f || KeyUp);
+        bool down = Edge(3, pad[PadButton.DpadDown] || pad.HatY >= 0.5f || KeyDown);
+        // (a PC's keys beside each button: arrows, Enter, Space, Q / E, Z / C, Y, H, M; CampaignRenderer.PcKeys.cs)
+        bool a = Edge(4, pad[PadButton.A] || KeyHeld(Keys.Enter) || KeyHeld(Keys.KeyPadEnter));
+        bool x = Edge(5, pad[PadButton.X] || KeyHeld(Keys.Space));
+        bool l1 = Edge(6, pad[PadButton.L1] || KeyHeld(Keys.Q)), r1 = Edge(7, pad[PadButton.R1] || KeyHeld(Keys.E));
+        bool l2 = Edge(8, pad[PadButton.L2] || pad.L2 >= 0.5f || KeyHeld(Keys.Z)), r2 = Edge(9, pad[PadButton.R2] || pad.R2 >= 0.5f || KeyHeld(Keys.C));
+        bool cam = Edge(10, pad[PadButton.ThumbR]) | Edge(11, pad[PadButton.Y] || KeyHeld(Keys.Y)) | TakeReplayCamKey(); // + a PC's F4 (CampaignRenderer.PcKeys.cs)
+        bool b = Edge(12, pad[PadButton.B] || KeyHeld(Keys.H));
+        bool clip = Edge(13, pad[PadButton.Select] || KeyHeld(Keys.M));
         if (ExportInput(left, right, a, b))
         {
             // the video export's row or progress box has the input (MatchReplay.Export.cs)
@@ -877,6 +946,7 @@ internal sealed partial class CampaignRenderer
         {
             _accum = 0;
             _seekBurstStart = Stopwatch.GetTimestamp();
+            _seekBurstFrom = _replayPlayer.Position;
             _seekBurstEnding = _seekBurstDone = false;
             return 1e7; // OnDrawFrame's dt times this: always more steps than the burst runs (ReplayStepCap ends it)
         }
@@ -884,9 +954,11 @@ internal sealed partial class CampaignRenderer
     }
 
     // the most steps one frame may run: 4, or 4 per 1x of a faster replay; seeking, up to the target until the burst is
-    // done (SeekStepUnseen), or a hard stop well past its time (a restart's load, a slow step)
+    // done (SeekStepUnseen), or a hard stop well past its time (a restart's load, a slow step). Counted from where the
+    // burst began: from the position now, it shrank as the frame's steps ran, so each frame did half of what was left and
+    // a jump's first pictures had only unseen steps, nothing drawn but the HD map (owner 2026-12-26: "it would redraw the map")
     int ReplayStepCap => _replayPlayer == null ? 4
-        : _seekTarget >= 0 ? (_seekBurstDone || SeekBurstMs > 4 * SeekFrameMs ? 0 : Math.Max(0, _seekTarget - _replayPlayer.Position))
+        : _seekTarget >= 0 ? (_seekBurstDone || SeekBurstMs > 4 * SeekFrameMs ? 0 : Math.Max(0, _seekTarget - _seekBurstFrom))
         : Math.Max(4, (int)(4 * ReplaySpeeds[_replaySpeed] * DirectorSpeed));
 
     double SeekBurstMs => Stopwatch.GetElapsedTime(_seekBurstStart).TotalMilliseconds;
@@ -1204,6 +1276,7 @@ internal sealed partial class CampaignRenderer
     void AfterRestore(int step, bool keyframe)
     {
         _replayPlayer!.Rewind(step);
+        HideArenaStandIn(); // a keyframe's preparing copy draws nothing, so its room isn't hidden
         _replayMarkTracker.Reset();
         _sfx?.StopAll(); // the later sounds stop (the restored match plays its own again)
         // the restored match's song: a keyframe (made in another process) or a checkpoint past where the song started puts
@@ -1229,38 +1302,49 @@ internal sealed partial class CampaignRenderer
     {
         try
         {
-            if (_replayFeed!.Step() && ReplayDataDir is string dir && _replayFeed.Sidecar is string sidecar)
-            {
-                string replay = _replayFeed.ReplayPath!;
-                // on a worker, as the feed's files were (ReplayFeed.Begin): the prune's file scan and the prepare's start
-                // were part of a 24 ms step on the Odin (public 0.5.3, 8-bot Mining Plaza, 2026-12-06)
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    try
-                    {
-                        ReplayPrep.Prune(dir);
-                        // (an earlier match with the same start still preparing: this one starts when it's done, owner 11-22)
-                        ReplayPrep.StartLive(sidecar, () =>
-                        {
-                            ReplayPrepHost.Start?.Invoke(replay, sidecar);
-                            Log.Info("MPHReplay", "preparing keyframes as the match is played: " + Path.GetFileName(sidecar));
-                        }, line => Log.Info("MPHReplay", line));
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Warn("MPHReplay", "no live keyframes for this match: " + ex.Message);
-                    }
-                });
-                SelfTestFed(null);
-            }
+            if (_replayFeed!.Step()) FeedStarted();
         }
         catch (Exception ex)
         {
-            Log.Warn("MPHReplay", "no live keyframes for this match: " + ex.Message);
-            SelfTestFed(ex.Message);
-            _replayFeed?.End();
-            _replayFeed = null;
+            FeedFailed(ex);
         }
+    }
+
+    // (apart from FeedStep: its lambdas' captures were garbage every step)
+    void FeedStarted()
+    {
+        if (ReplayDataDir is string dir && _replayFeed!.Sidecar is string sidecar)
+        {
+            string replay = _replayFeed.ReplayPath!;
+            // on a worker, as the feed's files were (ReplayFeed.Begin): the prune's file scan and the prepare's start
+            // were part of a 24 ms step on the Odin (public 0.5.3, 8-bot Mining Plaza, 2026-12-06)
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    ReplayPrep.Prune(dir);
+                    // (an earlier match with the same start still preparing: this one starts when it's done, owner 11-22)
+                    ReplayPrep.StartLive(sidecar, () =>
+                    {
+                        ReplayPrepHost.Start?.Invoke(replay, sidecar);
+                        Log.Info("MPHReplay", "preparing keyframes as the match is played: " + Path.GetFileName(sidecar));
+                    }, line => Log.Info("MPHReplay", line));
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("MPHReplay", "no live keyframes for this match: " + ex.Message);
+                }
+            });
+            SelfTestFed(null);
+        }
+    }
+
+    void FeedFailed(Exception ex)
+    {
+        Log.Warn("MPHReplay", "no live keyframes for this match: " + ex.Message);
+        SelfTestFed(ex.Message);
+        _replayFeed?.End();
+        _replayFeed = null;
     }
 
     // a saved match (PREPARE REPLAYS: AFTER MATCH, or a fed match whose feed failed): its keyframes prepared now, in another process;
@@ -1421,8 +1505,18 @@ internal sealed partial class CampaignRenderer
     static string ReplayClock(int step)
     {
         int seconds = step / 60;
-        return $"{seconds / 60}:{seconds % 60:00}";
+        // the bar shows two every frame (where it is, how long it is): the last two texts are kept
+        foreach ((int Seconds, string? Text) kept in _replayClocks)
+        {
+            if (kept.Text != null && kept.Seconds == seconds) return kept.Text;
+        }
+        string text = $"{seconds / 60}:{seconds % 60:00}";
+        _replayClocks[_replayClockNext ^= 1] = (seconds, text);
+        return text;
     }
+
+    static readonly (int Seconds, string? Text)[] _replayClocks = new (int, string?)[2];
+    static int _replayClockNext;
 
     // ---- R4 spectator cameras (docs/REPLAY_MODE.md): any player in first or third person, or a free-flying camera.
     // Render and sound only (Scene.HostView, MphRead's HostHideSeat / HostHideReticle / HostMainSoundsPlaced hooks): the
@@ -1453,7 +1547,29 @@ internal sealed partial class CampaignRenderer
         : _replayStandIn >= 0 ? $"{ReplaySeatName(WatchedSeat)} not in yet: watching {ReplaySeatName(_replayStandIn)}"
         : WatchingOwnView ? "" : $"watching {ReplaySeatName(WatchedSeat)}";
 
+    // the last seat asked for and its name (the bar shows it every frame)
+    ReplayFile? _barNameFile;
+    int _barNameSeat;
+    string _barName = "", _barNameUpper = "";
+
     string ReplaySeatName(int seat)
+    {
+        if (_barNameFile == null || _barNameFile != _replayPlayer?.File || _barNameSeat != seat)
+        {
+            _barName = FindSeatName(seat);
+            _barNameUpper = _barName.ToUpperInvariant();
+            (_barNameFile, _barNameSeat) = (_replayPlayer?.File, seat);
+        }
+        return _barName;
+    }
+
+    string ReplaySeatNameUpper(int seat)
+    {
+        ReplaySeatName(seat);
+        return _barNameUpper;
+    }
+
+    string FindSeatName(int seat)
     {
         // a network match's seat: its NAME#tag as the match had it (O10)
         if (_replayPlayer?.File.Identities.FirstOrDefault(i => i.Seat == seat) is ReplaySeatIdentity id && id.Name is { Length: > 0 })
@@ -1704,6 +1820,42 @@ internal sealed partial class CampaignRenderer
 
     const float FreeCamSpeed = 6f, FreeCamLookSpeed = 2.2f;
 
+    // a PC's keyboard and mouse fly the free cam too (owner 2026-12-10: "along with the replay free cam movement bug i want
+    // mouse movement made available for replays"; a player 12-08: "the free cam is fixed in place", it only flew from a
+    // controller's sticks or a drag on the picture): DesktopInput hands over the held keys every frame (W A S D move, R / F
+    // up / down, Shift faster) and the mouse's moves while the right button grabs it. Android has neither (the keys stay None).
+    [Flags]
+    public enum FreeCamHold { None = 0, Forward = 1, Back = 2, Left = 4, Right = 8, Up = 16, Down = 32, Fast = 64 }
+
+    volatile FreeCamHold _fcKeys;
+    float _fcMouseX, _fcMouseY;
+    readonly object _fcMouseGate = new();
+    const float FreeCamMouseLook = 0.0025f, FreeCamFastScale = 3f; // radians per mouse pixel; Shift's speed
+
+    public void ReplayFreeCamKeys(FreeCamHold held) => _fcKeys = held;
+
+    public void ReplayFreeCamLook(float dx, float dy)
+    {
+        lock (_fcMouseGate)
+        {
+            _fcMouseX += dx;
+            _fcMouseY += dy;
+        }
+    }
+
+    (float X, float Y) TakeFreeCamMouse()
+    {
+        lock (_fcMouseGate)
+        {
+            var d = (_fcMouseX, _fcMouseY);
+            _fcMouseX = _fcMouseY = 0;
+            return d;
+        }
+    }
+
+    // the free cam is up and can fly (DesktopInput grabs the mouse for its look only then, while the right button is held)
+    public bool ReplayFreeCamFlying => _replayPlayer != null && _replayCam == ReplayCamKind.Free && !MatchOver && !ExportShowing;
+
     Vector3 FreeCamFacing => new(MathF.Sin(_freeCamYaw) * MathF.Cos(_freeCamPitch), MathF.Sin(_freeCamPitch),
         MathF.Cos(_freeCamYaw) * MathF.Cos(_freeCamPitch));
 
@@ -1721,14 +1873,18 @@ internal sealed partial class CampaignRenderer
             _freeCamYaw = MathF.Atan2(flat.X, flat.Z);
             _freeCamPitch = 0;
             _freeCamInit = true;
+            TakeFreeCamMouse(); // (nothing from before it started)
         }
         // touch (FreeCamTouch): the look finger's drag since last frame turns it, the move finger is a stick
         float look = _height > 0 ? FreeCamTouchLook / _height : 0;
         float ty = _aimInvertY ? -_fcLookDY : _fcLookDY;
-        _freeCamYaw -= pad.Rx * FreeCamLookSpeed * dt + _fcLookDX * look;
+        // the PC's mouse (right button held): right turns right, down looks down (or up with the invert setting)
+        (float mx, float my) = TakeFreeCamMouse();
+        if (_aimInvertY) my = -my;
+        _freeCamYaw -= pad.Rx * FreeCamLookSpeed * dt + _fcLookDX * look + mx * FreeCamMouseLook;
         // the sticks as in play (BuildInput): stick Y is + down, so forward = -Ly; look up/down follows the invert setting
         float ry = _aimInvertY ? -pad.Ry : pad.Ry;
-        _freeCamPitch = Math.Clamp(_freeCamPitch - ry * FreeCamLookSpeed * dt - ty * look, -1.5f, 1.5f);
+        _freeCamPitch = Math.Clamp(_freeCamPitch - ry * FreeCamLookSpeed * dt - ty * look - my * FreeCamMouseLook, -1.5f, 1.5f);
         (_fcLookDX, _fcLookDY) = (0, 0);
         float lx = pad.Lx, ly = pad.Ly;
         if (_fcMoveId >= 0 && _height > 0)
@@ -1739,9 +1895,17 @@ internal sealed partial class CampaignRenderer
             if (len > 1) (sx, sy) = (sx / len, sy / len);
             (lx, ly) = (Math.Clamp(lx + sx, -1, 1), Math.Clamp(ly + sy, -1, 1));
         }
+        // the PC's keys: W A S D as a stick pushed all the way (a diagonal no faster), R / F straight up / down
+        FreeCamHold k = _fcKeys;
+        float kx = ((k & FreeCamHold.Right) != 0 ? 1 : 0) - ((k & FreeCamHold.Left) != 0 ? 1 : 0);
+        float ky = ((k & FreeCamHold.Back) != 0 ? 1 : 0) - ((k & FreeCamHold.Forward) != 0 ? 1 : 0);
+        float kz = ((k & FreeCamHold.Up) != 0 ? 1 : 0) - ((k & FreeCamHold.Down) != 0 ? 1 : 0);
+        if (kx != 0 && ky != 0) (kx, ky) = (kx * 0.7071f, ky * 0.7071f);
+        (lx, ly) = (Math.Clamp(lx + kx, -1, 1), Math.Clamp(ly + ky, -1, 1));
+        float speed = FreeCamSpeed * ((k & FreeCamHold.Fast) != 0 ? FreeCamFastScale : 1);
         Vector3 facing = FreeCamFacing;
         var right = Vector3.Cross(facing, Vector3.UnitY).Normalized();
-        _freeCamPos += (facing * -ly + right * lx) * FreeCamSpeed * dt;
+        _freeCamPos += (facing * -ly + right * lx + Vector3.UnitY * kz) * speed * dt;
         FreeCamLookAt(); // (LOOK AT a player: MatchReplay.Director.cs)
     }
 
@@ -1792,8 +1956,8 @@ internal sealed partial class CampaignRenderer
             ReplayCamKind.Free => "FREE CAM", ReplayCamKind.ThirdPerson => "THIRD PERSON", ReplayCamKind.Director => "DIRECTOR", _ => "FIRST PERSON",
         };
         string who = _replayCam == ReplayCamKind.Free ? "FREE CAM" : _replayCam == ReplayCamKind.Director ? "CAMERA PATH"
-            : ReplaySeatName(WatchedSeat).ToUpperInvariant();
-        string speed = ReplaySpeedText.ToUpperInvariant();
+            : ReplaySeatNameUpper(WatchedSeat);
+        string speed = ReplaySpeeds[_replaySpeed] switch { 0.25 => "1/4X", 0.5 => "1/2X", 1 => "1X", 2 => "2X", _ => "4X" };
         string clipText = _clipIn < 0 ? "CLIP" : "SAVE CLIP";
         float camW = 0, transportW = 0, speedTextW = 0, speedW = 0, whoTextW = 0, whoW = 0, hideW = 0, clipW = 0, dirW = 0, expW = 0, rowW = 0;
         bool exportShown = ExportAvailable;

@@ -44,7 +44,8 @@ namespace MphRecomp.App;
 internal sealed partial class CampaignRenderer
 {
     bool _solo, _soloOrbit, _soloFirstPerson, _prevSoloR3, _soloR3Combo, _soloInfUa, _soloTargets;
-    int _devMorphAt, _devJumpAt, _devHoldFrom, _devSteps; // (--es jumpat <n>: jump pressed at step n, e.g. out of a seat)
+    public bool TouchSolo => _solo; // the touch overlay shows CAMERA (= R3: the solo camera's step) only here
+    int _devMorphAt, _devJumpAt, _devHoldFrom, _devMoveFrom, _devSteps; // (--es jumpat <n>: jump pressed at step n, e.g. out of a seat)
     float _devPullBot;
     int _devSeatAt; // dev --es seat N: at step N the player is put in the arena's turret seat (Shooting Gallery)
     System.Numerics.Vector2 _devSeatMove; int _devSeatMoveFor; // dev --es seatmove x,y,steps: the move stick held once seated
@@ -57,6 +58,7 @@ internal sealed partial class CampaignRenderer
     bool _devTurretSlot, _devTurretSlotted; // dev --es turretslot 1 (with turretview): once morphed, the ball put in the slot
     float _devTurretViewAim; int _devTurretViewAimed; // dev --es turretviewaim y: the aim's pitch input held 30 steps after
     float _orbitYaw, _orbitPitch, _orbitDist;
+    float? _orbitPitchStart; // dev --es orbitpitch <deg>
     float _orbitZoom = 1; // D-pad up / down in the orbit camera: its distance, x the default
     float? _orbitStart; // --es orbit: the first orbit, in degrees from behind the player
     bool _orbitPlaced;
@@ -91,6 +93,8 @@ internal sealed partial class CampaignRenderer
         _devMorphAt = !MphRecomp.Config.RecompSettings.PublicBuild && int.TryParse(args.Get("morphat"), out int ma) ? ma : 0;
         _devJumpAt = !MphRecomp.Config.RecompSettings.PublicBuild && int.TryParse(args.Get("jumpat"), out int ja) ? ja : 0;
         _devHoldFrom = !MphRecomp.Config.RecompSettings.PublicBuild && int.TryParse(args.Get("holdfrom"), out int hf) ? hf : 0;
+        // (--es movefrom <n>: the move stick held forward from step n, e.g. the HD Dialanche rolling)
+        _devMoveFrom = !MphRecomp.Config.RecompSettings.PublicBuild && int.TryParse(args.Get("movefrom"), out int mf) ? mf : 0;
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         _devPullBot = !MphRecomp.Config.RecompSettings.PublicBuild
             && float.TryParse(args.Get("pullbot"), System.Globalization.NumberStyles.Float, inv, out float pb) ? pb : 0;
@@ -116,7 +120,8 @@ internal sealed partial class CampaignRenderer
             ConfigureTry(settings, active: args.Get("try") == "2");
             return;
         }
-        if (args.Get("solo") != "1" || MphRecomp.Config.RecompSettings.PublicBuild) return;
+        bool menusOnly = MphRecomp.Config.RecompSettings.PublicBuild;
+        if (args.Get("solo") != "1" || menusOnly) return;
         ConfigureZeroSuitDev(args); // --es paralyzer 1 (ZeroSuitGunTip.cs)
         _solo = true;
         ConfigureMenuShotPick(args); // --es menushot 1: the menu background shot picker (CampaignRenderer.MenuShotPick.cs)
@@ -175,6 +180,11 @@ internal sealed partial class CampaignRenderer
             System.Globalization.CultureInfo.InvariantCulture, out float zoom))
         {
             _orbitZoom = Math.Clamp(zoom, OrbitZoomMin, OrbitZoomMax); // dev: the orbit's first distance (close-up captures)
+        }
+        if (!MphRecomp.Config.RecompSettings.PublicBuild && float.TryParse(args.Get("orbitpitch"), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out float pitchDeg))
+        {
+            _orbitPitchStart = Math.Clamp(MathHelper.DegreesToRadians(pitchDeg), OrbitPitchMin, OrbitPitchMax); // dev: the orbit's first height (top-down captures)
         }
         _soloFirstPerson = args.Get("fp") == "1" && !_soloOrbit;
         SetThirdPerson(!_soloFirstPerson); // whatever RECOMP SETTINGS' camera says (ReloadAimFromSettings keeps it)
@@ -569,7 +579,7 @@ internal sealed partial class CampaignRenderer
             input.AimDelta = new System.Numerics.Vector2(0, _devTurretViewAim);
             _devTurretViewAimed++;
         }
-        if (_devMorphAt <= 0 && _devJumpAt <= 0 && _devHoldFrom <= 0 && _devSeatAt <= 0 && _devGratesAt <= 0 && _devCrateCam <= 0) return;
+        if (_devMorphAt <= 0 && _devJumpAt <= 0 && _devHoldFrom <= 0 && _devMoveFrom <= 0 && _devSeatAt <= 0 && _devGratesAt <= 0 && _devCrateCam <= 0) return;
         _devSteps++;
         if (_devGrateCam && _devSteps == _devGratesAt - 30 && _host != null)
         {
@@ -635,6 +645,7 @@ internal sealed partial class CampaignRenderer
         if (_devSeatAt > 0 && _devSteps >= _devSeatAt + 150 && _devSteps < _devSeatAt + 150 + _devSeatMoveFor) input.Move = _devSeatMove;
         if (_devCrateCam > 0 && _devSteps > _devCrateCam && _devSteps <= _devCrateCam + 10) input.AimDelta = new System.Numerics.Vector2(0, 3); // (a little down, at the crate)
         if (_devSteps == _devMorphAt) input.Buttons |= MphRecomp.Campaign.CampaignButtons.Morph;
+        if (_devMoveFrom > 0 && _devSteps >= _devMoveFrom) input.Move = new System.Numerics.Vector2(0, 1);
         if (_devSteps == _devJumpAt) input.Buttons |= MphRecomp.Campaign.CampaignButtons.Jump;
         if (_devHoldFrom > 0 && _devSteps >= _devHoldFrom)
         {
@@ -703,6 +714,17 @@ internal sealed partial class CampaignRenderer
 
     // BuildInput, every sim step: R3 let go (and not half of L3 + R3, the gun-adjust pause) switches orbit / aim.
     // True while the orbit camera has the right stick (no aim from it)
+    // TOUCH AIM: STYLUS has no right stick: its drag (an aim delta, as StickAim's) turns the orbit camera instead of the
+    // view, a full stick's aim step = a full stick's orbit step
+    bool SoloOrbitDrag(System.Numerics.Vector2 aim)
+    {
+        if (!_solo || !_soloOrbit) return false;
+        float k = OrbitSpeed / 60f / AimSpeed;
+        _orbitYaw -= aim.X * k;
+        _orbitPitch = Math.Clamp(_orbitPitch + aim.Y * k, OrbitPitchMin, OrbitPitchMax);
+        return true;
+    }
+
     bool SoloStick(PadState pad)
     {
         // MphRead: -1 UA = never runs out, for the Hyper Ball; a beam's charge wants UA >= its cost (no -1 case: owner 10-15
@@ -725,9 +747,10 @@ internal sealed partial class CampaignRenderer
         if (!_solo) return false;
         bool r3 = pad[PadButton.ThumbR];
         if (r3 && pad[PadButton.ThumbL]) _soloR3Combo = true;
-        if (!r3 && _prevSoloR3)
+        bool r3Up = !r3 && _prevSoloR3, keyCycle = TakeSoloCamKey(); // keyCycle: a PC's F4 (CampaignRenderer.PcKeys.cs)
+        if (r3Up || keyCycle)
         {
-            if (!_soloR3Combo && !_gunComboUsed) // (L3 + R3 can open the pause between two steps: _gunComboUsed)
+            if (keyCycle || !_soloR3Combo && !_gunComboUsed) // (L3 + R3 can open the pause between two steps: _gunComboUsed)
             {
                 // orbit -> over the shoulder -> first person -> orbit
                 if (_soloOrbit) _soloOrbit = false;
@@ -742,7 +765,7 @@ internal sealed partial class CampaignRenderer
                 _statusCountdown = 0;
                 Log.Info("MPHMatch", "solo camera: " + (_soloOrbit ? "orbit" : _soloFirstPerson ? "first person" : "aim"));
             }
-            _soloR3Combo = false;
+            if (r3Up) _soloR3Combo = false;
         }
         _prevSoloR3 = r3;
         if (_soloOrbit)
@@ -794,11 +817,17 @@ internal sealed partial class CampaignRenderer
                 var back = new Vector3(-p.FacingVector.X, 0, -p.FacingVector.Z);
                 from = back.LengthSquared > 1e-6f ? back.Normalized() : Vector3.UnitZ;
                 _orbitYaw = MathF.Atan2(from.X, from.Z) + MathHelper.DegreesToRadians(deg);
-                _orbitPitch = 0.25f;
+                _orbitPitch = _orbitPitchStart ?? 0.25f;
             }
             else if (from.LengthSquared > 1e-4f)
             {
                 from.Normalize();
+                if (from.Y > 0.85f)
+                {
+                    // from first person the eye is straight above the middle: start behind the player, not overhead
+                    var back = new Vector3(-p.FacingVector.X, 0.25f, -p.FacingVector.Z);
+                    from = back.Normalized();
+                }
                 _orbitYaw = MathF.Atan2(from.X, from.Z);
                 _orbitPitch = Math.Clamp(MathF.Asin(Math.Clamp(from.Y, -1, 1)), OrbitPitchMin, OrbitPitchMax);
             }

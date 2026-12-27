@@ -2,7 +2,7 @@
   "Room": "CTF1 FAULT LINE - EXPANDED",
   "RoomId": 108,
   "Arena": "Fault Line",
-  "Saved": "2026-10-10 13:15:46",
+  "Saved": "2026-12-27 01:46:51",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -12,9 +12,30 @@
         11.407
       ],
       "RespawnSeconds": 5
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        -43.493,
+        20,
+        9.706
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        -44.038,
+        20,
+        11.214
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

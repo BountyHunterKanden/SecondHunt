@@ -13,8 +13,8 @@ namespace MphRead.Entities
     //   - in use (unfolding, firing, folding / the laser on): a hollow grey ring
     //   - waiting: the grey dial refilling clockwise from the top, the whole seconds left in the middle
     // Draw only: reads the sim's waits, so replays, another seat's view and online joiners (NetDrone carries both waits)
-    // show the same. SWAP DRONE DIALS (OPTIONS > CONTROLS, SCOUT DRONE; 2026-10-19) puts BURST on the left and LASER on
-    // the right: the dials only, the buttons stay as they are. The textures are made here (MphRead's HUD colour from the text palette), one per state, and go
+    // show the same. Each dial is its own HUD part (owner 2026-12-26: "the blaster and laser should be separate elements"), so
+    // CUSTOMIZE HUD moves them; a SWAP DRONE DIALS saved before 0.7.0 is carried over there (HudProfiles.SplitAltParts). The textures are made here (MphRead's HUD colour from the text palette), one per state, and go
     // through DrawHudObject like any HUD piece.
     public partial class PlayerEntity
     {
@@ -32,9 +32,6 @@ namespace MphRead.Entities
             public bool WasWaiting;
             public int Pop;
         }
-
-        // the host's own pick (CampaignRenderer.ReloadAimFromSettings, RecompSettings.DroneDialsSwapped)
-        public static bool HostDroneDialsSwapped { get; set; }
 
         private DroneDial? _droneBurstDial;
         private DroneDial? _droneLaserDial;
@@ -62,12 +59,12 @@ namespace MphRead.Entities
             }
             float posY = _boostBombsYOffset + 4;
             bool burstBusy = _droneFireState != 0;
-            float burstX = HostDroneDialsSwapped ? 29 : 227;
-            float laserX = HostDroneDialsSwapped ? 227 : 29;
-            DrawDroneDial(_droneBurstDial, laser: false, burstX, posY, burstBusy, burstBusy ? 0 : _droneCooldown,
+            _scene.HostHudTag("droneburst"); // HUD editor element (HUD/HostHudElements.cs)
+            DrawDroneDial(_droneBurstDial, laser: false, 227, posY, burstBusy, burstBusy ? 0 : _droneCooldown,
                 _droneBurstWaitFrames, "BURST");
             bool laserBusy = _droneLaserFrame >= 0;
-            DrawDroneDial(_droneLaserDial!, laser: true, laserX, posY, laserBusy, laserBusy ? 0 : _droneLaserWait,
+            _scene.HostHudTag("dronelaser");
+            DrawDroneDial(_droneLaserDial!, laser: true, 29, posY, laserBusy, laserBusy ? 0 : _droneLaserWait,
                 _droneLaserWaitFrames, "LASER");
         }
 

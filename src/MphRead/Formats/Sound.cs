@@ -55,88 +55,39 @@ namespace MphRead.Formats.Sound
             return ms.ToArray();
         }
 
+        // recomp: a sample as the mixer plays it (16-bit), decoded straight into the one array that is kept. GetWaveData's
+        // growing MemoryStream, its copy and the byte array SoundSample.WaveData held on to were ~5x the sound's size in
+        // garbage and leftovers the first time each sound played in a match (12-23)
+        public static short[] GetWavePcm16(SoundSample sample)
+        {
+            uint sampleCount = GetSampleCount(sample);
+            ReadOnlySpan<byte> data = sample.CreateSpan();
+            var pcm = new short[sampleCount];
+            if (sample.Format == WaveFormat.ADPCM)
+            {
+                DecodeAdpcm(data, sampleCount, adpcmRoundingError: false, pcm);
+            }
+            else
+            {
+                // PCM8: the signed source byte as the high half
+                for (int i = 0; i < pcm.Length; i++)
+                {
+                    pcm[i] = (short)((sbyte)data[i] * 256);
+                }
+            }
+            return pcm;
+        }
+
         private static void GetWaveData(ReadOnlySpan<byte> data, WaveFormat format, uint sampleCount,
             bool adpcmRoundingError, BinaryWriter writer)
         {
             if (format == WaveFormat.ADPCM)
             {
-                int transferred = 0;
-                bool low = true;
-                int sampleValue = BitConverter.ToInt16(data[..2]);
-                int stepIndex = BitConverter.ToInt16(data[2..4]);
-                transferred += 4;
-                for (int i = 0; i < sampleCount; i++)
+                var pcm = new short[sampleCount];
+                DecodeAdpcm(data, sampleCount, adpcmRoundingError, pcm);
+                foreach (short value in pcm)
                 {
-                    byte value = data[transferred];
-                    if (!low)
-                    {
-                        value >>= 4;
-                        transferred++;
-                    }
-                    value &= 0x0F;
-                    int step = Metadata.AdpcmTable[stepIndex];
-                    int diff = step >> 3;
-                    if ((value & 1) != 0)
-                    {
-                        diff += step >> 2;
-                    }
-                    if ((value & 2) != 0)
-                    {
-                        diff += step >> 1;
-                    }
-                    if ((value & 4) != 0)
-                    {
-                        diff += step;
-                    }
-                    if (adpcmRoundingError)
-                    {
-                        if ((value & 8) != 0)
-                        {
-                            sampleValue -= diff;
-                            if (sampleValue < -32767)
-                            {
-                                sampleValue = -32767;
-                            }
-                        }
-                        else
-                        {
-                            sampleValue += diff;
-                            if (sampleValue > 32767)
-                            {
-                                sampleValue = 32767;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        if ((value & 8) != 0)
-                        {
-                            sampleValue -= diff;
-                        }
-                        else
-                        {
-                            sampleValue += diff;
-                        }
-                        if (sampleValue < -32768)
-                        {
-                            sampleValue = -32768;
-                        }
-                        if (sampleValue > 32767)
-                        {
-                            sampleValue = 32767;
-                        }
-                    }
-                    stepIndex += Metadata.ImaIndexTable[value];
-                    if (stepIndex < 0)
-                    {
-                        stepIndex = 0;
-                    }
-                    else if (stepIndex > 88)
-                    {
-                        stepIndex = 88;
-                    }
-                    writer.Write2(sampleValue);
-                    low = !low;
+                    writer.Write2(value);
                 }
             }
             else
@@ -147,6 +98,88 @@ namespace MphRead.Formats.Sound
                 {
                     writer.Write((byte)(data[i] ^ 0x80));
                 }
+            }
+        }
+
+        private static void DecodeAdpcm(ReadOnlySpan<byte> data, uint sampleCount, bool adpcmRoundingError, Span<short> dest)
+        {
+            int transferred = 0;
+            bool low = true;
+            int sampleValue = BitConverter.ToInt16(data[..2]);
+            int stepIndex = BitConverter.ToInt16(data[2..4]);
+            transferred += 4;
+            for (int i = 0; i < sampleCount; i++)
+            {
+                byte value = data[transferred];
+                if (!low)
+                {
+                    value >>= 4;
+                    transferred++;
+                }
+                value &= 0x0F;
+                int step = Metadata.AdpcmTable[stepIndex];
+                int diff = step >> 3;
+                if ((value & 1) != 0)
+                {
+                    diff += step >> 2;
+                }
+                if ((value & 2) != 0)
+                {
+                    diff += step >> 1;
+                }
+                if ((value & 4) != 0)
+                {
+                    diff += step;
+                }
+                if (adpcmRoundingError)
+                {
+                    if ((value & 8) != 0)
+                    {
+                        sampleValue -= diff;
+                        if (sampleValue < -32767)
+                        {
+                            sampleValue = -32767;
+                        }
+                    }
+                    else
+                    {
+                        sampleValue += diff;
+                        if (sampleValue > 32767)
+                        {
+                            sampleValue = 32767;
+                        }
+                    }
+                }
+                else
+                {
+                    if ((value & 8) != 0)
+                    {
+                        sampleValue -= diff;
+                    }
+                    else
+                    {
+                        sampleValue += diff;
+                    }
+                    if (sampleValue < -32768)
+                    {
+                        sampleValue = -32768;
+                    }
+                    if (sampleValue > 32767)
+                    {
+                        sampleValue = 32767;
+                    }
+                }
+                stepIndex += Metadata.ImaIndexTable[value];
+                if (stepIndex < 0)
+                {
+                    stepIndex = 0;
+                }
+                else if (stepIndex > 88)
+                {
+                    stepIndex = 88;
+                }
+                dest[i] = (short)sampleValue;
+                low = !low;
             }
         }
 

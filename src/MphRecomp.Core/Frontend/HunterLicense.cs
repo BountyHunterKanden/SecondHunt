@@ -202,6 +202,9 @@ namespace MphRecomp.Frontend
             // the marks and unlocks only it opened (own play since then takes them out of here: Own)
             public bool AddedBeat { get; set; }
             public bool AddedCompleted { get; set; }
+            // made once the hub kept this rank (0.13.6): its online numbers stay on this device's card on top of the hub's
+            // (HunterLicense.ServerRank.cs ShowHub); the hub can't check a DS save, so it never has them
+            public bool AfterHub { get; set; }
             public int AddedArenas { get; set; }
             public int AddedHunters { get; set; }
 
@@ -222,9 +225,8 @@ namespace MphRecomp.Frontend
         // from what's left. The name stays. Returns a log line (null: no import to undo).
         public string? UndoImport()
         {
-            ServerNumbers before = OnlineNumbers();
             string? undone = UndoImportCore();
-            AddRankChange(before); // (server 0.13.1: the change goes to the server's copy too, HunterLicense.ServerRank.cs)
+            ShowHub(); // (0.13.6: the hub keeps the online numbers: they go back to its, HunterLicense.ServerRank.cs)
             return undone;
         }
 
@@ -279,7 +281,6 @@ namespace MphRecomp.Frontend
 
         public string ImportCart(MphRecomp.Campaign.CartUnlocks cart, bool name, bool merge, string save = "")
         {
-            ServerNumbers onlineBefore = OnlineNumbers(); // (server 0.13.1: the import's change goes to the server's copy too)
             string? undone = UndoImportCore();
             MphRecomp.Campaign.CartLicense c = cart.License ?? new();
             static int Add(int v, int n) => (int)Math.Min((long)v + n, Int32.MaxValue - 1);
@@ -370,8 +371,9 @@ namespace MphRecomp.Frontend
                 PointsBefore = pointsBefore, PointsAfter = RankPoints, BestsBefore = bestsBefore, BestsAfter = Bests(),
                 AddedBeat = BeatGame && !beatBefore, AddedCompleted = Completed && !completedBefore,
                 AddedArenas = Arenas & ~arenasBefore, AddedHunters = Hunters & ~huntersBefore,
+                AfterHub = Hub != null,
             };
-            AddRankChange(onlineBefore);
+            ShowHub(); // (0.13.6: the hub's numbers plus this import's, this device's own card only: HunterLicense.ServerRank.cs)
             return (undone != null ? undone + "; " : "") + $"{(merge ? "merged" : "replaced")}{(name ? ", name " + Name : "")}: rank {RankLevel} ({RankPoints} pts), "
                 + $"{Wins}/{Matches} wins/matches, beaten {BeatGame}, 100% {Completed}, arenas 0x{Arenas:X}, hunters 0x{Hunters:X}";
         }
@@ -472,7 +474,7 @@ namespace MphRecomp.Frontend
         {
             static int Add(int v, int n = 1) => (int)Math.Min((long)v + n, Int32.MaxValue - 1);
             bool wifi = m.Wifi;
-            ServerNumbers onlineBefore = OnlineNumbers(); // (server 0.13.1: this match's change goes to the server's copy too)
+            ServerNumbers onlineBefore = OnlineNumbers(); // (this match's change goes to the hub: HunterLicense.ServerRank.cs)
             if (kills != null)
             {
                 BipedKills = Add(BipedKills, kills.Biped);
@@ -602,9 +604,10 @@ namespace MphRecomp.Frontend
                 if (m.Place < o.Place) points = Math.Min(points + gain, RankThresholds[4] - 1);
                 else if (m.Place > o.Place) points = Math.Max(points - loss, 0);
             }
+            RankEarned(points - RankPoints); // (the ledger: HunterLicense.Profile.cs)
             RankPoints = points;
             RankLevel = RankThresholds.Count(t => points >= t);
-            AddRankChange(onlineBefore);
+            AddRankChange(onlineBefore, MphRecomp.Online.RankChange.MatchKind);
             for (int b = 0; b < 9; b++)
             {
                 if (WeaponKills[b] > WeaponKills[FavoriteWeapon]) FavoriteWeapon = b;
@@ -630,9 +633,10 @@ namespace MphRecomp.Frontend
             int level = Math.Clamp(RankLevel, 0, 4), points = RankPoints;
             foreach (int o in PendingLosses) points = Math.Max(points - RankTable[level, Math.Clamp(o, 0, 4)].Loss, 0);
             int lost = RankPoints - points;
+            RankEarned(-lost); // (the ledger: HunterLicense.Profile.cs)
             RankPoints = points;
             RankLevel = RankThresholds.Count(t => points >= t);
-            AddRankChange(before); // (server 0.13.1: sent with the next upload, HunterLicense.ServerRank.cs)
+            AddRankChange(before, MphRecomp.Online.RankChange.Quit); // (sent with the next upload, HunterLicense.ServerRank.cs)
             ClearQuitPenalty();
             return lost;
         }
@@ -715,6 +719,67 @@ namespace MphRecomp.Frontend
                     }
                 }
             }
+            license.Normalise();
+            // a license is one hunter's (Hunter, HunterLicense.Profile.cs): named for this device's hunter the first time,
+            // and one that names another hunter (a file copied in from someone else's device) is put aside under its own
+            // code, as RESTORE does, never played on as this hunter's
+            string? hunter = dir == null ? null : MphRecomp.Online.OnlineIdentity.Load(dir)?.FriendCode;
+            if (dir != null && !license._keepOff && !string.IsNullOrEmpty(hunter))
+            {
+                if (license.Hunter == "")
+                {
+                    license.Hunter = hunter;
+                    save |= File.Exists(Path.Combine(dir, FileName));
+                }
+                else if (license.Hunter != hunter)
+                {
+                    try
+                    {
+                        license = ForHunter(license, dir, license.Hunter, hunter, out string log);
+                        license.Normalise();
+                        save = true;
+                        Console.Error.WriteLine(log + " (the license file here named another hunter)");
+                        Log(Path.Combine(dir, FileName), log + " (the license file here named another hunter)");
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Console.Error.WriteLine($"hunter license: hunter {license.Hunter}'s file couldn't be put aside ({ex.Message}): not used, not saved over");
+                        license = new() { _keepOff = true };
+                        license.Normalise();
+                    }
+                }
+            }
+            if (save) license.Save(dir); // an unsigned file signed, or a good copy put back
+            return license;
+        }
+
+        // CLOUD SAVE's worker (Profile/CloudSync.cs): the license as it is on disk now, read with no side effect (nothing
+        // saved, signed, moved or logged), so it can run off the menus' thread. null: no file, or not a signed one (the
+        // menus' own Load deals with that).
+        public static HunterLicense? ReadForSync(string dir)
+        {
+            try
+            {
+                string json;
+                lock (FileLock)
+                {
+                    if (!TryReadText(Path.Combine(dir, FileName), out json)) return null;
+                }
+                if (Check(json) != FileCheck.Signed || JsonSerializer.Deserialize<HunterLicense>(json) is not HunterLicense license) return null;
+                license._keepOff = true; // (a reader's copy: never written back)
+                license.Normalise();
+                return license;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                return null;
+            }
+        }
+
+        // what Load makes of a file's values (a file from an older game, or one edited by hand)
+        private void Normalise()
+        {
+            HunterLicense license = this;
             license.Name = Clean(license.Name);
             license.LastAddress ??= "";
             license.HunterMatches = Sized(license.HunterMatches, 7);
@@ -726,6 +791,7 @@ namespace MphRecomp.Frontend
             license.UnsentRank = (license.UnsentRank ?? new()).Where(e => e != null && !string.IsNullOrEmpty(e.Id) && e.Id.Length <= 64
                 && double.IsFinite(e.Seconds)).ToList();
             license.FoldRank();
+            license.LoadHub(); // (0.13.6: HunterLicense.ServerRank.cs)
             license.FavoriteHunter = Math.Clamp(license.FavoriteHunter, 0, 6);
             license.CharacterMatches ??= new();
             // a file from before 2026-11-18 may have a favourite that only led with its characters' matches
@@ -739,8 +805,8 @@ namespace MphRecomp.Frontend
             license.FavoriteMode = Math.Clamp(license.FavoriteMode, 0, 6);
             license.RankPoints = Math.Clamp(license.RankPoints, 0, RankThresholds[4] - 1);
             license.RankLevel = RankThresholds.Count(t => license.RankPoints >= t);
-            if (save) license.Save(dir); // an unsigned file signed, or a good copy put back
-            return license;
+            license.RankUp = Math.Max(0, license.RankUp);
+            license.RankDown = Math.Max(0, license.RankDown);
 
             static int[] Sized(int[]? a, int n) => a?.Length == n ? a : (a ?? Array.Empty<int>()).Concat(new int[n]).Take(n).ToArray();
         }
@@ -759,14 +825,19 @@ namespace MphRecomp.Frontend
             if (!known || counted && CharacterMatches.Count == 0) (ChoiceHunter, ChoiceCharacter) = (-1, null);
         }
 
-        public void Save(string? dir)
+        // timeOnly: the menus' running game time (MultiplayerMenu.SaveTime). It isn't a change the player made, so it
+        // doesn't move SavedAt: a device left idle in the menus would otherwise count as "saved last" and its old name
+        // and looks would win over a change made on another device.
+        public void Save(string? dir, bool timeOnly = false)
         {
             if (dir == null) return;
             // a profile pack's tie-break (HunterLicense.Profile.cs): moved on only when something else changed
             string path = Path.Combine(dir, FileName);
             try
             {
-                if (!(File.Exists(path) && File.ReadAllText(path) == SignedJson())) SavedAt = DateTime.UtcNow;
+                // (the running game time alone isn't a change, whichever save writes it: 12-14, the Samsung's exit save
+                // moved SavedAt 25 s after a merge and that alone made a put)
+                if (!timeOnly && !(File.Exists(path) && SameButTime(File.ReadAllText(path), SignedJson()))) SavedAt = DateTime.UtcNow;
             }
             catch (Exception)
             {
@@ -775,6 +846,9 @@ namespace MphRecomp.Frontend
             try
             {
                 lock (FileLock) WriteSigned(dir);
+                // CLOUD SAVE (Profile/CloudSync.cs): every license change goes up when it is saved (a match's end, a name,
+                // a look, an unlock, an imported card). Not the menus' running game time: that isn't a change.
+                if (!timeOnly) MphRecomp.Profile.CloudSync.Changed("the license saved");
             }
             catch (Exception ex)
             {

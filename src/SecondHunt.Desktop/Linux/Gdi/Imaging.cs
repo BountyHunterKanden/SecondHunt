@@ -11,6 +11,12 @@ namespace System.Drawing.Imaging
     public enum PixelFormat { Format32bppArgb = 2498570 }
     public enum ImageLockMode { ReadOnly = 1, WriteOnly = 2, ReadWrite = 3 }
 
+    // (Bitmap.Save's format: only PNG is used)
+    public sealed class ImageFormat
+    {
+        public static ImageFormat Png { get; } = new();
+    }
+
     public sealed class BitmapData
     {
         MemoryHandle _pin;
@@ -116,6 +122,7 @@ namespace System.Drawing.Drawing2D
     public enum SmoothingMode { Invalid = -1, Default, HighSpeed, HighQuality, None, AntiAlias }
     public enum InterpolationMode { Invalid = -1, Default, Low, High, Bilinear, Bicubic, NearestNeighbor, HighQualityBilinear, HighQualityBicubic }
     public enum PixelOffsetMode { Invalid = -1, Default, HighSpeed, HighQuality, None, Half }
+    public enum CompositingMode { SourceOver, SourceCopy }
     public enum WrapMode { Tile, TileFlipX, TileFlipY, TileFlipXY, Clamp }
 
     // the figures of a path, as points (arcs are flattened into short lines)

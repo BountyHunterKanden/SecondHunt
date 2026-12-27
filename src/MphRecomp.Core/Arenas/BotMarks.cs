@@ -59,21 +59,31 @@ namespace MphRecomp.Arenas
             return false;
         }
 
-        // ImportRecipe.Parse: an arena recipe's SHA-1 with the shipped file's stand marks folded in (unchanged when it has
-        // none, so every import made before stays current)
+        // ImportRecipe.Parse: an arena recipe's SHA-1 with the shipped file's stand marks and the arena's own pads it makes
+        // too heavy for an octolith carrier folded in (EchoesArena's Nav gives the carrier routes round those: an import from
+        // before them sends carriers to a pad that only bunts them, owner's Echoes marks 2026-12-25). Unchanged when it has
+        // neither, so every import made before stays current
         public static string StampRecipe(string recipeName, string sha1)
         {
             EchoesArena.Def? def = EchoesArena.All.FirstOrDefault(d => string.Equals(d.Key, recipeName, StringComparison.Ordinal));
             if (def == null || !PlacedPickups.Files.TryGetValue(def.Id, out PickupPlacement.FileData? file)) return sha1;
             List<Vector3> stands = Stands(file);
-            if (stands.Count == 0) return sha1;
-            var sb = new StringBuilder(sha1).Append("|botstands");
-            foreach (Vector3 s in stands)
+            List<Vector3> heavy = (file.HeavyPads ?? new()).Where(h => h is { Length: 3 }).Select(V).ToList();
+            if (stands.Count == 0 && heavy.Count == 0) return sha1;
+            var sb = new StringBuilder(sha1);
+            void Fold(string what, List<Vector3> spots)
             {
-                sb.Append('|').Append(s.X.ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
-                    .Append(s.Y.ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
-                    .Append(s.Z.ToString("0.00", CultureInfo.InvariantCulture));
+                if (spots.Count == 0) return;
+                sb.Append(what);
+                foreach (Vector3 s in spots)
+                {
+                    sb.Append('|').Append(s.X.ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
+                        .Append(s.Y.ToString("0.00", CultureInfo.InvariantCulture)).Append(',')
+                        .Append(s.Z.ToString("0.00", CultureInfo.InvariantCulture));
+                }
             }
+            Fold("|botstands", stands);
+            Fold("|heavypads", heavy);
             return Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant();
         }
     }

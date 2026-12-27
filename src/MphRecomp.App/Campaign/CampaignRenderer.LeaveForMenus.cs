@@ -41,6 +41,41 @@ internal sealed partial class CampaignRenderer
         _leavePending = true;
     }
 
+    // GL thread, a match from the menus just ended (TryEndMatch; its results are taken and the exit is asked for). The game's
+    // fade is fully black by now, so its scene goes and the menus' arena starts building at once instead of after the
+    // switch, whose first frame then waited for it. Network matches too: TryEndMatch has let their session go. The frames
+    // left until the switch stay black (the game drew GAME OVER again there, at full brightness: its fade was over)
+    void LeaveAtMatchEnd()
+    {
+        if (!LeavesToMenus || _leaving || _host == null || SettingsPath == null) return;
+        _leavePending = false;
+        _leaving = _leftAtEnd = true;
+        ShutDownForMenus();
+    }
+
+    // GL thread, each frame: a match's last fade to black began (GameState, ~0.7 s before it's over). The menus' next arena
+    // is picked and its slow files read on workers during the fade, as when the pause menu opens (LeaveAhead); an imported
+    // arena's HD files were 135 ms of the wait for RESULTS on the Odin. Network matches too, as LeaveAtMatchEnd
+    void MatchEndAhead()
+    {
+        if (_endAhead || !LeavesToMenus || !_matchFromMenu || _leaving || _replayPlayer != null || _host?.Match == null || SettingsPath == null) return;
+        if (MphRead.GameState.MatchState != MphRead.MatchState.Ending || _host.Scene.FadeType != MphRead.FadeType.FadeOutBlack) return;
+        _endAhead = true;
+        MenuArenaBackdrop.ReadAhead(SettingsPath);
+    }
+
+    bool _endAhead; // (once a match)
+    bool _leftAtEnd; // (a network match can end with the pause menu open: it has no game to show or act on any more)
+
+    void ShutDownForMenus()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Shutdown();
+        double shut = sw.Elapsed.TotalMilliseconds;
+        bool begun = MenuArenaBackdrop.BeginEarly(SettingsPath!, _filesDir, _width, _height);
+        Log.Info("MPHMenu", $"leaving for the menus: game shut down in {shut:0} ms{(begun ? ", arena background building" : "")}");
+    }
+
     // GL thread, right after the scene's draw (before the HUD and menus over it): the picture kept
     void LeaveCapture()
     {
@@ -79,14 +114,10 @@ internal sealed partial class CampaignRenderer
         {
             _leavePending = false;
             _leaving = true;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Shutdown();
-            double shut = sw.Elapsed.TotalMilliseconds;
-            bool begun = MenuArenaBackdrop.BeginEarly(SettingsPath!, _filesDir, _width, _height);
-            Log.Info("MPHMenu", $"leaving for the menus: game shut down in {shut:0} ms{(begun ? ", arena background building" : "")}");
+            ShutDownForMenus();
         }
         if (!_leaving) return false;
-        if (PauseMenu?.IsOpen == true)
+        if (PauseMenu?.IsOpen == true && !_leftAtEnd)
         {
             while (_pauseInput.TryDequeue(out var action)) action(PauseMenu);
         }
@@ -109,7 +140,7 @@ internal sealed partial class CampaignRenderer
             _leaveList.Quad(_leaveTexId, 0, 0, _width, _height, 0, 1, 1, 0, 1, 1, 1, 1); // (rows bottom up)
             _leaveDrawer.Draw(_leaveList, _width, _height, false);
         }
-        PauseMenu?.Draw(_width, _height); // (its flash ends here: QuitToMenu -> ExitSink)
+        if (!_leftAtEnd) PauseMenu?.Draw(_width, _height); // (its flash ends here: QuitToMenu -> ExitSink)
         return true;
     }
 }

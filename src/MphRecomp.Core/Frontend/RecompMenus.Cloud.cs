@@ -8,10 +8,10 @@ using MphRecomp.Online;
 using MphRecomp.Profile;
 
 // SECOND HUNT SETTINGS > APP > FILES: CLOUD SAVE (docs/PROFILE_SYNC.md Phase 2, owner 2026-11-17). OFF by default; on, this
-// device keeps an encrypted copy of the profile (the pack EXPORT PROFILE writes) on the online hub and syncs with it
-// (Profile/CloudSync.cs). The pull and its questions are here: when CloudSync wants one (app start, a hub connect, a put the
-// hub refused as a conflict) and no box is open, the copy is fetched in the background, then merged on the menu thread
-// (the license by MergeProfile, the settings key by key, a campaign file both sides changed asked) and the result put.
+// device keeps an encrypted copy of the profile (the pack EXPORT PROFILE writes) on the online hub and syncs with it.
+// The syncing is Profile/CloudSync.cs (a worker: a change goes up when it is saved, another device's put is fetched when
+// the hub says so) and Profile/CloudMerge.cs (the merge). Here: the row, its boxes, and handing a fetched copy to the
+// merge on the menu thread once no box is open.
 namespace MphRecomp.Frontend
 {
     public sealed partial class RecompMenus
@@ -21,11 +21,91 @@ namespace MphRecomp.Frontend
         private RowModel CloudSaveRow() => new()
         {
             Label = "cloud save",
-            Description = "on: an encrypted copy of your license, settings and campaign files is kept on the online server (after your first online match) and synced with your other devices that have this on. off: nothing is sent; you're asked whether to delete the copy there.",
+            Description = CloudSaveOffHint,
+            Describe = CloudSaveStatusHint,
             Value = () => _settings.CloudSave ? "ON" : "OFF",
             Step = _ => ToggleCloudSave(),
             Disabled = () => _inPause || _cloudBusy || _profileBusy
         };
+
+        // each value's own hint (owner 2026-12-15 "Yes, fix all three": a hint describes only the value the row is on)
+        private const string CloudSaveOffHint = "nothing is sent to the online server: your license, settings and campaign files stay on this device.";
+
+        private const string CloudSaveOnHint = "an encrypted copy of your license, settings and campaign files is kept on the online server and synced with your other devices that have this on, as you change them.";
+        private string _cloudStatus = "";
+        private long _cloudStatusTick;
+
+        // on: where the sync stands first (asked once a second: it reads the identity file), then what it does
+        private string CloudSaveStatusHint()
+        {
+            if (!_settings.CloudSave) return CloudSaveOffHint;
+            if (CloudSync.Current is not CloudSync cloud) return CloudSaveOnHint;
+            long now = Environment.TickCount64;
+            if (_cloudStatus == "" || now - _cloudStatusTick >= 1000)
+            {
+                _cloudStatus = cloud.Status();
+                _cloudStatusTick = now;
+            }
+            return _cloudStatus + "\n" + CloudSaveOnHint;
+        }
+
+        // RESTORE took a backup code (OnlineMenus.Settings.cs): say so, and when that hunter has a cloud save, offer it
+        // here in the same box, so moving to a new device is one flow (the code, then one yes) and not a second trip
+        // to APP > FILES
+        private void RestoredCloudOffer()
+        {
+            const string done = "done.\n\nthis device plays as that hunter now.";
+            CloudSync? cloud = CloudSync.Current;
+            MenuPopup? popup = Import.Popup;
+            if (popup == null) return;
+            if (cloud == null || !cloud.Allowed || _settings.CloudSave || _cloudBusy)
+            {
+                popup.Inform(done); // (cloud save already on: the pull asks by itself)
+                return;
+            }
+            _cloudBusy = true;
+            bool stopped = false;
+            popup.BusyCancel("looking for that hunter's cloud save...", () =>
+            {
+                stopped = true;
+                Import.Popup?.Close();
+                CloudNotice(done);
+            });
+            Task.Run(async () =>
+            {
+                ProfileManifest? there = null;
+                try
+                {
+                    CloudSync.Pulled pulled = await cloud.FetchAsync();
+                    if (pulled.Plain != null) there = ProfilePack.Read(new MemoryStream(pulled.Plain)).Manifest;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"cloud save: no offer after restore ({ex.GetType().Name}: {ex.Message})");
+                }
+                _profilePosted.Enqueue(() =>
+                {
+                    _cloudBusy = false;
+                    if (stopped) return;
+                    Import.Popup?.Close();
+                    if (there == null)
+                    {
+                        CloudNotice(done);
+                        return;
+                    }
+                    string when = there.CreatedUtc == default ? "" : $" from {there.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+                    CloudAsk($"this device plays as that hunter now.\n\nit has a cloud save{when} ({there.Name.ToLowerInvariant()}, rank {there.RankLevel}).\nbring it here and keep this device in sync? its settings replace these; you're asked about any campaign file both have.",
+                        yes =>
+                        {
+                            if (!yes) return;
+                            _settings.CloudSave = true;
+                            SaveSettings();
+                            cloud.Restart(agreed: true);
+                            ProfileLog("cloud save: on (offered after restore)");
+                        }, evenOff: true);
+                });
+            });
+        }
 
         private void ToggleCloudSave()
         {
@@ -43,6 +123,14 @@ namespace MphRecomp.Frontend
                     popup.Inform("this device can't encrypt a cloud save.");
                     return;
                 }
+                // (a player who never went online has no hunter yet: the cloud save is kept under one, so it is made now;
+                // its backup code is in online play > settings, as always)
+                OnlineIdentity.LoadOrCreate(cloud.ProfileDir);
+                if (ProfileLicense?.Invoke() is HunterLicense mine)
+                {
+                    mine.EnsureProfileDevice(); // (this device's share of the play counters goes by it)
+                    mine.Save(cloud.ProfileDir);
+                }
                 _settings.CloudSave = true;
                 SaveSettings();
                 cloud.Restart();
@@ -53,7 +141,7 @@ namespace MphRecomp.Frontend
             SaveSettings();
             cloud.Stop();
             ProfileLog("cloud save: off");
-            popup.Ask("cloud save is off on this device.\nalso delete the copy on the server? (your other devices lose it too)", yes =>
+            CloudAsk("cloud save is off on this device.\nalso delete the copy on the server? (cloud save turns off on your other devices too; each keeps its own files)", yes =>
             {
                 if (!yes) return;
                 _cloudBusy = true;
@@ -72,179 +160,83 @@ namespace MphRecomp.Frontend
                     {
                         _cloudBusy = false;
                         if (error != null) ProfileLog($"cloud save: delete failed ({error})");
-                        Import.Popup?.Inform(error == null ? "the cloud copy is deleted." : $"the cloud copy couldn't be deleted: {error.ToLowerInvariant()}");
+                        CloudNotice(error == null ? "the cloud copy is deleted." : $"the cloud copy couldn't be deleted: {error.ToLowerInvariant()}");
                     });
                 });
-            });
+            }, evenOff: true);
         }
 
-        // every menu frame: a pull CloudSync wants, once nothing else is on screen
+        // A cloud save message stays until the player has dismissed it: a page change closes any open box without its
+        // callback (FrontendSession's Redirect), and the start-up screens change page by themselves, so the box was gone
+        // before it could be read (owner 2026-12-14). It is shown again on the next page until it is answered.
+        private string? _cloudNotice;
+        private void CloudNotice(string text) => _cloudNotice = text;
+
+        // a cloud save question (the first sync, a file changed on both sides, RESTORE's offer, "also delete the copy?"):
+        // asked again until it is answered, for the same reason. EvenOff: it is still asked with CLOUD SAVE off (the
+        // offer to turn it on, the question that follows turning it off); a sync's own question is dropped then.
+        private (string Text, Action<bool> Answered, bool EvenOff)? _cloudAsk;
+        private void CloudAsk(string text, Action<bool> answered, bool evenOff = false) => _cloudAsk = (text, answered, evenOff);
+
+        // every menu frame. The syncing itself is CloudSync's worker (a change goes up when it is saved; another device's
+        // put is fetched when the hub says so). Here: the boxes, and merging a fetched copy once nothing else is on screen.
         private void TickCloud()
         {
             CloudSync? cloud = CloudSync.Current;
-            if (cloud == null || _cloudBusy || _profileBusy || _inPause || Import.Popup is not { IsOpen: false }) return;
-            if (ProfileLicense?.Invoke() == null || SavesDir == null || !cloud.TakeSyncWanted()) return;
-            if (OnlineIdentity.Load(cloud.ProfileDir) == null) return; // (none yet: made at the first online visit)
-            _cloudBusy = true;
-            Task.Run(async () =>
+            if (cloud != null && _settings.CloudSave)
             {
-                CloudSync.Pulled? pulled = null;
-                string? error = null;
-                try
+                // (the license names this device's share of the play counters by a device id: made and saved here, on the
+                // license's own thread, when the worker finds the file without one)
+                if (ProfileLicense?.Invoke() is HunterLicense mine && (mine.ProfileDevice == "" || cloud.TakeNeedsDevice()))
                 {
-                    pulled = await cloud.FetchAsync();
+                    mine.EnsureProfileDevice();
+                    mine.Save(cloud.ProfileDir);
                 }
-                catch (OnlineException ex)
+                if (cloud.TakeNotice() is string said) CloudNotice(said);
+            }
+            if (_cloudNotice is string notice && !_inPause && Import.Popup is { IsOpen: false } box)
+            {
+                box.Inform(notice, () => _cloudNotice = null);
+                return;
+            }
+            if (_cloudAsk is { } ask)
+            {
+                if (!ask.EvenOff && (cloud == null || !_settings.CloudSave)) _cloudAsk = null; // (turned off meanwhile: nothing to ask)
+                else if (!_inPause && Import.Popup is { IsOpen: false } q)
                 {
-                    error = ex.Code == "old_server" ? null : $"{ex.Code}: {ex.Message}";
+                    q.Ask(ask.Text, yes =>
+                    {
+                        _cloudAsk = null;
+                        ask.Answered(yes);
+                    });
                 }
-                catch (Exception ex)
+                return; // (no merge while a question waits)
+            }
+            if (cloud == null || !_settings.CloudSave || _cloudBusy || _profileBusy || _inPause || Import.Popup is not { IsOpen: false }) return;
+            if (ProfileLicense?.Invoke() == null || SavesDir == null) return;
+            if (cloud.TakePulled() is not CloudSync.Pulled pulled) return;
+            CloudMerge.Run(cloud, pulled, new CloudMerge.Host
+            {
+                License = () => ProfileLicense?.Invoke(),
+                Settings = _settings,
+                SaveSettings = SaveSettings,
+                SavesDir = SavesDir,
+                ProfileDir = cloud.ProfileDir,
+                Log = ProfileLog,
+                Notice = CloudNotice,
+                Ask = (text, answered) => CloudAsk(text, answered),
+                TurnOff = () =>
                 {
-                    error = $"no connection ({ex.Message})";
-                }
-                _profilePosted.Enqueue(() =>
+                    _settings.CloudSave = false;
+                    SaveSettings();
+                },
+                Applied = () =>
                 {
-                    _cloudBusy = false;
-                    if (error != null) ProfileLog($"cloud save: pull failed ({error})");
-                    if (pulled != null && _settings.CloudSave) Pulled(cloud, pulled);
-                });
+                    ReloadProfileExtras();
+                    ProfileImported?.Invoke();
+                    ShowControlValues();
+                },
             });
-        }
-
-        private void Pulled(CloudSync cloud, CloudSync.Pulled pulled)
-        {
-            if (pulled.Empty)
-            {
-                cloud.Adopt(pulled.Rev, null, null, "first put");
-                return;
-            }
-            if (pulled.Rev == cloud.Rev)
-            {
-                cloud.Push("in sync");
-                return;
-            }
-            if (pulled.Unopenable)
-            {
-                ProfileLog($"cloud save: the copy there (rev {pulled.Rev}) doesn't open with this identity: replaced");
-                cloud.Adopt(pulled.Rev, null, null, "replace unopenable");
-                return;
-            }
-            ProfileImport p;
-            try
-            {
-                p = ProfilePack.Read(new MemoryStream(pulled.Plain!));
-                ProfilePack.Plan(p, SavesDir!, cloud.Hashes);
-            }
-            catch (InvalidDataException ex) when (ex.Message.StartsWith("made by a newer", StringComparison.Ordinal))
-            {
-                cloud.Hold($"cloud save: the copy there is {ex.Message}; not synced");
-                Import.Popup?.Inform("your cloud save was made by a newer second hunt. update this one to sync with it.");
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
-            {
-                ProfileLog($"cloud save: the copy there (rev {pulled.Rev}) can't be read ({ex.Message}): replaced");
-                cloud.Adopt(pulled.Rev, null, null, "replace unreadable");
-                return;
-            }
-            IReadOnlyDictionary<string, string> seen = cloud.Hashes;
-            Dictionary<string, string> cloudHashes = new();
-            foreach ((string file, _) in ProfilePack.SaveFiles())
-            {
-                if (p.Saves.TryGetValue(file, out byte[]? data)) cloudHashes[file] = ProfilePack.Hash(data);
-            }
-            // a file only this device changed since the last sync (the cloud's is the one synced then): this one stays
-            foreach (SlotPlan s in p.Slots.Where(s => s.Action == SlotAction.Conflict))
-            {
-                if (seen.TryGetValue(s.File, out string? last) && cloudHashes.TryGetValue(s.File, out string? there) && last == there)
-                {
-                    s.Action = SlotAction.Same;
-                    s.UseIncoming = false;
-                }
-            }
-            string? cloudSettings = p.SettingsJson;
-            string? baseSettings = cloud.SettingsBase;
-            if (cloudSettings != null)
-            {
-                try
-                {
-                    p.SettingsJson = ProfileSettingsKeys.Merge(ProfileSettingsKeys.Pick(_settings), baseSettings, cloudSettings);
-                }
-                catch (JsonException ex)
-                {
-                    ProfileLog($"cloud save: the copy's settings can't be read ({ex.Message}): left out");
-                    p.SettingsJson = null;
-                    cloudSettings = null;
-                }
-            }
-            MenuPopup? popup = Import.Popup;
-            if (popup == null)
-            {
-                return;
-            }
-            Queue<SlotPlan> conflicts = new(p.Slots.Where(s => s.Action == SlotAction.Conflict));
-            if (baseSettings == null)
-            {
-                // the first sync on this device with a copy there: say what happens, once
-                ProfileManifest m = p.Manifest;
-                string when = m.CreatedUtc == default ? "" : $" from {m.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
-                popup.Ask($"a cloud save{when} is on the server ({m.Name.ToLowerInvariant()}, rank {m.RankLevel}).\nsync with it? its license is merged with yours and its settings replace these; you're asked about any campaign file both have.\n(no turns cloud save off)",
-                    yes =>
-                    {
-                        if (yes)
-                        {
-                            Next();
-                            return;
-                        }
-                        _settings.CloudSave = false;
-                        SaveSettings();
-                        cloud.Stop();
-                        ProfileLog("cloud save: off (the first sync was declined)");
-                    });
-            }
-            else
-            {
-                Next();
-            }
-
-            void Next()
-            {
-                if (!_settings.CloudSave) return;
-                if (conflicts.Count == 0)
-                {
-                    FinishCloud(cloud, p, pulled.Rev, cloudSettings, cloudHashes);
-                    return;
-                }
-                SlotPlan c = conflicts.Dequeue();
-                string name = c.Slot > 0 ? $"campaign file {c.Slot}" : "the first hunt records";
-                popup.Ask($"{name} changed here and in your cloud save.\nhere: {c.Here}\ncloud: {c.There}\ntake the cloud's? (no keeps this one. the one replaced is kept in before_sync)",
-                    take =>
-                    {
-                        c.UseIncoming = take;
-                        Next();
-                    });
-            }
-        }
-
-        private void FinishCloud(CloudSync cloud, ProfileImport p, long rev, string? cloudSettings, Dictionary<string, string> cloudHashes)
-        {
-            HunterLicense? license = ProfileLicense?.Invoke();
-            List<string> log;
-            try
-            {
-                log = ProfilePack.Apply(p, license, _settings, SavesDir!, null);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
-            {
-                ProfileLog($"cloud save: merge failed ({ex.Message})");
-                return;
-            }
-            license?.Save(cloud.ProfileDir);
-            SaveSettings();
-            foreach (string line in log) ProfileLog(line.Replace("profile:", "cloud save:").Replace("the pack", "the cloud"));
-            ProfileImported?.Invoke();
-            ShowControlValues();
-            cloud.Adopt(rev, cloudSettings, cloudHashes, "after a pull");
         }
     }
 }

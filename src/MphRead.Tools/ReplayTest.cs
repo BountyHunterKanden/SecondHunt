@@ -782,9 +782,12 @@ namespace MphRead
                     player.BeforeStep(); // (a LAN / online host's recording: its remote seats' inputs and drops)
                     BeforeStep(view, host);
                     _beforeStep?.Invoke(host); // (-replaynettest served=1: the watched seat's HUD, ReplayTest.Net.cs)
-                    host.Scene.HostSkipDrawList = _skipDraw > 0 && player.Position / _skipDraw % 2 == 0;
+                    host.Scene.HostSkipDrawList = _skipDraw > 0 && player.Position / _skipDraw % 2 == 0
+                        || _skipWhen != null && _skipWhen(player.Position); // (-drawskiptest, ReplayTest.DrawSkip.cs)
+                    host.Scene.HostSkipDrawLooks = _skipWhen != null && _skipLooks; // (as the app's skipped steps)
                     host.Step(input);
                     host.Scene.HostSkipDrawList = false;
+                    _afterStep?.Invoke(host); // (-drawskiptest: the built step's draw list)
                     if (_dump != null && run.Parts.Count >= _dumpFrom && run.Parts.Count <= _dumpTo)
                     {
                         _dump.Add(ReplayState.Dump(host.Scene, run.Parts.Count));

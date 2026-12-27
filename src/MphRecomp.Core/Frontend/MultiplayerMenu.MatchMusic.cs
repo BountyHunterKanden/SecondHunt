@@ -153,7 +153,7 @@ namespace MphRecomp.Frontend
             RecompSettings? settings = MusicSettings?.Invoke();
             string choice = settings?.MatchMusic ?? "";
             Track? song = MusicLibrary.Find(choice);
-            string text = choice == MusicLibrary.Shuffle ? "shuffle"
+            string text = choice == MusicLibrary.Shuffle ? "shuffle" : choice == MusicLibrary.ShuffleAll ? "shuffle all"
                 : song != null && TrackCatalog.Usable(ProfileDir, song) ? MusicLibrary.PickerTitle(song)
                 : "arena music";
             s.Set(_musicBound.Value, Fit(text, song != null ? MusicLibrary.Letter(song) : ""));

@@ -88,12 +88,15 @@ namespace MphRead
                 case "again": o.Again = value != "0"; break;
                 case "hostport": o.HostPort = Int32.Parse(value); break;
                 case "fh": o.Fh = value; break;
+                case "clientdll": _clientDll = value; break; // the joiners from another build of this tool (an older app)
                 case "teams": o.Teams = value.Split(',').Select(Int32.Parse).ToArray(); break;
                 default: throw new ArgumentException($"unknown option {arg}");
                 }
             }
             return o;
         }
+
+        private static string? _clientDll;
 
         private static string Forward(Options o)
         {
@@ -558,7 +561,7 @@ namespace MphRead
                 port: 0); // (any free port: never GamePort, where a real host on this PC may be listening)
             SimulateLink(net, o);
             Console.WriteLine("host: " + net.Status);
-            string dll = typeof(MatchNetLoop).Assembly.Location;
+            string dll = _clientDll ?? typeof(MatchNetLoop).Assembly.Location;
             var clients = new List<(Process Process, List<string> Out)>();
             (Process, List<string>) Launch(int k, string extra)
             {

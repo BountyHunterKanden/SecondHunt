@@ -32,6 +32,7 @@ namespace MphRecomp.Frontend
             ("PLAYER", new[] { "samus\nsuit", "import\ngames", "hunter\ncolour", "camera", "camera\nside" }), // hunter colour: owner 12-03 (named 12-07), campaign pause only
             ("TROOPER", new[] { "campaign trooper\ntype" }), // owner 10-28: the campaign Trooper's type, once he has a file
             ("SYLUX", new[] { "campaign sylux\ntype" }), // owner 11-08: the same for a Sylux campaign file
+            ("DARK SAMUS", new[] { "campaign dark\nsamus type" }), // 12-27: the same for a Dark Samus campaign file
             ("ALT FORMS", new[] { "alt form\nhop" }), // owner 11-09: the hop, or helper jump pads
             ("GUARDIANS", new[] { "guardian\nskins" }), // owner 12-03: the unused recolours by weapon
             ("MAP", new[] { "map\nlook", "map\nmode" }),
@@ -76,11 +77,11 @@ namespace MphRecomp.Frontend
         {
             ("MENUS", new[] { "menu\nart", "arena\nbackground", "second hunt\nlogo" }),
         };
-        // GRAPHICS: TEXTURE FILTER (public since 0.6.0-beta, owner passed Beta 6 walk #15 on 2026-12-06); the frame rate,
+        // GRAPHICS: a PC's SCREEN MODE and WINDOW SIZE (owner 2026-12-24, RecompMenus.Screen.cs), TEXTURE FILTER (public since 0.6.0-beta, owner passed Beta 6 walk #15 on 2026-12-06); the frame rate,
         // smooth frames and render scale rows under it are dev builds' only (HiddenInPublic, RenderScaleOffered)
         private static readonly (string Header, string[] Labels)[] LookGraphicsSections =
         {
-            ("", new[] { "texture\nfilter", "frame\nrate", "smooth\nframes", "render\nscale" }),
+            ("", new[] { "screen\nmode", "window\nsize", "texture\nfilter", SuitBeamsLabel, "frame\nrate", "smooth\nframes", "smooth\nmotion", "render\nscale", "fps\ncounter", "fps\ncorner", "fps\nbackground", "background\nopacity" }),
         };
         private static readonly (string Name, (string Header, string[] Labels)[] Sections)[] LookTabs =
         {
@@ -122,8 +123,7 @@ namespace MphRecomp.Frontend
             "crash\nlog" => RecompSettings.DesktopHost ? "open crash log" : "share crash log",
             "share\nlog" => RecompSettings.DesktopHost ? "save log" : "share log",
             "updates" => "check for updates",
-            "arena\nsongs" => "arena songs",
-            "menu\nsongs" => "menu songs",
+            "song\nlist" => "song list",
             "import\ngames" => "import games",
             "export ds\nsave" => "export ds save",
             "export\nprofile" => "export profile",
@@ -295,7 +295,6 @@ namespace MphRecomp.Frontend
         // back: OPTIONS (the pause menu, paused: FrontendSession's Redirect); ONLINE PLAY's own page: its hub
         private void SettingsBack(MenuEngine menu, SectionPage sp)
         {
-            MphRecomp.Profile.CloudSync.Current?.Push("settings"); // (CLOUD SAVE: leaving SETTINGS is a sync point)
             menu.GoTo(sp == _onlineHubPage ? s_onHub : OptionsPage);
         }
 

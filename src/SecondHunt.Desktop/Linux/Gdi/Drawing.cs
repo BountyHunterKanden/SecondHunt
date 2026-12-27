@@ -49,6 +49,15 @@ public sealed class Bitmap : Image
     }
 
     public void UnlockBits(BitmapData data) => data.Release();
+
+    public Color GetPixel(int x, int y)
+    {
+        Bgra32 p = Pixels[x, y];
+        return Color.FromArgb(p.A, p.R, p.G, p.B);
+    }
+
+    // (the map maker's menu shots, MapEditorMenuView: PNG is the only format asked for)
+    public void Save(string path, ImageFormat format) => SixLabors.ImageSharp.ImageExtensions.SaveAsPng(Pixels, path);
 }
 
 public enum FontStyle { Regular = 0, Bold = 1, Italic = 2, Underline = 4, Strikeout = 8 }
@@ -128,6 +137,10 @@ public sealed class Graphics : IDisposable
     public InterpolationMode InterpolationMode { get; set; }
     public PixelOffsetMode PixelOffsetMode { get; set; }
 
+    // SourceCopy: filled rectangles and pictures replace what's under them, alpha included. Every other shape and text
+    // still blends (nothing draws those in this mode)
+    public CompositingMode CompositingMode { get; set; }
+
     Graphics(IsImage image) { _image = image; }
 
     public static Graphics FromImage(Image image) => new(image.Pixels);
@@ -145,8 +158,39 @@ public sealed class Graphics : IDisposable
     public void FillRectangle(Brush brush, float x, float y, float width, float height)
     {
         if (width <= 0 || height <= 0) return;
+        if (SmoothingMode == SmoothingMode.None || CompositingMode == CompositingMode.SourceCopy)
+        {
+            // whole pixels, the same ones GDI+ picks (ImageSharp's own rounding drops thin lines at fractional places)
+            (int x0, int x1) = Covered(x, x + width, _image.Width);
+            (int y0, int y1) = Covered(y, y + height, _image.Height);
+            if (x1 <= x0) return;
+            Color b = brush.Color;
+            var pixel = new Bgra32(b.R, b.G, b.B, b.A);
+            PixelBlender<Bgra32>? blend = b.A == 255 ? null : Blender;
+            _image.ProcessPixelRows(rows =>
+            {
+                for (int py = y0; py < y1; py++)
+                {
+                    Span<Bgra32> row = rows.GetRowSpan(py)[x0..x1];
+                    if (blend == null) row.Fill(pixel);
+                    else for (int i = 0; i < row.Length; i++) row[i] = blend.Blend(row[i], pixel, 1);
+                }
+            });
+            return;
+        }
         _image.Mutate(c => c.Fill(Shapes, GdiShim.Is(brush.Color), new SixLabors.ImageSharp.Drawing.RectangularPolygon(x, y, width, height)));
     }
+
+    // where a pixel counts as being: its centre (PixelOffsetMode.Half), else its top-left corner, GDI+'s default
+    float PixelAt => PixelOffsetMode is PixelOffsetMode.Half or PixelOffsetMode.HighQuality ? 0.5f : 0;
+
+    // the pixels from one edge up to the other, inside the picture, as GDI+ picks them without smoothing
+    (int From, int To) Covered(float from, float to, int size) =>
+        (Math.Clamp((int)MathF.Ceiling(from - PixelAt), 0, size), Math.Clamp((int)MathF.Ceiling(to - PixelAt), 0, size));
+
+    // null: SourceCopy, nothing to blend
+    PixelBlender<Bgra32>? Blender => CompositingMode == CompositingMode.SourceCopy ? null
+        : PixelOperations<Bgra32>.Instance.GetPixelBlender(PixelColorBlendingMode.Normal, PixelAlphaCompositionMode.SrcOver);
 
     public void FillRectangle(Brush brush, RectangleF r) => FillRectangle(brush, r.X, r.Y, r.Width, r.Height);
     public void FillRectangle(Brush brush, Rectangle r) => FillRectangle(brush, r.X, r.Y, r.Width, r.Height);
@@ -182,14 +226,55 @@ public sealed class Graphics : IDisposable
         _image.Mutate(c => c.Draw(Shapes, GdiShim.Is(pen.Color), pen.Width, e));
     }
 
+    // joined lines through the points (the map maker lessons' tick, MapEditorLessonView)
+    public void DrawLines(Pen pen, PointF[] points)
+    {
+        for (int i = 1; i < points.Length; i++) DrawLine(pen, points[i - 1].X, points[i - 1].Y, points[i].X, points[i].Y);
+    }
+
     public void DrawLine(Pen pen, float x1, float y1, float x2, float y2) =>
         _image.Mutate(c => c.DrawLine(Shapes, GdiShim.Is(pen.Color), pen.Width, new IsPoint(x1, y1), new IsPoint(x2, y2)));
 
     // the whole picture into dst
     public void DrawImage(Image image, RectangleF dst) =>
-        DrawImage(image, Rectangle.Round(dst), 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, null);
+        DrawImage(image, dst, new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel);
     public void DrawImage(Image image, Rectangle dst) =>
         DrawImage(image, dst, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, null);
+
+    // a part of the picture into dst (the map maker's panels and swatches). NearestNeighbor picks the pixels GDI+ picks,
+    // but for a few exact ties; past the source's edge there is nothing to draw, which SourceCopy copies too (clear
+    // pixels). Other modes round both to whole pixels
+    public void DrawImage(Image image, RectangleF dst, RectangleF src, GraphicsUnit unit)
+    {
+        if (dst.Width <= 0 || dst.Height <= 0 || src.Width <= 0 || src.Height <= 0) return;
+        if (InterpolationMode != InterpolationMode.NearestNeighbor)
+        {
+            Rectangle s = Rectangle.Round(src);
+            DrawImage(image, Rectangle.Round(dst), s.X, s.Y, s.Width, s.Height, unit, null);
+            return;
+        }
+        (int x0, int x1) = Covered(dst.X, dst.Right, _image.Width);
+        (int y0, int y1) = Covered(dst.Y, dst.Bottom, _image.Height);
+        // GDI+ walks a row in 16.16 fixed point from its first pixel, and finds each row's own place directly
+        float sx = src.Width / dst.Width, sy = src.Height / dst.Height, at = PixelAt;
+        int first = (int)MathF.Ceiling(dst.X - at);
+        long step = (long)Math.Round(sx * 65536.0), start = (long)Math.Round((src.X + (first + at - dst.X) * sx) * 65536.0);
+        PixelBlender<Bgra32>? blend = Blender;
+        image.Pixels.ProcessPixelRows(_image, (from, to) =>
+        {
+            for (int y = y0; y < y1; y++)
+            {
+                int fy = (int)MathF.Floor(src.Y + (y + at - dst.Y) * sy);
+                Span<Bgra32> a = fy < 0 || fy >= from.Height ? default : from.GetRowSpan(fy), b = to.GetRowSpan(y);
+                for (int x = x0; x < x1; x++)
+                {
+                    int fx = (int)((start + (x - first) * step) >> 16);
+                    Bgra32 pixel = fx < 0 || fx >= a.Length ? default : a[fx];
+                    b[x] = blend == null ? pixel : blend.Blend(b[x], pixel, 1);
+                }
+            }
+        });
+    }
 
     // a part of the picture into dst, scaled, through the attributes' colour matrix (HudText's tinted glyphs)
     public void DrawImage(Image image, Rectangle dst, int srcX, int srcY, int srcWidth, int srcHeight, GraphicsUnit unit, ImageAttributes? attributes)
@@ -202,7 +287,8 @@ public sealed class Graphics : IDisposable
             : ImageAttributes.Make(image, src, dst.Size, nearest, null);
         try
         {
-            _image.Mutate(c => c.DrawImage(piece, new SixLabors.ImageSharp.Point(dst.X, dst.Y), 1f));
+            _image.Mutate(c => c.DrawImage(piece, new SixLabors.ImageSharp.Point(dst.X, dst.Y), PixelColorBlendingMode.Normal,
+                CompositingMode == CompositingMode.SourceCopy ? PixelAlphaCompositionMode.Src : PixelAlphaCompositionMode.SrcOver, 1f));
         }
         finally
         {

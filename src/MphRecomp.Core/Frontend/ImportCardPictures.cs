@@ -118,6 +118,45 @@ namespace MphRecomp.Frontend
 
         private delegate bool Shape(float x, float y);
 
+        // Drawn ahead on a worker once the menus are in (RecompMenus.WarmLists), at the sizes RecompMenus.Picture asks for:
+        // drawn as the cards first showed, they held IMPORT GAMES for 140 ms on the Odin. Kept while the app runs (2 MB: the
+        // menus come back after every match), each one handed out as a copy
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Name, int Size, int Samples, bool Off),
+            (int Width, int Height, byte[] Rgba)> s_ready = new();
+
+        internal static ICollection<(string Name, int Size, int Samples, bool Off)> Ready => s_ready.Keys; // (the tests')
+
+        public static void DrawAhead()
+        {
+            foreach (string name in new[] { Disc, Discs3, Alert, Ball, Creature, Radar, Music, Key }) Ahead(name, 64, 4, false);
+            Ahead(Disc, 256, 2, false);
+            Ahead(Discs3, 256, 2, false);
+            Ahead(Lock, 256, 2, true);
+            foreach (string name in new[] { Ball, Creature, Radar, Music }) Ahead(name, 256, 2, false);
+        }
+
+        // the suits' icon as well, its S read from the medal of the ROM in `root`: kept with it, for RecompMenus.MedalS
+        public static void DrawSuitAhead(string root, (float X, float Y)[]? suit)
+        {
+            if (SuitAhead != null) return; // (once a run)
+            SuitAhead = Tuple.Create(root, suit);
+            Ahead(Suit, 64, 4, false, suit);
+            Ahead(Suit, 256, 2, false, suit);
+        }
+
+        // (a class in one field: whole or not there for the menus' thread)
+        public static Tuple<string, (float X, float Y)[]?>? SuitAhead { get; private set; }
+
+        private static void Ahead(string name, int size, int samples, bool off, (float X, float Y)[]? suit = null)
+        {
+            if (!s_ready.ContainsKey((name, size, samples, off))) s_ready[(name, size, samples, off)] = Draw(name, size, samples, off, suit);
+        }
+
+        // suit: the S of the one drawn ahead, or it's drawn here
+        public static (int Width, int Height, byte[] Rgba) Get(string name, int size, int samples, bool off, (float X, float Y)[]? suit) =>
+            (name != Suit || suit == SuitAhead?.Item2) && s_ready.TryGetValue((name, size, samples, off), out var made)
+                ? (made.Width, made.Height, (byte[])made.Rgba.Clone()) : Draw(name, size, samples, off, suit);
+
         // off: the game's "not available" look (characterselect's <hunter>off): grey, 42% bright
         // suit: the S from SuitFromMedal (none: the disc alone)
         public static (int Width, int Height, byte[] Rgba) Draw(string name, int size, int samples, bool off = false, (float X, float Y)[]? suit = null)

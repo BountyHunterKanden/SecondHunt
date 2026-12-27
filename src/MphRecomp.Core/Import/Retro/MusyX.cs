@@ -201,6 +201,12 @@ namespace MphRecomp.Import.Retro
             // a looping sfx: one turn of the loop its voice is left in when the macro ends, at the voice's pitch and
             // gains (seamless played over and over; empty for a one-shot)
             public short[] Loop = Array.Empty<short>();
+            // ... and what plays before that turn, from where the voice is when the macro ends to its loop's start (empty: it
+            // is in its loop already)
+            public short[] Lead = Array.Empty<short>();
+            // a held sfx (its macro waits for the key to be let go): how long its volume then takes to fall to nothing, in ms
+            // (0: no such fade)
+            public int ReleaseMs;
         }
 
         const float MaxSeconds = 10;
@@ -296,6 +302,15 @@ namespace MphRecomp.Import.Retro
                         if (wait == Int32.MaxValue)
                         {
                             r.Steps.Add("wait forever: end");
+                            // let go: the Envelope to nothing that follows [scale, add, table u16, msSwitch, time u16] (past
+                            // priorities, 0x30 / 0x38, which have no say here)
+                            int e = c + 8;
+                            while (s8[1] != 0 && e + 8 <= cmds.Length && cmds[e + 3] is (0x30 or 0x38)) e += 8;
+                            if (s8[1] != 0 && e + 8 <= cmds.Length && cmds[e + 3] == 0x0F && cmds[e + 2] == 0 && cmds[e + 1] == 0)
+                            {
+                                int time = cmds[e + 5] | cmds[e + 4] << 8;
+                                r.ReleaseMs = cmds[e + 6] != 0 ? time : time * 1000 / 240;
+                            }
                             goto done;
                         }
                         r.Steps.Add($"wait {wait * 1000 / rate} ms{(sampleEnd ? " (or the sample's end)" : "")}");
@@ -369,6 +384,17 @@ namespace MphRecomp.Import.Retro
                 double st = (double)len / n;
                 float g = vol * envTo;
                 r.Loop = new short[n];
+                if (pos < s.LoopStart)
+                {
+                    r.Lead = new short[(int)Math.Round((s.LoopStart - pos) / step)];
+                    for (int i = 0; i < r.Lead.Length; i++)
+                    {
+                        double q = Math.Min(pos + i * step, pcm.Length - 2);
+                        int k = (int)q;
+                        double f = q - k;
+                        r.Lead[i] = (short)Math.Clamp(MathF.Round((float)(pcm[k] * (1 - f) + pcm[k + 1] * f) * g), short.MinValue, short.MaxValue);
+                    }
+                }
                 for (int i = 0; i < n; i++)
                 {
                     double q = i * st;

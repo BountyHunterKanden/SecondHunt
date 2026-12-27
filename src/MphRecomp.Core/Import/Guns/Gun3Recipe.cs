@@ -13,12 +13,17 @@ namespace MphRecomp.Import.Guns
     //   char     the gun CHAR (16 hex)          cmdl / cskr / cinf   its model, skin, skeleton (16 hex each)
     //   gunSet   the gun CMDL's material set (Corruption packs its 5 beam looks as sets)
     //   lights   the materials that take MPH's per-weapon light colour
+    //   look     1: the light strips, the world reflection and the mip counts too, and the Power Beam's own effects (GunFx),
+    //            as GunRecipe.Look
     //   animAliases   [[name, existing name], ...]: extra names GunViewmodel looks for, added when absent
     public sealed class Gun3Recipe
     {
         public string Name = "", Game = "", DiscId = "", Pak = "MP3/SamusGun.pak", PakSha1 = "";
+        // "mp3": the gun also gets the game's own rules (Gun3Importer.RuleLines). The recipe's "rulesRevision" isn't read:
+        // it changes the recipe when those rules change, so an import made before shows as out of date (2: the blends)
+        public string Rules = "";
         public ulong Char, Cmdl, Cskr, Cinf;
-        public int GunSet;
+        public int GunSet, Look;
         public int[] Lights = Array.Empty<int>();
         public readonly List<(string Name, string From)> AnimAliases = new();
 
@@ -33,7 +38,7 @@ namespace MphRecomp.Import.Guns
                 Name = r.Name, Game = r.Game, DiscId = r.OptStr("discId") ?? "", Pak = r.OptStr("pak") ?? "MP3/SamusGun.pak",
                 PakSha1 = (r.OptStr("pakSha1") ?? "").ToLowerInvariant(),
                 Char = Hex64(r, "char"), Cmdl = Hex64(r, "cmdl"), Cskr = Hex64(r, "cskr"), Cinf = Hex64(r, "cinf"),
-                GunSet = r.Int("gunSet"), Lights = r.Ints("lights"),
+                GunSet = r.Int("gunSet"), Lights = r.Ints("lights"), Rules = r.OptStr("rules") ?? "", Look = r.Int("look"),
             };
             if (r.Root.TryGetProperty("animAliases", out JsonElement al))
             {

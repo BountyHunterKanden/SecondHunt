@@ -541,7 +541,7 @@ namespace MphRead
             var fit = new SuitRagdoll(d, bones, parent, names, MphRecomp.Anim.HunterRig.ModelMatrix(ds, d.Placement));
             if (!fit.Ok)
             {
-                // a rig without the biped's names (Noxus, Trace): no native body rides one
+                // a rig without the biped's names: no native body rides one
                 at = $", no native fit (no {fit.Missing})";
                 return null;
             }
@@ -550,10 +550,19 @@ namespace MphRead
             d.Pose(ds, d.Rest[0], d.Drivers[0]);
             float worst = 0;
             string where = "";
+            // Trace and Noxus have no Pelvis bone: PlayerRagdoll sets its point off the hips' middle, the fit takes their
+            // Skeleton_Root, so the whole body may sit a few cm beside MphRead's (measured at a hip); its shape may not differ
+            Vector3 shift = Vector3.Zero;
+            int hip = ds.GetNodeIndexByName("L_hip");
+            if (ds.GetNodeIndexByName("Pelvis") < 0 && hip >= 0)
+            {
+                shift = (world[hip] * fit.Model).Row3.Xyz - ds.Nodes[hip].Animation.Row3.Xyz;
+                if (shift.Length > 0.1f) return $"native fit on the DS rig {shift.Length * 100:0.0} cm beside MphRead's pose";
+            }
             for (int j = 0; j < n; j++)
             {
                 if (Near(bones[j], Matrix4.Identity)) continue; // unanimated (identity, as DsSkeleton.Fk's)
-                float e = ((world[j] * fit.Model).Row3.Xyz - ds.Nodes[j].Animation.Row3.Xyz).Length;
+                float e = ((world[j] * fit.Model).Row3.Xyz - ds.Nodes[j].Animation.Row3.Xyz - shift).Length;
                 if (e > worst) { worst = e; where = ds.Nodes[j].Name; }
             }
             float dsLow = float.MaxValue;

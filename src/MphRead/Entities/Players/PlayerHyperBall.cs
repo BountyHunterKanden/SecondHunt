@@ -34,8 +34,8 @@ namespace MphRead.Entities
         public bool HostHyperBallCorruption { get; set; }
 
         // starting numbers (owner 2026-10-12 "start with your numbers"; 60 Hz frames)
-        private const int _hyperStartCost = 30;     // UA to start
-        private const int _hyperFrameCost = 4;      // UA per frame held (a full 599 lasts ~2.4 s)
+        private const int _hyperStartCost = 15;     // UA to start (owner 12-23 "much more forgiving than that but still high cost"; was 30, then 4 a frame)
+        private const int _hyperTwoFrameCost = 3;   // UA per 2 frames held: 90 a second, a full 599 lasts 6.5 s (owner 12-23: 1 a frame "too slow ... closer to the slow drain but still significantly sped up")
         private const float _hyperRange = 5f;       // lock-on reach from the ball's centre
         private const int _hyperMaxTargets = 2;
         private const int _hyperTickFrames = 15;    // a target is hurt every this many frames...
@@ -89,6 +89,9 @@ namespace MphRead.Entities
         public bool HyperBallSimFx => HostHyperBallCorruption; // (a client's puppet runs them too, for its look: NetApplyHyperBall)
         public const int HyperBallTickFrames = _hyperTickFrames; // (the draw side times its lock-on arcs by it)
         public int BallJumps { get; private set; }
+        // the HUD shows the ammo bar in the ball: the UA the Hyper Ball uses (owner 2026-12-23: "so the user can see what theyre
+        // using"), from the morph's start to its end; not with unlimited UA (-1: nothing to count)
+        public bool HostHyperBallAmmo => HostHyperBall && (IsAltForm || IsMorphing || IsUnmorphing || _scene.HostHudStandInAlt) && _ammo[UA] >= 0;
         public int HyperBallUa { get => _ammo[UA]; set => _ammo[UA] = value; } // (tests)
         public int HyperBallBombAmmo => _bombAmmo;
 
@@ -120,7 +123,9 @@ namespace MphRead.Entities
             }
             bool held = _hyperBallHeld;
             _hyperBallHeld = false;
+            _hyperLegClock++;
             HyperBallZapped = null;
+            HyperBallZappedEnemy = null;
             HyperBallNewArcs = 0;
             if (_hyperNetFrames > 0)
             {
@@ -150,7 +155,7 @@ namespace MphRead.Entities
             bool can = _health > 0 && IsAltForm && !IsMorphing;
             if (!_hyperBallActive)
             {
-                if (held && can && _hyperBallCooldown == 0 && HyperBallPay(_hyperStartCost))
+                if (held && can && _hyperBallCooldown == 0 && HyperBallPayStart())
                 {
                     HyperBallStart();
                 }
@@ -164,7 +169,7 @@ namespace MphRead.Entities
                 HyperBallStop(_hyperReleaseCooldown);
                 return;
             }
-            else if (!HyperBallPay(_hyperFrameCost))
+            else if (!HyperBallPayFrame())
             {
                 HyperBallStop(_hyperEmptyCooldown);
                 return;
@@ -174,9 +179,11 @@ namespace MphRead.Entities
             if (HostHyperBallCorruption)
             {
                 HyperBallZap(hurt: true);
+                HyperBallZapEnemies(); // (the campaign's: PlayerHyperBallStory.cs)
                 HyperBallSurfaceArcs(kick: true);
                 return;
             }
+            HyperLegsOldRules();
             for (int i = 0; i < _hyperTargets.Length; i++)
             {
                 PlayerEntity? target = _hyperTargets[i];
@@ -222,6 +229,23 @@ namespace MphRead.Entities
             return false;
         }
 
+        // the start: any UA at all is enough, so the ball can spend the pool to 0 (owner 12-23; under the start cost it never
+        // started). Near empty the start cost gives way, so what's left burns by the frame: a start always has min(UA, 15) of it
+        private bool HyperBallPayStart()
+        {
+            if (HyperBallFree) return true;
+            return _ammo[UA] != 0 && HyperBallPay(Math.Clamp(_ammo[UA] - _hyperStartCost, 0, _hyperStartCost));
+        }
+
+        // a held frame's share of _hyperTwoFrameCost (2, 1, 2, 1...), or what's left when that's less: false only at 0 UA, so an
+        // odd pool still burns to 0
+        private bool HyperBallPayFrame()
+        {
+            if (HyperBallFree) return true;
+            int cost = (_hyperBallFrames + 1) * _hyperTwoFrameCost / 2 - _hyperBallFrames * _hyperTwoFrameCost / 2;
+            return _ammo[UA] != 0 && HyperBallPay(_ammo[UA] == -1 ? cost : Math.Min(cost, _ammo[UA]));
+        }
+
         // UA: the start cost or a frame's; false (nothing paid) when there isn't enough. -1 = unlimited
         private bool HyperBallPay(int cost)
         {
@@ -244,7 +268,8 @@ namespace MphRead.Entities
             Array.Clear(_hyperTargetTicks);
             if (!HostOwnHyperBallSfx)
             {
-                _soundSource.PlaySfx(SfxId.DOUBLE_DAMAGE_POWER_UP); // stand-ins without Corruption's
+                // the stand-in without Corruption's: the electric hum alone (owner 2026-12-25: no upsweep at the start; it was
+                // DOUBLE_DAMAGE_POWER_UP)
                 _soundSource.PlaySfx(SfxId.ENERGY_BALL, loop: true);
             }
         }
@@ -259,8 +284,8 @@ namespace MphRead.Entities
             _hyperArea = 0;
             if (!HostOwnHyperBallSfx)
             {
+                // (ends in silence, as Corruption's does: owner 2026-12-25, no sound on letting go; it was CLOAK_OFF)
                 _soundSource.StopSfx(SfxId.ENERGY_BALL);
-                _soundSource.PlaySfx(SfxId.CLOAK_OFF);
             }
         }
 
@@ -283,6 +308,7 @@ namespace MphRead.Entities
             Array.Clear(_hyperTargets);
             Array.Clear(_hyperTargetTicks);
             Array.Clear(_hyperZapWait);
+            HyperBallEnemiesReset();
             Array.Clear(_hyperArcLife);
             _hyperArcsLive = 0;
             _hyperKickCount = 3;
@@ -407,6 +433,7 @@ namespace MphRead.Entities
                 }
                 _hyperZapWait[target.SlotIndex] = _corZapWait;
                 HyperBallZapped = target;
+                HyperLegToTarget(target);
                 break;
             }
         }
@@ -507,6 +534,7 @@ namespace MphRead.Entities
             Vector3 vel = (right * (-sy * cx) + fwd * sx + up * (cx * cy)) * speed;
             _hyperArcLife[_hyperArcsLive++] = (byte)life;
             _hyperNewArcs[HyperBallNewArcs++] = new HyperArc(at, normal, vel, life);
+            HyperLegAdd(at, normal, vel, life, -1);
             if (--_hyperKickCount == 0)
             {
                 _hyperKickCount = 3;
@@ -563,7 +591,7 @@ namespace MphRead.Entities
             bool bomb = Controls.AltAttack.IsDown;
             bool target = HyperBallAnyTarget();
             int ua = _ammo[UA];
-            bool hold = target && (ua == -1 || (_hyperBallActive ? ua >= _hyperFrameCost : ua >= _hyperBotReserve));
+            bool hold = target && (ua == -1 || (_hyperBallActive ? ua > 0 : ua >= _hyperBotReserve));
             Keybind alt = Controls.AltAttack;
             alt.IsPressed = hold && !_hyperBotHeld;
             alt.IsReleased = !hold && _hyperBotHeld;
@@ -614,85 +642,216 @@ namespace MphRead.Entities
             _hyperNetFrames = 30;
         }
 
-        // Draw (alt form): the stand-in, jagged phazon lightning to each target and short spikes around the ball
-        private void DrawHyperBall()
+        // Draw (alt form): the stand-in (the low poly Dark Samus; anyone without the Corruption import), in MPH's trail texture.
+        // Shaped as Corruption's lightning (owner 2026-12-25: "branching, legs of electricity", it was short sparks): a leg for
+        // each arc the rules above put on a surface and for each zap, those red, bent on its way (it leaves the ball with the
+        // arc's velocity and comes in along the surface's normal), zigzagging, with branches off it. A leg keeps its shape for its
+        // life (3-16 frames) and its ends stay on the ball and the target. Nothing here is read by the simulation
+        private struct HyperLeg
         {
-            if (!_hyperBallActive || HostOwnHyperBallLook)
+            public Vector3 End, Normal, Vel; // (Vel: Corruption units a second, as HyperArc's)
+            public int Born, Life, Target;   // Target: the slot it holds on to, -1 = a surface, _hyperLegEnemy = Enemy
+            public EnemyInstanceEntity? Enemy;
+            public uint Seed;
+        }
+
+        private const int _hyperLegCap = 32;
+        private const int _hyperLegPoints = 13;                  // (Corruption's SSEG: 12 segments)
+        private const int _hyperBranchPoints = 6;
+        private readonly HyperLeg[] _hyperLegs = new HyperLeg[_hyperLegCap];
+        private int _hyperLegNext;
+        private int _hyperLegClock;                              // frames, on or off
+        private static readonly Vector3 _hyperLegBlue = new Vector3(0.35f, 0.75f, 1f); // phazon blue
+        private static readonly Vector3 _hyperLegRed = new Vector3(1f, 0.16f, 0.12f);  // Corruption's lock-on
+
+        private void HyperLegAdd(Vector3 end, Vector3 normal, Vector3 vel, int life, int target, EnemyInstanceEntity? enemy = null)
+        {
+            if (HostOwnHyperBallLook)
             {
                 return;
             }
+            ref HyperLeg leg = ref _hyperLegs[_hyperLegNext];
+            leg.End = end;
+            leg.Normal = normal;
+            leg.Vel = vel;
+            leg.Born = _hyperLegClock;
+            leg.Life = life;
+            leg.Target = target;
+            leg.Enemy = enemy;
+            leg.Seed = (uint)(SlotIndex * 7919 + _hyperLegClock) * 0x9E3779B9u + (uint)_hyperLegNext * 0x85EBCA6Bu;
+            _hyperLegNext = (_hyperLegNext + 1) % _hyperLegCap;
+        }
+
+        // the lock-on: a red leg a zap (about every other frame on a lone target: 4 or so on it at once)
+        private void HyperLegToTarget(PlayerEntity target)
+        {
+            uint seed = (uint)(_hyperLegClock * 31 + target.SlotIndex + 1) * 0x9E3779B9u;
+            Vector3 vel = HyperLegDir(ref seed) * (4 * HyperRand(ref seed));
+            HyperLegAdd(target.Volume.SpherePosition, Vector3.Zero, vel, 5 + (int)(HyperRand(ref seed) * 7), target.SlotIndex);
+        }
+
+        // older replays' rules have no arcs or zaps: legs into the air around the ball, and the targets'
+        private void HyperLegsOldRules()
+        {
+            if ((_hyperBallFrames & 1) != 0)
+            {
+                return;
+            }
+            uint seed = (uint)(_hyperLegClock + SlotIndex * 7919) * 0x85EBCA6Bu;
+            Vector3 dir = HyperLegDir(ref seed);
+            dir.Y = MathF.Abs(dir.Y) * 0.8f - 0.2f;
+            HyperLegAdd(Volume.SpherePosition + dir * (1 + HyperRand(ref seed) * 0.7f), dir, HyperLegDir(ref seed) * 3, 10, -1);
+            for (int i = 0; i < _hyperTargets.Length; i++)
+            {
+                if (_hyperTargets[i] is PlayerEntity target)
+                {
+                    HyperLegToTarget(target);
+                }
+            }
+        }
+
+        private void DrawHyperBall()
+        {
+            if (HostOwnHyperBallLook)
+            {
+                return;
+            }
+            Vector3 center = Volume.SpherePosition;
+            Span<Vector3> way = stackalloc Vector3[_hyperLegPoints];
+            Span<Vector3> branch = stackalloc Vector3[_hyperBranchPoints];
+            for (int i = 0; i < _hyperLegs.Length; i++)
+            {
+                HyperLeg leg = _hyperLegs[i];
+                int age = _hyperLegClock - leg.Born;
+                if (age < 0 || age >= leg.Life)
+                {
+                    continue;
+                }
+                Vector3 end = leg.End;
+                Vector3 normal = leg.Normal;
+                bool red = leg.Target != -1;
+                if (leg.Enemy != null)
+                {
+                    end = leg.Enemy.HurtVolume.GetCenter();
+                    normal = end - center;
+                    normal = normal.LengthSquared > 1e-6f ? normal.Normalized() : Vector3.UnitY;
+                }
+                else if (red)
+                {
+                    if (leg.Target >= Players.Count || !Players[leg.Target].LoadFlags.TestFlag(LoadFlags.Active))
+                    {
+                        continue;
+                    }
+                    end = Players[leg.Target].Volume.SpherePosition;
+                    normal = end - center;
+                    normal = normal.LengthSquared > 1e-6f ? normal.Normalized() : Vector3.UnitY; // (past the target and back in)
+                }
+                if (Vector3.DistanceSquared(center, end) > 10 * 10)
+                {
+                    continue; // (the ball or the target respawned elsewhere)
+                }
+                uint seed = leg.Seed;
+                HyperLegShape(way, center, end, leg.Vel * _corUnit, normal, ref seed);
+                Vector3 color = red ? _hyperLegRed : _hyperLegBlue;
+                float width = red ? 0.036f : 0.032f;
+                DrawHyperRibbon(way, width, 0.6f * width, color);
+                int branches = 1 + (int)(HyperRand(ref seed) * 2);
+                float length = Vector3.Distance(center, end);
+                for (int k = 0; k < branches; k++)
+                {
+                    // off a point on the leg's middle, on along it and out to a side
+                    int at = 4 + (int)(HyperRand(ref seed) * (_hyperLegPoints - 7));
+                    Vector3 along = way[at + 1] - way[at - 1];
+                    along = along.LengthSquared > 1e-8f ? along.Normalized() : normal;
+                    Vector3 to = along + HyperLegDir(ref seed) * 0.9f;
+                    to = to.LengthSquared > 1e-4f ? to.Normalized() : along;
+                    Vector3 from = way[at];
+                    HyperLegShape(branch, from, from + to * (length * (0.25f + 0.25f * HyperRand(ref seed))), Vector3.Zero, Vector3.Zero, ref seed);
+                    DrawHyperRibbon(branch, 0.6f * width, 0.25f * width, color);
+                }
+            }
+        }
+
+        private static Vector3 HyperLegDir(ref uint seed)
+        {
+            var dir = new Vector3(HyperRand(ref seed) * 2 - 1, HyperRand(ref seed) * 2 - 1, HyperRand(ref seed) * 2 - 1);
+            return dir.LengthSquared < 1e-4f ? Vector3.UnitY : dir.Normalized();
+        }
+
+        // points along a curve from a to b (its control points: the start's velocity from a, up the normal from b), each step a
+        // little uneven, pushed to the sides by a midpoint fractal
+        private static void HyperLegShape(Span<Vector3> way, Vector3 a, Vector3 b, Vector3 startVel, Vector3 normal, ref uint seed)
+        {
+            int last = way.Length - 1;
+            float length = Vector3.Distance(a, b);
+            Vector3 c0 = startVel == Vector3.Zero ? a + (b - a) / 3 : a + startVel;
+            Vector3 c1 = normal == Vector3.Zero ? a + (b - a) * (2 / 3f)
+                : b + (normal + HyperLegDir(ref seed) * 0.6f) * (_corUnit * (1.5f + HyperRand(ref seed)));
+            way[0] = a;
+            way[last] = b;
+            for (int i = 1; i < last; i++)
+            {
+                float t = (i + HyperRand(ref seed) * 0.8f - 0.4f) / last, u = 1 - t;
+                way[i] = a * (u * u * u) + c0 * (3 * u * u * t) + c1 * (3 * u * t * t) + b * (t * t * t);
+            }
+            Span<Vector3> push = stackalloc Vector3[way.Length];
+            push[0] = push[last] = Vector3.Zero;
+            HyperLegFractal(push, 0, last, 0.3f * MathF.Min(length, 2.5f), ref seed);
+            for (int i = 1; i < last; i++)
+            {
+                way[i] += push[i];
+            }
+        }
+
+        private static void HyperLegFractal(Span<Vector3> push, int from, int to, float size, ref uint seed)
+        {
+            if (to - from < 2)
+            {
+                return;
+            }
+            int mid = (from + to) / 2;
+            push[mid] = (push[from] + push[to]) / 2
+                + new Vector3(HyperRand(ref seed) - 0.5f, HyperRand(ref seed) - 0.5f, HyperRand(ref seed) - 0.5f) * size;
+            HyperLegFractal(push, from, mid, size * 0.6f, ref seed);
+            HyperLegFractal(push, mid, to, size * 0.6f, ref seed);
+        }
+
+        // the trail texture as one strip along the points, turned to the camera, from `head` to `tail` half wide
+        private void DrawHyperRibbon(ReadOnlySpan<Vector3> way, float head, float tail, Vector3 color)
+        {
             if (_hyperTrail == null)
             {
                 _hyperTrail = Read.GetModelInstance("trail");
                 Material m = _hyperTrail.Model.Materials[0];
                 _hyperBinding = _scene.BindGetTexture(_hyperTrail.Model, m.TextureId, m.PaletteId, 0);
             }
-            Vector3 center = Volume.SpherePosition;
-            uint seed = (uint)(SlotIndex * 7919 + _hyperBallFrames / 2); // a new shape every other frame (drawing only)
-            for (int i = 0; i < _hyperTargets.Length; i++)
-            {
-                if (_hyperTargets[i] is PlayerEntity target)
-                {
-                    DrawHyperBolt(center, target.Volume.SpherePosition, 6, 0.25f, ref seed);
-                }
-            }
-            for (int k = 0; k < 4; k++)
-            {
-                Vector3 dir = new Vector3(HyperRand(ref seed) * 2 - 1, HyperRand(ref seed) * 1.6f - 0.4f, HyperRand(ref seed) * 2 - 1);
-                dir = dir.LengthSquared < 1e-4f ? Vector3.UnitY : dir.Normalized();
-                DrawHyperBolt(center, center + dir * (0.6f + HyperRand(ref seed) * 0.5f), 3, 0.12f, ref seed);
-            }
-        }
-
-        private void DrawHyperBolt(Vector3 from, Vector3 to, int segments, float jag, ref uint seed)
-        {
-            Vector3 prev = from;
-            for (int s = 1; s <= segments; s++)
-            {
-                Vector3 next = from + (to - from) * (s / (float)segments);
-                if (s < segments)
-                {
-                    next += new Vector3(HyperRand(ref seed) - 0.5f, HyperRand(ref seed) - 0.5f, HyperRand(ref seed) - 0.5f) * jag * 2;
-                }
-                DrawHyperSegment(prev, next);
-                prev = next;
-            }
-        }
-
-        // one segment, two crossed quads (as the Trooper's stand-in laser, PlayerDroneLaser.DrawDroneLaser)
-        private void DrawHyperSegment(Vector3 from, Vector3 to)
-        {
-            Debug.Assert(_hyperTrail != null);
-            Vector3 span = to - from;
-            if (span.LengthSquared < 1e-6f)
-            {
-                return;
-            }
-            Vector3 dir = span.Normalized();
-            Vector3 side = Vector3.Cross(dir, Vector3.UnitY);
-            side = side.LengthSquared < 1e-6f ? Vector3.UnitX : side.Normalized();
-            Vector3 up = Vector3.Cross(side, dir).Normalized();
             Texture texture = _hyperTrail.Model.Recolors[0].Textures[0];
             float uvS = (texture.Width - (1 / 16f)) / texture.Width;
             float uvT = (texture.Height - (1 / 16f)) / texture.Height;
             Material material = _hyperTrail.Model.Materials[0];
-            var color = new Vector3(0.35f, 0.75f, 1f); // phazon blue
-            for (int q = 0; q < 2; q++)
+            int count = 4 * way.Length;
+            Vector3[] uvsAndVerts = ArrayPool<Vector3>.Shared.Rent(count);
+            Vector3 side = Vector3.UnitY;
+            for (int i = 0; i < way.Length; i++)
             {
-                Vector3 off = (q == 0 ? up : side) * 0.035f;
-                Vector3[] uvsAndVerts = ArrayPool<Vector3>.Shared.Rent(8);
-                uvsAndVerts[0] = Vector3.Zero;
-                uvsAndVerts[1] = span - off;
-                uvsAndVerts[2] = new Vector3(0, uvT, 0);
-                uvsAndVerts[3] = span + off;
-                uvsAndVerts[4] = new Vector3(uvS, 0, 0);
-                uvsAndVerts[5] = -off;
-                uvsAndVerts[6] = new Vector3(uvS, uvT, 0);
-                uvsAndVerts[7] = off;
-                _scene.AddRenderItem(RenderItemType.TrailSingle, 1f, _scene.GetNextPolygonId(), color, material.XRepeat,
-                    material.YRepeat, material.ScaleS, material.ScaleT, Matrix4.CreateTranslation(from), uvsAndVerts,
-                    _hyperBinding);
+                Vector3 along = way[Math.Min(i + 1, way.Length - 1)] - way[Math.Max(i - 1, 0)];
+                Vector3 across = Vector3.Cross(along, _scene.CameraPosition - way[i]);
+                if (across.LengthSquared > 1e-8f)
+                {
+                    across.Normalize();
+                    side = i > 0 && Vector3.Dot(across, side) < 0 ? -across : across;
+                }
+                float t = i / (way.Length - 1f);
+                Vector3 off = side * (head + (tail - head) * t);
+                Vector3 at = way[i] - way[0];
+                float s = uvS * 0.45f * (1 - t); // (the texture fades along itself: its solid half, or a leg vanishes at the ball)
+                uvsAndVerts[4 * i] = new Vector3(s, 0, 0);
+                uvsAndVerts[4 * i + 1] = at - off;
+                uvsAndVerts[4 * i + 2] = new Vector3(s, uvT, 0);
+                uvsAndVerts[4 * i + 3] = at + off;
             }
+            _scene.AddRenderItem(RenderItemType.TrailMulti, 1f, _scene.HostLateId, color, material.XRepeat, material.YRepeat,
+                material.ScaleS, material.ScaleT, Matrix4.CreateTranslation(way[0]), uvsAndVerts, _hyperBinding, trailCount: count);
         }
 
         // drawing only: never the game's RNG (a draw must not change the sim)

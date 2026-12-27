@@ -165,7 +165,7 @@ namespace SecondHunt.MatchHost
                     continue;
                 }
                 int place = r.Teams ? r.Rows.Where(x => x.Team == p.Team).Min(x => x.Place) : p.Place;
-                rows.Add(new { slot, place, team = r.Teams ? p.Team : -1, stats = MatchResults.HubStats(p) });
+                rows.Add(new { slot, place, team = r.Teams ? RecompMenus.ReportTeam(r, p.Team) : -1, stats = MatchResults.HubStats(p) });
             }
             // (+ the Gaming Hub's mode, arena and length: docs/GAMING_HUB.md)
             return JsonSerializer.Serialize(new { teams = r.Teams, rows, mode = r.ModeKey, arena = r.ArenaKey, seconds = r.Seconds }, OnlineProtocol.Json);

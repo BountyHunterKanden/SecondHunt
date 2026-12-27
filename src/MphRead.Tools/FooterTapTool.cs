@@ -19,6 +19,11 @@ namespace MphRead
             RecompMenus.OnlineNoticeSkipped = true;
             string dir = Path.Combine(Path.GetTempPath(), "footer-tap-test");
             Directory.CreateDirectory(dir);
+            if (args.Length >= 2 && args[1] == "import")
+            {
+                ImportFooter(dir);
+                return;
+            }
             if (args.Length >= 2 && args[1] == "sweep")
             {
                 Sweep(dir);
@@ -27,10 +32,75 @@ namespace MphRead
             var fails = new List<string>();
             foreach ((int w, int h) in new[] { (1920, 1080), (2400, 1080), (1440, 1080), (1280, 720) })
             {
+                // MENU_EDGE=<px at 1080 high>: with that strip along both sides kept for the phone (MenuLayout.EdgeMargin)
+                MenuLayout.EdgeMargin = Single.TryParse(Environment.GetEnvironmentVariable("MENU_EDGE"), out float edge) ? edge * h / 1080 : 0;
                 Options(dir, w, h, fails);
                 Hub(dir, w, h, fails);
             }
             Console.WriteLine(fails.Count == 0 ? "PASS footertaptest" : "FAIL footertaptest:\n  " + String.Join("\n  ", fails));
+        }
+
+        // -footertaptest import: DELETE COPIES and DELETE ALL on IMPORT GAMES and a game's page (owner 2026-12-25: "the hitbox
+        // of delete copies ... is off"): both shown with their deletes replaced by counters (nothing is deleted), then a
+        // grid of real taps over the bottom of the canvas. Every tap on a drawn button must be that button's, and none
+        // well away from it may be.
+        private static void ImportFooter(string dir)
+        {
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            var fails = new List<string>();
+            foreach ((int w, int h) in new[] { (1920, 1080), (2400, 1080), (1440, 1080), (1280, 720) })
+            {
+                MenuLayout.EdgeMargin = Single.TryParse(Environment.GetEnvironmentVariable("MENU_EDGE"), out float edge) ? edge * h / 1080 : 0;
+                foreach (string field in new[] { "_importRows", "_importGameRows", "_songRows" })
+                {
+                    string got = "";
+                    int page = -1;
+                    (FrontendSession, object) Open()
+                    {
+                        FrontendSession fresh = Load(dir, out _);
+                        object r = typeof(RecompMenus).GetField(field, any)!.GetValue(fresh.Recomp)!;
+                        r.GetType().GetField("DeleteAll", any)!.SetValue(r, (Func<Action?>)(() => () => got = "all"));
+                        if (field != "_songRows") r.GetType().GetField("DeleteFiles", any)!.SetValue(r, (Func<Action?>)(() => () => got = "copies"));
+                        page = (int)(r.GetType().GetField("Page", any)?.GetValue(r) ?? r.GetType().GetProperty("Page", any)!.GetValue(r))!;
+                        Settle(fresh, page);
+                        fresh.Build(w, h);
+                        return (fresh, r);
+                    }
+                    (FrontendSession s, object rows) = Open();
+                    int Get(string name) => (int)rows.GetType().GetField(name, any)!.GetValue(rows)!;
+                    foreach ((string what, int item) in new[] { ("copies", Get("DelFiles")), ("all", Get("DelAll")) })
+                    {
+                        if (item < 0) continue; // (the song list has DELETE ALL only)
+                        if (ItemCanvas(s, w, h, i => i == item) is not { } r)
+                        {
+                            fails.Add($"{w}x{h} {field}: {what} isn't drawn");
+                            continue;
+                        }
+                        int on = 0, hit = 0, stray = 0;
+                        float hx0 = w, hx1 = 0, hy0 = h, hy1 = 0, step = h / 120f, near = 6 * h / 240f;
+                        for (float y = h * 0.84f; y < h; y += step)
+                        {
+                            for (float x = w * 0.5f; x < w; x += step)
+                            {
+                                got = "";
+                                s.TouchCanvas(x, y);
+                                if (s.Popup?.IsOpen == true) { (s, rows) = Open(); }
+                                else if (s.Menu.Page?.Index != page || s.Menu.PendingPage != -1) { Settle(s, page); s.Build(w, h); }
+                                bool inside = x > r.X0 + 1 && x < r.X1 - 1 && y > r.Y0 + 1 && y < r.Y1 - 1;
+                                if (inside) on++;
+                                if (got != what) continue;
+                                if (inside) hit++;
+                                else if (x < r.X0 - near || x > r.X1 + near || y < r.Y0 - near || y > r.Y1 + near) stray++;
+                                (hx0, hx1, hy0, hy1) = (MathF.Min(hx0, x), MathF.Max(hx1, x), MathF.Min(hy0, y), MathF.Max(hy1, y));
+                            }
+                        }
+                        string line = $"{w}x{h} {field} {what}: drawn x {r.X0:0}..{r.X1:0} y {r.Y0:0}..{r.Y1:0}; taps x {hx0:0}..{hx1:0} y {hy0:0}..{hy1:0}; {hit} of {on} on it, {stray} away from it";
+                        Console.WriteLine(line);
+                        if (hit < on || stray > 0) fails.Add(line);
+                    }
+                }
+            }
+            Console.WriteLine(fails.Count == 0 ? "PASS footertaptest import" : $"FAIL footertaptest import: {fails.Count}");
         }
 
         private static FrontendSession Load(string dir, out List<FrontendRequest> requests)

@@ -32,6 +32,7 @@ internal sealed class CampaignSuit
     const string Tag = "MPHCampaign";
     const int Floats = 19;     // per vertex: pos3 normal3 uv2 colour3 bones4 weights4 (GxShader's attributes 0..5)
     const int MaxBones = 32;   // GxShader's uBones[32]
+    static readonly float[] s_scroll = new float[72]; // the scrolling texture matrices of the draw at hand (GL thread)
 
     public readonly string Id;
     public bool HasBody { get; private set; }
@@ -197,7 +198,7 @@ internal sealed class CampaignSuit
     double _warmMs, _slowStepMs;
     string _slowStep = "";
     List<(string Png, bool Intensity)>? _texOrder;
-    readonly Dictionary<(int, string), int> _u = new();
+    readonly UniformNames _u = new(); // (Gl/UniformNames.cs)
     readonly Dictionary<string, int> _texIds = new();
     readonly Dictionary<string, int> _clsIds = new();
     // a Pieces suit's textures recoloured once per seat colour set (SuitPieces), by source and colours;
@@ -1414,7 +1415,7 @@ internal sealed class CampaignSuit
         }
     }
 
-    int U(int prog, string n) => _u.TryGetValue((prog, n), out int l) ? l : _u[(prog, n)] = GLES30.GlGetUniformLocation(prog, n);
+    int U(int prog, string n) => _u.Get(prog, n);
 
     // everything but the material, for this draw: the camera, the skin, the model; each program gets them (and the
     // trophy light, the texture units) the first time this draw uses it (Use)
@@ -1456,6 +1457,7 @@ internal sealed class CampaignSuit
         GlUniforms.Uniform3fv(U(prog, "uLightSpecK"), 4, LightSpecK, 0);
         GLES30.GlUniform1f(U(prog, "uExposure"), 1f);
         GLES30.GlUniform1i(U(prog, "uRawEnvNormal"), 0);
+        BodyRoomLight.Use(_u, prog);
         GLES30.GlUniform4f(U(prog, "uTint"), _tint.X, _tint.Y, _tint.Z, _tint.W);
         // (w kept only for Prime 4 Sylux's lights hue, > 0.5: GxShader tSyl, and the trooper's -1 that keeps his black
         // like in a match; the colour pictures draw both here)
@@ -1516,8 +1518,9 @@ internal sealed class CampaignSuit
         GlUniforms.Uniform2iv(U(prog, "uAttn"), 2, P.Attn, 0);
         GlUniforms.Uniform4fv(U(prog, "uChanMat"), 2, P.ChanMat, 0); GlUniforms.Uniform4fv(U(prog, "uChanAmb"), 2, P.ChanAmb, 0);
         GlUniforms.Uniform1iv(U(prog, "uTgMode"), 8, P.TgMode, 0);
-        GlUniforms.UniformMatrix3fv(U(prog, "uTexMtx"), 8, false, P.Scrolls ? GxShader.ScrolledTexMtx(b.Gx, P, seconds) : P.TexMtx, 0);
+        GlUniforms.UniformMatrix3fv(U(prog, "uTexMtx"), 8, false, P.Scrolls ? GxShader.ScrolledTexMtx(b.Gx, P, seconds, s_scroll) : P.TexMtx, 0);
         GLES30.GlUniform1f(U(prog, "uFade"), fade);
+        BodyRoomLight.Material(_u, prog, P, DdTex != 0 || _tint.W > 0.5f && _tint.W < 1.5f); // (w 1: the damage flash; double damage keeps its own purple)
         // unit u holds the layer bound to texmap u, with that layer's wrap
         for (int u = 0; u < 8; u++)
         {
@@ -1622,7 +1625,7 @@ internal sealed class CampaignSuit
         GLES30.GlBlendColor(0, 0, 0, fade);
         return 0x8003; // GL_CONSTANT_ALPHA
     }
-    static int DstFactor(int f) => f switch
+    internal static int DstFactor(int f) => f switch
     {
         0 => GLES30.GlZero, 1 => GLES30.GlOne, 2 => GLES30.GlSrcColor, 3 => GLES30.GlOneMinusSrcColor,
         4 => GLES30.GlSrcAlpha, 5 => GLES30.GlOneMinusSrcAlpha, 6 => GLES30.GlDstAlpha, _ => GLES30.GlOneMinusDstAlpha,

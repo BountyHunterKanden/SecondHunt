@@ -2,7 +2,7 @@
   "Room": "ECHOES SHOOTING GALLERY",
   "RoomId": 1006,
   "Arena": "Shooting Gallery",
-  "Saved": "2026-10-10 12:18:06",
+  "Saved": "2026-12-23 18:04:04",
   "Pickups": [],
   "Crates": [
     {
@@ -22,5 +22,71 @@
     }
   ],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": [
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        -0.178,
+        2.37,
+        -0.106
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -38.521,
+        2.37,
+        -35.348
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -0.058,
+        8.296,
+        -23.783
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        38.633,
+        2.371,
+        -36.017
+      ]
+    },
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        -0.025,
+        2.37,
+        -47.645
+      ]
+    }
+  ],
+  "HeavyPads": [
+    [
+      0,
+      2.654,
+      -59.259
+    ],
+    [
+      38.511,
+      2.37,
+      -11.878
+    ],
+    [
+      -38.518,
+      2.37,
+      -11.878
+    ]
+  ]
 }

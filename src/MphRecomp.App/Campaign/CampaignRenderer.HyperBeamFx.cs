@@ -119,9 +119,6 @@ internal sealed partial class CampaignRenderer
     readonly Dictionary<string, List<(short[] Pcm, int Rate, float Volume, int Pitch, int Spread, int LoopStart)>> _hbSounds = new(StringComparer.Ordinal);
     readonly Dictionary<BeamProjectileEntity, BlasterBolt> _hbBolts = new();
     readonly List<BlasterBolt> _hbDying = new();
-    // first person: the shots GunTipPath started on the gun, drawn through Corruption's lens (HyperLens) from their drawn
-    // start (From) along the drawn line (Along) to where it meets the sim's (Len)
-    readonly Dictionary<BlasterBolt, (Vector3 From, Vector3 Along, float Len)> _hbLens = new();
     readonly List<(BeamProjectileEntity Beam, CollisionResult Col, bool Expired)> _hbHits = new();
     readonly List<BeamProjectileEntity> _hbGone = new();
     readonly List<DroneFxLive> _hbSpent = new();
@@ -255,6 +252,8 @@ internal sealed partial class CampaignRenderer
             {
                 if (UInt32.TryParse(Path.GetFileNameWithoutExtension(png), System.Globalization.NumberStyles.HexNumber, null, out uint t)) _fxTexFile.TryAdd(t, png);
             }
+            foreach ((uint, byte) use in lib.AlphaCopies()) _fxAlphaUses.Add(use);
+            MakeHyperOrbSound(); // (CampaignRenderer.HyperOrbFx.cs)
             _hbLib = lib;
             _hbBeam = beam;
             _hbBurst = burst;
@@ -285,10 +284,16 @@ internal sealed partial class CampaignRenderer
         PlayerEntity.HostOwnHyperBeamLook = on;
         PlayerEntity.HostOwnHyperBeamSfx = on && _sfx != null && _hbSounds.ContainsKey("fire");
         PlayerEntity.HostOwnHyperBeamHitSfx = on && _sfx != null && _hbSounds.ContainsKey("hit");
+        foreach (PlayerEntity p in PlayerEntity.Players)
+        {
+            // the low poly Dark Samus (no imported body) keeps MphRead's blue stand-in, as her Hyper Ball does (owner 12-25)
+            if (p != null) p.HostHyperBeamStandIn = p.HostDarkSamusBody && BodyOf(p) == null;
+        }
         if (!on)
         {
             StopHyperBeamHums();
             _hbHitSounds.Clear();
+            ResetHyperOrbs();
             return;
         }
         RetroParticles lib = _hbLib!;
@@ -303,12 +308,15 @@ internal sealed partial class CampaignRenderer
             }
         }
         _hbHitSounds.Clear();
+        PlayHyperOrbHits();
+        TickHyperOrbs();
+        TickHyperLines();
         int dyingBefore = _hbDying.Count; // bolts ended this tick had their step (a hit's, on the wall) or skip one
         // where shots hit last step: the CRSC's effect and decal in Retro's hit frame (+Y out of the surface), at the
         // effects' own scale (they're sized for the wall; the x1.5 the blaster's hit takes made them far too big, owner 11-13)
         foreach ((BeamProjectileEntity beam, CollisionResult col, bool expired) in _hbHits)
         {
-            HyperShotLook look = beam.Flags.TestFlag(BeamFlags.Charged) && _hbBurst != null ? _hbBurst : _hbBeam!;
+            HyperShotLook look = HyperLookOf(beam);
             Vector3 n = col.Plane.Xyz.LengthSquared > 1e-6f ? col.Plane.Xyz.Normalized() : -beam.Direction;
             _hbBolts.TryGetValue(beam, out BlasterBolt? hit);
             if (hit != null && hit.Live)
@@ -322,7 +330,8 @@ internal sealed partial class CampaignRenderer
                 }
             }
             if (expired) continue;
-            HyperImpact(lib, look, col.Position, n);
+            if (look == HyperOrbLook) HyperOrbImpact(lib, hit, col.Position, n);
+            else HyperImpact(lib, look, col.Position, n);
         }
         _hbHits.Clear();
         foreach (PlayerEntity p in PlayerEntity.Players)
@@ -331,6 +340,7 @@ internal sealed partial class CampaignRenderer
             if (!_hbSeats.TryGetValue(p, out HyperBeamSeat? seat)) _hbSeats[p] = seat = new HyperBeamSeat();
             Vector3? tip = BlasterTip(p);
             Vector3 aim = p.NetAimVector.LengthSquared > 1e-6f ? p.NetAimVector.Normalized() : Vector3.UnitZ;
+            bool standIn = p.HostHyperBeamStandIn; // (her sounds and cannon effects are MphRead's: none here)
             // the cannon's effects at HyperBeamGunFxScale (main.dol's); first
             // person, that scale on the drawn cannon (HyperGunTip: as big against it as Corruption's are against its gun),
             // or on MPH's own gun by the same rule (HyperMphGunTip)
@@ -347,7 +357,7 @@ internal sealed partial class CampaignRenderer
                 gunFx = mphFx;
             }
             HyperBeamSounds(p, seat, tip ?? p.Position);
-            bool armed = tip != null && p.Health > 0 && !p.IsAltForm && p.CurrentWeapon == BeamType.HyperBeam;
+            bool armed = tip != null && !standIn && p.Health > 0 && !p.IsAltForm && p.CurrentWeapon == BeamType.HyperBeam;
             // charging: the glow at the cannon while fire is held; Corruption deletes it when the charge ends (released,
             // or the stream it fired takes over), so it goes at once
             bool charging = armed && !p.HyperBeamStreaming && p.EquipInfo.ChargeLevel > HyperBeamChargeStart;
@@ -387,10 +397,11 @@ internal sealed partial class CampaignRenderer
                     if (bolt == null)
                     {
                         bool charged = b.Flags.TestFlag(BeamFlags.Charged);
-                        _hbBolts[b] = bolt = StartHyperBolt(b, lib, charged && _hbBurst != null ? _hbBurst : _hbBeam!);
+                        _hbBolts[b] = bolt = StartHyperBolt(b, lib, HyperLookOf(b));
+                        if (b.HyperOrb) StartHyperOrb(bolt, b);
                         // the cannon's flash: a bolt's for HyperBeamMuzzleEmit frames; a stream's burst muzzle made once
                         // and kept emitting by each of its shots, so it's on through the stream as Corruption's
-                        if (tip is Vector3 at && charged && _hbBurstMuzzle != 0 && !HyperHidden("burstmuzzle"))
+                        if (tip is Vector3 at && charged && !b.HyperOrb && _hbBurstMuzzle != 0 && !HyperHidden("burstmuzzle"))
                         {
                             if (seat.Burst == null)
                             {
@@ -401,19 +412,19 @@ internal sealed partial class CampaignRenderer
                         }
                         else if (tip is Vector3 at1 && _hbMuzzle != 0 && seat.Muzzle.Count < 8 && !(charged && HyperHidden("burstmuzzle")) && !HyperHidden("muzzle"))
                         {
-                            var fx = new DroneFxLive { Sys = new RetroParticleSystem(lib, _hbMuzzle, HyperBoltFrame(aim, at1, gunFx), follow: true, seed: _hbSeed++), EmitLeft = HyperBeamMuzzleEmit, Carry = p, Whole = true, Graded = true };
+                            // (the orb shot: the burst's muzzle, once)
+                            var fx = new DroneFxLive { Sys = new RetroParticleSystem(lib, b.HyperOrb && _hbBurstMuzzle != 0 ? _hbBurstMuzzle : _hbMuzzle, HyperBoltFrame(aim, at1, gunFx), follow: true, seed: _hbSeed++), EmitLeft = HyperBeamMuzzleEmit, Carry = p, Whole = true, Graded = true };
                             _fxLive.Add(fx);
                             seat.Muzzle.Add(fx);
                         }
                     }
                     bolt.Age = b.Age;
                     bolt.Pos = HyperDrawn(bolt, b);
+                    if (b.HyperOrb) MoveHyperOrb(bolt, b);
                     Vector3 drawn = bolt.Pos;
-                    // first person, its own systems through Corruption's lens as its trails are (HyperLens), at the
-                    // tick's view (they're not redrawn each frame: turning between ticks keeps the tick's, a gap)
-                    float lensScale = 1;
-                    Vector3 seen = _hbLens.ContainsKey(bolt) ? HyperLens(bolt, drawn, Matrix4.Identity, GunView(_host!.Scene), HyperLensFocus(_host.Scene), out lensScale) : drawn;
-                    Matrix4 frame = HyperBoltFrame(bolt.Dir, seen, BoltScale(bolt) * lensScale);
+                    if (_hbLines.TryGetValue(bolt, out HyperLine? line) && line.Ticks == 1) line.Step = HyperAlong(bolt, drawn, out _);
+                    // (the player's own: both this and the trails are put on the shot's line as they're drawn, HyperLine)
+                    Matrix4 frame = HyperBoltFrame(bolt.Dir, drawn, BoltScale(bolt));
                     foreach (DroneFxLive fx in bolt.Fx) fx.Sys.Transform = frame;
                     // the trails are made where the shot is, full size (Corruption's are, own view too), as wide on screen
                     Matrix4 place = HyperBoltFrame(bolt.Dir, drawn, 1);
@@ -428,6 +439,7 @@ internal sealed partial class CampaignRenderer
             // its gun is: DroneFxLive.Carry; without it they hung back at the step's tip while the gun rode the camera)
             if (tip is Vector3 hold)
             {
+                if (DevHyperLog && p.IsMainPlayer) _devHyperTip = hold;
                 Matrix4 at = HyperBoltFrame(aim, hold, gunFx);
                 if (seat.Charge != null) seat.Charge.Sys.Transform = at;
                 if (seat.Burst != null) seat.Burst.Sys.Transform = at;
@@ -450,7 +462,7 @@ internal sealed partial class CampaignRenderer
         for (int i = dyingBefore - 1; i >= 0; i--)
         {
             BlasterBolt bolt = _hbDying[i];
-            bool done = true;
+            bool done = !_hoShots.ContainsKey(bolt); // (an orb shot's beam and spiral still running out)
             foreach (RetroSwoosh w in bolt.Swooshes)
             {
                 w.Step();
@@ -458,7 +470,7 @@ internal sealed partial class CampaignRenderer
             }
             if (!done) continue;
             _hbDying.RemoveAt(i);
-            _hbLens.Remove(bolt);
+            _hbLines.Remove(bolt);
         }
     }
 
@@ -489,6 +501,11 @@ internal sealed partial class CampaignRenderer
         if (!beam.HostHyperBeamLook)
         {
             _hbPrevHitSfx?.Invoke(beam);
+            return;
+        }
+        if (beam.HyperOrb)
+        {
+            if (_hoHitSounds.Count < 16) _hoHitSounds.Add(beam.Position);
             return;
         }
         if (beam.Flags.TestFlag(BeamFlags.Charged) && _hbBurst != null) return;
@@ -522,9 +539,10 @@ internal sealed partial class CampaignRenderer
         int shots = p.HostHyperBeamShots;
         int heard = seat.ShotsHeard < 0 || shots < seat.ShotsHeard ? shots : seat.ShotsHeard;
         seat.ShotsHeard = shots;
-        if (_sfx != null && PlayerEntity.HostOwnHyperBeamSfx)
+        if (_sfx != null && p.OwnHyperBeamSfx)
         {
-            string role = p.HostHyperBeamLastCharged && _hbSounds.ContainsKey("chargefire") ? "chargefire" : "fire";
+            string role = p.HostHyperBeamLastCharged && _hbSounds.ContainsKey("chargefire")
+                ? HyperBeam.Streams(p.EquipInfo.Weapon) ? "chargefire" : "orbfire" : "fire";
             for (int i = 0; i < Math.Min(shots - heard, 2); i++)
             {
                 if (!_hbSounds.TryGetValue(role, out var list)) break;
@@ -533,7 +551,7 @@ internal sealed partial class CampaignRenderer
                 HyperSfxOneShot(s.Pcm, HyperBeamRate(s), DroneSfxVolume * s.Volume, _hbShotSound, HyperSfxGunCap);
             }
         }
-        bool armed = _sfx != null && PlayerEntity.HostOwnHyperBeamSfx && p.Health > 0 && !p.IsAltForm && p.CurrentWeapon == BeamType.HyperBeam;
+        bool armed = _sfx != null && p.OwnHyperBeamSfx && p.Health > 0 && !p.IsAltForm && p.CurrentWeapon == BeamType.HyperBeam;
         bool streaming = armed && p.HyperBeamStreaming;
         bool charging = armed && !streaming && p.EquipInfo.ChargeLevel > HyperBeamChargeStart;
         bool full = charging && p.EquipInfo.ChargeLevel >= HyperBeam.FullCharge * 2;
@@ -601,7 +619,7 @@ internal sealed partial class CampaignRenderer
         }
         source.ReferenceDistance = float.MaxValue;
         source.MaxDistance = float.MaxValue;
-        source.Volume = HyperSfxGain((at - _sfx.GetListenerPosition()).Length);
+        source.Volume = HyperSfxGain(_sfx.EarOffset(at, out _).Length);
     }
 
     // a one-shot under its sound's instance cap: the oldest still playing cut if the cap is full
@@ -659,7 +677,7 @@ internal sealed partial class CampaignRenderer
     static readonly string[] HyperBeamHide = MphRecomp.Config.RecompSettings.PublicBuild ? Array.Empty<string>()
         : (Environment.GetEnvironmentVariable("MPH_DEV_HYPERBEAM_HIDE") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     static bool HyperHidden(string part) => Array.IndexOf(HyperBeamHide, part) >= 0;
-    int _devHyperBeamFrame;
+    int _devHyperBeamFrame, _devHyperBeamTicks;
     void DevHyperBeamHands()
     {
         if (MphRecomp.Config.RecompSettings.PublicBuild || Environment.GetEnvironmentVariable("MPH_DEV_HYPERBEAM") != "1" && !_devHyperBeamArg) return;
@@ -675,6 +693,11 @@ internal sealed partial class CampaignRenderer
         }
         // MPH_DEV_HYPERBEAM_TURN=n: the right stick held right the first n steps (a capture facing a far wall)
         if (int.TryParse(Environment.GetEnvironmentVariable("MPH_DEV_HYPERBEAM_TURN"), out int turn)) Pad.Rx = _devHyperBeamFrame < turn ? 1 : 0;
+        // MPH_DEV_HYPERBEAM_SWING=n / _STRAFE=n: the right / left stick held right then left, n steps each (DevHyperGap)
+        int tick = _devHyperBeamTicks++;
+        if (int.TryParse(Environment.GetEnvironmentVariable("MPH_DEV_HYPERBEAM_SWING"), out int swing) && swing > 0) Pad.Rx = tick / swing % 2 == 0 ? 1 : -1;
+        if (int.TryParse(Environment.GetEnvironmentVariable("MPH_DEV_HYPERBEAM_STRAFE"), out int strafe) && strafe > 0) Pad.Lx = tick / strafe % 2 == 0 ? 1 : -1;
+        DevHyperBeamIncoming();
         foreach (PlayerEntity p in PlayerEntity.Players)
         {
             if (p == null || p.Health <= 0 || !_devHyperBeamGiven.Add(p)) continue;
@@ -683,6 +706,28 @@ internal sealed partial class CampaignRenderer
             p.HostPickUpWeapon(ItemType.HyperBeam);
             Log.Info("MPHMatch", $"dev: seat {p.SlotIndex} handed the Hyper Beam");
         }
+    }
+
+    // MPH_DEV_HYPERBEAM_INCOMING=1 (dev, with --solo 1 --targets 1 --lineup <who>): every 2 s the first practice target fires a
+    // full charge at the player, as another device's shot event (PlayerNetShotEvents.cs: what an online copy of a player does)
+    int _devHyperIncoming;
+    void DevHyperBeamIncoming()
+    {
+        if (Environment.GetEnvironmentVariable("MPH_DEV_HYPERBEAM_INCOMING") != "1") return;
+        PlayerEntity? me = null, from = null;
+        foreach (PlayerEntity p in PlayerEntity.Players)
+        {
+            if (p == null || p.Health <= 0) continue;
+            if (p.IsMainPlayer) me = p;
+            else from ??= p;
+        }
+        if (me == null || from == null || !_devHyperBeamGiven.Contains(from)) return;
+        me.Health = me.HealthMax;
+        from.HostRemote = from.NetShotEventsDriven = true;
+        if (++_devHyperIncoming % 120 != 0) return;
+        Vector3 up = new(0, 0.7f, 0), dir = (me.Position - from.Position).Normalized();
+        from.HostRefillUa();
+        from.NetQueueShotEvent(new NetShotEvent(1, 0, (sbyte)BeamType.HyperBeam, 150, from.Position + up + dir * 0.8f, dir));
     }
 
     BlasterBolt StartHyperBolt(BeamProjectileEntity b, RetroParticles lib, HyperShotLook look)
@@ -696,19 +741,30 @@ internal sealed partial class CampaignRenderer
         bolt.First = bolt.Pos;
         bolt.HasFirst = true;
         // first person: the second system's puff would hang in front of the camera (as the blaster's)
-        bolt.OwnView = b.Owner is PlayerEntity { IsMainPlayer: true } op && !op.Flags2.TestFlag(PlayerFlags2.DrawnThirdPerson);
+        if (b.Owner is PlayerEntity { IsMainPlayer: true } op && !op.Flags2.TestFlag(PlayerFlags2.DrawnThirdPerson))
+        {
+            bolt.OwnView = true;
+            bolt.Shooter = op; // (whose gun it leaves on: BoltRide)
+            bolt.Gun0 = op.GunDrawTransform.Inverted();
+        }
+        else if (b.Owner is PlayerEntity { IsMainPlayer: true } seen) OutsideLine(bolt, b, seen);
+        if (_hbLines.TryGetValue(bolt, out HyperLine? line))
+        {
+            foreach (Part.Swoosh w in look.Swooshes) line.Hold = Math.Max(line.Hold, HyperTrailTicks(w));
+            if (b.HyperOrb) line.Hold = (int)(OrbSpiralLength + BeamProjectileEntity.HyperOrbLag) + 2; // (a unit a tick)
+        }
         Matrix4 at = HyperBoltFrame(bolt);
         int seed = HyperBeamSeed; // every bolt alike (as the blaster's: BlasterSeed)
         DroneFxLive fx;
         if (look.Main != 0 && !HyperHidden("systems"))
         {
-            fx = new DroneFxLive { Sys = new RetroParticleSystem(lib, look.Main, at, follow: look.MainRides, seed: seed), Graded = true };
+            fx = new DroneFxLive { Sys = new RetroParticleSystem(lib, look.Main, at, follow: look.MainRides, seed: seed), Graded = true, Line = line, LineRides = look.MainRides };
             _fxLive.Add(fx);
             bolt.Fx.Add(fx);
         }
         if (look.Second != 0 && !bolt.OwnView && lib.Get(look.Second) != null)
         {
-            fx = new DroneFxLive { Sys = new RetroParticleSystem(lib, look.Second, at, follow: look.SecondRides, seed: seed + 1), Graded = true };
+            fx = new DroneFxLive { Sys = new RetroParticleSystem(lib, look.Second, at, follow: look.SecondRides, seed: seed + 1), Graded = true, Line = line, LineRides = look.SecondRides };
             _fxLive.Add(fx);
             bolt.Fx.Add(fx);
         }
@@ -804,7 +860,7 @@ internal sealed partial class CampaignRenderer
         Scene scene = _host.Scene;
         if (!HyperGunTip(p, out Vector3 tip, out _, out _) && !HyperMphGunTip(p, out tip, out _)) return;
         // the shot leaves the tip as Corruption's leaves its LBEAM locator: HyperBeamGunFxDepth metres from the eye at true
-        // scale, seen through Corruption's lens (HyperLens), on the screen point of the tip (where the muzzle flash sits):
+        // scale, seen through Corruption's lens (HyperLine), on the screen point of the tip (where the muzzle flash sits):
         // so it's as wide there as Corruption's and each move takes it as far toward the aim. At the drawn tip's own depth
         // it came out wider than the cannon (owner 11-15 screenshots: "poking off the sides of the cannon"); vc 689 took it
         // only as far out as made that width through our wider lens (about 0.8 m), so its first moves shrank it toward the
@@ -840,7 +896,7 @@ internal sealed partial class CampaignRenderer
         if (line.LengthSquared > 1e-6f)
         {
             bolt.Dir = line.Normalized();
-            _hbLens[bolt] = (tip, bolt.Dir, line.Length);
+            _hbLines[bolt] = new HyperLine { Bolt = bolt, From = tip, Near = -v.Z, Far = MathF.Max(0.1f, -Vector3.TransformPosition(start + dir * fade, view).Z) };
         }
     }
 
@@ -850,22 +906,6 @@ internal sealed partial class CampaignRenderer
     {
         float ours = MathF.Abs(scene.PerspectiveMatrix.M22);
         return ours > 1e-6f ? HyperBeamGunFxFocus * HyperBeamGunFxDepth / ours : 1;
-    }
-
-    // first person: a point of a shot GunTipPath started on the gun as Corruption's lens shows it: its x, y in the view
-    // times the lens (HyperLensFocus), eased back to ours along the drawn line by where it meets the sim's, so the hit
-    // lands where the sim's is (the ease is ours: Corruption draws all of it so, a gap). Draw only. carry: the shot's
-    // SmoothCarry; s: the scale the point takes (a camera-facing size's)
-    Vector3 HyperLens(BlasterBolt bolt, Vector3 world, Matrix4 carry, Matrix4 view, float lens, out float s)
-    {
-        s = 1;
-        if (!_hbLens.TryGetValue(bolt, out var l) || MathF.Abs(lens - 1) < 1e-4f) return world;
-        float t = Vector3.Dot(world - Vector3.TransformPosition(l.From, carry), Vector3.TransformVector(l.Along, carry)) / l.Len;
-        s = 1 + (lens - 1) * (1 - Math.Clamp(t, 0, 1));
-        Vector3 v = Vector3.TransformPosition(world, view);
-        v.X *= s;
-        v.Y *= s;
-        return Vector3.TransformPosition(v, Matrix4.Invert(view));
     }
 
     // where a shot is drawn this tick: a bolt as the blaster's (BoltDrawn: from the tip onto the simulation's line); a
@@ -888,9 +928,9 @@ internal sealed partial class CampaignRenderer
     }
 
     // a shot's hit: the CRSC's effect and decal in Retro's hit frame (+Y out of the surface), at the effects' own scale
-    void HyperImpact(RetroParticles lib, HyperShotLook look, Vector3 pos, Vector3 n)
+    void HyperImpact(RetroParticles lib, HyperShotLook look, Vector3 pos, Vector3 n, float scale = 1)
     {
-        Matrix4 at = HyperBoltFrame(n, pos + n * 0.01f, 1); // Corruption's hit + normal x 0.01 (main.dol)
+        Matrix4 at = HyperBoltFrame(n, pos + n * 0.01f, scale); // Corruption's hit + normal x 0.01 (main.dol)
         if (look.Impact != 0 && lib.Get(look.Impact) != null)
             HyperSpent(new DroneFxLive { Sys = new RetroParticleSystem(lib, look.Impact, at, follow: false, seed: _hbSeed++), Graded = true });
         foreach (uint q in look.Decals)
@@ -908,7 +948,11 @@ internal sealed partial class CampaignRenderer
     void EndHyperBolt(BlasterBolt bolt)
     {
         bolt.Live = false;
-        foreach (DroneFxLive fx in bolt.Fx) fx.Sys.Emitting = false;
+        EndHyperOrb(bolt);
+        foreach (DroneFxLive fx in bolt.Fx)
+        {
+            fx.Sys.Emitting = false;
+        }
         foreach (RetroSwoosh w in bolt.Swooshes) w.Emitting = false;
         _hbDying.Add(bolt);
     }
@@ -936,7 +980,8 @@ internal sealed partial class CampaignRenderer
         _hbVoices.Clear();
         _hbSeats.Clear();
         _hbSpent.Clear();
-        _hbLens.Clear();
+        _hbLines.Clear();
+        ResetHyperOrbs();
     }
 
     // a head's B1RT: a CNST, or a RAND between two CNSTs (the burst's 0..360), as Corruption's each frame
@@ -956,7 +1001,7 @@ internal sealed partial class CampaignRenderer
     {
         _hbCannonGun = _cannonActive && _host?.Player is PlayerEntity me ? me.GunDrawTransform : null; // (UpdateArmCannon's)
         if (pass != SuitPass.Additive || _host == null || scene != _host.Scene || _hbBeam == null) return;
-        if (_hbBolts.Count == 0 && _hbDying.Count == 0) return;
+        if (_hbBolts.Count == 0 && _hbDying.Count == 0 && _hoHits.Count == 0) return;
         if (!FxGl()) return;
         Matrix4 vp = scene.ViewMatrix * scene.PerspectiveMatrix;
         GLES30.GlUseProgram(_fxProg);
@@ -968,26 +1013,26 @@ internal sealed partial class CampaignRenderer
         GLES30.GlDepthMask(false);
         GLES30.GlDisable(CullFaceCap);
         // the trails' points are in the world (path mode): a live shot's carried as it is (smooth frames), an ended one's
-        // where they are; the camera for the ribbons facing it
+        // where they are; the camera for the ribbons facing it. The player's own: on its line (HyperLine)
         Vector3 camera = scene.ViewMatrix.Inverted().Row3.Xyz;
-        float lens = HyperLensFocus(scene);
         void Draw(BlasterBolt bolt, BeamProjectileEntity? beam)
         {
             if (HyperHidden("trail")) return;
             Matrix4 carry = beam != null ? SmoothCarry(beam, scene) : Matrix4.Identity;
-            bool lensed = _hbLens.ContainsKey(bolt);
+            HyperLine? line = _hbLines.TryGetValue(bolt, out HyperLine? own) && own.Placed ? own : null;
+            if (DevHyperLog && line != null) DevHyperTrail(line, scene);
             int wi = 0;
             foreach (RetroSwoosh w in bolt.Swooshes)
             {
-                if (HyperHidden($"trail{wi++}")) continue;
+                if (HyperBeamHide.Length > 0 && HyperHidden($"trail{wi++}")) continue;
                 _blasterVerts.Clear();
-                w.Triangles(carry, _blasterVerts, camera);
+                w.Triangles(line == null ? carry : Matrix4.Identity, _blasterVerts, line?.Camera ?? camera);
                 if (_blasterVerts.Count == 0) continue;
                 if (_blasterVerts.Count * 10 > _fxVerts.Length) Array.Resize(ref _fxVerts, Math.Max(_fxVerts.Length * 2, _blasterVerts.Count * 10));
                 int n = 0;
                 foreach (RetroSwoosh.Vertex v in _blasterVerts)
                 {
-                    Vector3 pos = lensed ? HyperLens(bolt, v.Pos, carry, scene.ViewMatrix, lens, out _) : v.Pos;
+                    Vector3 pos = line == null ? v.Pos : HyperOnLine(line, HyperCarried(line, v.Pos), out _);
                     Vert(ref n, vp, pos, (v.Uv.X, v.Uv.Y), v.Color);
                 }
                 (RetroBlend blend, _) = w.Mode;
@@ -1015,15 +1060,16 @@ internal sealed partial class CampaignRenderer
             int n = 0;
             foreach (KeyValuePair<BeamProjectileEntity, BlasterBolt> live in _hbBolts)
             {
-                if ((live.Key.Flags.TestFlag(BeamFlags.Charged) && _hbBurst != null) != burst) continue;
+                if (live.Key.HyperOrb || (live.Key.Flags.TestFlag(BeamFlags.Charged) && _hbBurst != null) != burst) continue;
                 Matrix4 carry = SmoothCarry(live.Key, scene);
                 Vector3 at = Vector3.TransformPosition(live.Value.Pos, carry);
                 float scale = 1;
-                if (_hbLens.ContainsKey(live.Value)) at = HyperLens(live.Value, at, carry, scene.ViewMatrix, lens, out scale);
+                if (_hbLines.TryGetValue(live.Value, out HyperLine? line) && line.Placed) at = HyperOnLine(line, at, out scale);
                 Head(ref n, at, scale);
             }
             DrawRun(look.Head, look.HeadAdditive, n);
         }
+        DrawHyperOrbs(scene, vp);
         // MphRead's own drawing state back, as DrawSuit leaves it
         GLES30.GlDepthMask(true);
         GLES30.GlUseProgram(_program);

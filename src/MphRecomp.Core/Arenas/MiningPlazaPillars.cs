@@ -343,7 +343,7 @@ namespace MphRecomp.Arenas
                     }
                     short[] pcm = loop ? got.Loop : got.Pcm;
                     MusyX.WriteWav(Path.Combine(dir, SoundFile(role)), pcm, got.Rate);
-                    look.Sounds.Add(new PillarSound { Role = role, Id = id, Sfx = m, Loop = loop, Volume = MathF.Round(volume / 127f, 3), Seconds = MathF.Round(pcm.Length / (float)got.Rate, 3) });
+                    look.Sounds.Add(new PillarSound { Role = role, Id = id, Sfx = EchoesUsaSfx.Number(id, m), Loop = loop, Volume = MathF.Round(volume / 127f, 3), Seconds = MathF.Round(pcm.Length / (float)got.Rate, 3) });
                 }
                 notes.Add($"pillar sounds: {string.Join(", ", look.Sounds.Select(s => $"{s.Role} (sfx {s.Sfx}, {s.Seconds:0.00} s)"))}");
             }

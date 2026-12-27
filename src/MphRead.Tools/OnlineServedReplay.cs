@@ -23,7 +23,7 @@ namespace MphRead
             private readonly int _index, _seat;
             private readonly ManualResetEventSlim _arrived = new();
             private byte[]? _bytes;
-            // live=1 (the default; instant seek always [67c67ed8]): the match host's recording streamed in as it's made, into
+            // live=1 (the default; instant seek always): the match host's recording streamed in as it's made, into
             // this joiner's mirror as the app's (MatchReplay.StartReplayLink), so its keyframes could start from the opening
             private readonly ReplayLiveMirror? _mirror;
             private readonly string? _mirrorData;
@@ -137,7 +137,10 @@ namespace MphRead
                     // (9.3 S1: a custom map's recording carries the map; the child keeps it in a folder of its own)
                     string maps = Path.Combine(dir, $"maps_joiner{_index}_{Environment.ProcessId}");
                     string mapsArg = MphRecomp.Arenas.Editor.MapShare.IsToken(file.Settings.Arena) ? $" \"maps={maps}\"" : "";
-                    using Process p = Start(Environment.ProcessPath!, $"\"{dll}\" -replayplay \"{path}\"{mapsArg}", output);
+                    // (12-11: an imported arena played from the same import as the match host, as the host replay check does;
+                    // without it served Main Quarry checked against the PC's staged copy and showed NOT EXACT when it was exact)
+                    string importArg = Imports() is string imp ? $" \"fhroot={imp}\"" : "";
+                    using Process p = Start(Environment.ProcessPath!, $"\"{dll}\" -replayplay \"{path}\"{mapsArg}{importArg}", output);
                     p.WaitForExit();
                     p.WaitForExit(); // (the end of its output)
                     try { if (Directory.Exists(maps)) Directory.Delete(maps, recursive: true); } catch (IOException) { }

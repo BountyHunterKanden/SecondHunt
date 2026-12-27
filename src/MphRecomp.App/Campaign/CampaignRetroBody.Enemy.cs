@@ -17,6 +17,8 @@ internal sealed partial class CampaignRetroBody
     {
         string dir = Path.Combine(enemiesRoot, name, MphRecomp.Import.Enemies.EnemyImportKind.BodyDir);
         if (!NativeBody.Exists(dir) || !MphRecomp.Import.ImportedContent.Usable(enemiesRoot, name)) return null;
+        string stamp = RetroBodyKeep.Stamp(dir); // the last match's, if its folder is unchanged (RetroBodyKeep.cs, owner 12-19)
+        if (RetroBodyKeep.Take(dir, stamp) is CampaignRetroBody kept) return kept;
         long t0 = Stopwatch.GetTimestamp();
         try
         {
@@ -26,7 +28,7 @@ internal sealed partial class CampaignRetroBody
                 Log.Warn(Tag, $"enemy {name}: no clip map for its clips");
                 return null;
             }
-            var b = new CampaignRetroBody("enemy:" + name, dir, body, clips);
+            var b = new CampaignRetroBody("enemy:" + name, dir, body, clips) { KeepStamp = stamp };
             _ = b.Fx; // its effects and sounds read here on the loader's worker, not on the first frame it plays them
             Log.Info(Tag, $"enemy {name}: {body.Data.BoneCount} bones, {body.Data.Anims.Count} clips, effects; loaded in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
             return b;

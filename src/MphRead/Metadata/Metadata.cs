@@ -1588,7 +1588,9 @@ namespace MphRead
             new(SingleType.Equipment, ("icons", "equipment")),
             new(SingleType.EquipmentDim, ("icons", "equipment_dim")),
             new(SingleType.Red, ("icons", "red")),
-            new(SingleType.RedDim, ("icons", "red_dim"))
+            new(SingleType.RedDim, ("icons", "red_dim")),
+            new(SingleType.IceCharge, ("particles", "iceCharge")), // recomp: BeamHyperOrb.cs
+            new(SingleType.Butane, ("particles", "butane"))
         ]);
 
         public static readonly FrozenDictionary<string, bool> PreloadResources = Frozen.Create<string, bool>(

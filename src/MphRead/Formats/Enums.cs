@@ -526,7 +526,9 @@ namespace MphRead
         Equipment,
         EquipmentDim,
         Red,
-        RedDim
+        RedDim,
+        IceCharge, // recomp: the Hyper Beam's orb shot (BeamHyperOrb.cs)
+        Butane
     }
 
     public enum SaveWhen

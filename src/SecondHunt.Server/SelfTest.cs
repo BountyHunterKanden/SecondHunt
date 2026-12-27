@@ -48,6 +48,12 @@ namespace SecondHunt.Server
                     Console.WriteLine($"{_pass} passed, {_fail} failed");
                     return _fail == 0 ? 0 : 1;
                 }
+                if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "rank")
+                {
+                    await RankTests(dir); // (0.13.6: the hub's rank and signed results, SelfTestRank.cs)
+                    Console.WriteLine($"{_pass} passed, {_fail} failed");
+                    return _fail == 0 ? 0 : 1;
+                }
                 if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "hub")
                 {
                     await HubTests(dir);
@@ -96,12 +102,6 @@ namespace SecondHunt.Server
                     Console.WriteLine($"{_pass} passed, {_fail} failed");
                     return _fail == 0 ? 0 : 1;
                 }
-                if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "rank")
-                {
-                    await RankTests(dir);
-                    Console.WriteLine($"{_pass} passed, {_fail} failed");
-                    return _fail == 0 ? 0 : 1;
-                }
                 if (Environment.GetEnvironmentVariable("SELFTEST_ONLY") == "safety")
                 {
                     await Safety(dir);
@@ -123,7 +123,7 @@ namespace SecondHunt.Server
                 await DrainTests(dir); // (0.10.3: restart drain + request flood limit, HubDrain.cs/HubFlood.cs: SelfTestDrain.cs)
                 await MapBlockTests(dir); // (0.11.3: custom maps taken down, HubMapBlocks.cs: SelfTestMapBlock.cs)
                 await MapListTests(dir); // (0.13.0: the map list we host + map reports, HubMaps.cs: SelfTestMaps.cs)
-                await RankTests(dir); // (0.13.1: the rank the server keeps from every device's changes, HubRank.cs: SelfTestRank.cs)
+                await RankTests(dir); // (0.13.6: the hub's rank and signed results, StoreRank.cs/HubRank.cs: SelfTestRank.cs)
             }
             catch (Exception ex)
             {
@@ -202,8 +202,10 @@ namespace SecondHunt.Server
 
         // device: the scrambled device ID to log in with ("" = none, so this PC's own never joins a test's bans)
         // app: what the login says it is (the hub keeps anything but the game, the match host and "selftest" off its pages)
-        private static async Task<OnlineClient> Connect(Uri uri, OnlineIdentity id, string name, string device = "", string app = "selftest")
-            => await OnlineClient.ConnectAsync(uri, id, name, app, default, device);
+        // oldApp: log in as an app before 0.13.6 (no signed results, keeps its own rank: SelfTestRank.cs)
+        private static async Task<OnlineClient> Connect(Uri uri, OnlineIdentity id, string name, string device = "", string app = "selftest",
+            bool oldApp = false)
+            => await OnlineClient.ConnectAsync(uri, id, name, app, default, device, rankSigned: !oldApp);
 
         // the next push of type T on c (that matches), or null after the timeout; start waiting before the action
         private static Task<T?> Next<T>(OnlineClient c, Func<T, bool>? match = null, int ms = 3000) where T : OnlineMsg

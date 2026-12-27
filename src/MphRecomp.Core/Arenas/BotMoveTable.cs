@@ -109,7 +109,7 @@ namespace MphRecomp.Arenas
                 string? file = rel == null ? null : MphRead.Paths.Combine(MphRead.Paths.FileSystem, rel);
                 yield return (what, file != null && File.Exists(file) ? File.ReadAllBytes(file) : null);
             }
-            yield return ("placed", def != null && PlacedPickups.Files.TryGetValue(def.Id, out PickupPlacement.FileData? placed)
+            yield return ("placed", def != null && PlacedPickups.At(def.Id) is { } placed
                 ? System.Text.Encoding.UTF8.GetBytes("placed " + System.Text.Json.JsonSerializer.Serialize(placed) + "\n") : null);
         }
 
@@ -201,16 +201,17 @@ namespace MphRecomp.Arenas
             string? dir = ArenaDir(roomId);
             if (dir == null) return null;
             string path = Path.Combine(dir, FileName);
+            string key = PlacedPickups.OldLayout(roomId) ? path + "|old" : path; // (a replay on the room's 0.6.2 placements: that file's table)
             try
             {
                 // (a file that isn't there has the same time every call: the cache holds for the shipped table too)
                 DateTime at = File.GetLastWriteTimeUtc(path).Max(File.GetLastWriteTimeUtc(Path.Combine(dir, "arena.json")));
                 lock (_cache)
                 {
-                    if (_cache.TryGetValue(path, out var c) && c.Stamp == at) return c.Table;
+                    if (_cache.TryGetValue(key, out var c) && c.Stamp == at) return c.Table;
                 }
                 Dictionary<(int, int), (byte, byte)>? table = Lines(dir) is { } found ? Read(found.Lines) : null;
-                lock (_cache) _cache[path] = (at, table);
+                lock (_cache) _cache[key] = (at, table);
                 return table;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or System.Text.Json.JsonException)

@@ -2,7 +2,7 @@
   "Room": "ECHOES CROSSFIRE CHAOS",
   "RoomId": 1003,
   "Arena": "Crossfire Chaos",
-  "Saved": "2026-10-10 12:34:45",
+  "Saved": "2026-12-23 18:53:24",
   "Pickups": [],
   "Crates": [
     {
@@ -37,5 +37,81 @@
     }
   ],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": [
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        0.036,
+        -1.513,
+        -11.697
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        0.269,
+        0.098,
+        -46.749
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        0.084,
+        -1.513,
+        -11.336
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        0.013,
+        0.087,
+        21.193
+      ]
+    },
+    {
+      "Kind": "Drop",
+      "Team": 0,
+      "Pos": [
+        0.128,
+        0.103,
+        21.006
+      ]
+    },
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        -0.022,
+        0.095,
+        -44.717
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 1,
+      "Pos": [
+        0.057,
+        0.1,
+        -44.64
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 0,
+      "Pos": [
+        0.039,
+        0.091,
+        21.112
+      ]
+    }
+  ]
 }

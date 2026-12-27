@@ -2,7 +2,7 @@
   "Room": "ECHOES SPIDER COMPLEX",
   "RoomId": 1005,
   "Arena": "Spider Complex",
-  "Saved": "2026-10-10 12:25:35",
+  "Saved": "2026-12-23 18:46:55",
   "Pickups": [],
   "Crates": [
     {
@@ -22,5 +22,93 @@
     }
   ],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": [
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        0.344,
+        23.515,
+        0.264
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        0.33,
+        2.177,
+        -23.718
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        23.725,
+        5.105,
+        8.55
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -22.241,
+        8.029,
+        29.666
+      ]
+    },
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        0.503,
+        2.176,
+        -23.354
+      ]
+    },
+    {
+      "Kind": "Drop",
+      "Team": 0,
+      "Pos": [
+        0.396,
+        8.105,
+        50.929
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 0,
+      "Pos": [
+        0.396,
+        2.175,
+        -23.239
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 1,
+      "Pos": [
+        0.369,
+        8.105,
+        51.034
+      ]
+    }
+  ],
+  "HeavyPads": [
+    [
+      0.254,
+      2.118,
+      -11.151
+    ],
+    [
+      0.465,
+      2.085,
+      29.971
+    ]
+  ]
 }

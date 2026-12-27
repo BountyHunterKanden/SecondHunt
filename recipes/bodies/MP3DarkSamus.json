@@ -28,6 +28,10 @@
     "b_dash_left_dark_samus",
     "b_dash_right_dark_samus"
   ],
+  "hyperfxCsmps": {
+    "ballimpact": [ "d1e2ee1485b99315", "34906d8665460fde" ]
+  },
+  "hyperfxNote": "2026-12-11: ballimpact keeps Trilogy USA's two samples, so the Corruption discs (which list four) make the same sounds; Corruption imports re-import",
   "hyperfx": {
     "beam": "06fe1d75af37114a",
     "burst": "019855c26606c969",

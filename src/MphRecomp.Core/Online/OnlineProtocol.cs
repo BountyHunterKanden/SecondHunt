@@ -207,6 +207,8 @@ namespace MphRecomp.Online
     [JsonDerivedType(typeof(GameMsg), "game")]
     [JsonDerivedType(typeof(GamesMsg), "games")]
     [JsonDerivedType(typeof(PartyMsg), "party")]
+    [JsonDerivedType(typeof(LicenseRankMsg), "license_rank")] // (0.13.6: only to a SetLicenseReq with Verdicts)
+    [JsonDerivedType(typeof(ResultVerdictMsg), "result_verdict")] // (0.13.6: only to a MatchResultReq with Sigs)
     // requests
     [JsonDerivedType(typeof(SetNameReq), "set_name")]
     [JsonDerivedType(typeof(SetLicenseReq), "set_license")]
@@ -278,6 +280,9 @@ namespace MphRecomp.Online
     [JsonDerivedType(typeof(CloudPutReq), "cloud_put")]
     [JsonDerivedType(typeof(CloudPutMsg), "cloud_put_result")]
     [JsonDerivedType(typeof(CloudDeleteReq), "cloud_delete")]
+    [JsonDerivedType(typeof(CloudWatchReq), "cloud_watch")] // (0.13.5: a put on one device reaches the others at once)
+    [JsonDerivedType(typeof(CloudWatchMsg), "cloud_watching")]
+    [JsonDerivedType(typeof(CloudChangedEvent), "ev_cloud_changed")]
     // server 0.13.0: the map list we host and map reports (docs/MAP_EDITOR.md 9.3 L1 + L2, Online/MapList.cs)
     [JsonDerivedType(typeof(MapUploadReq), "map_upload")]
     [JsonDerivedType(typeof(MapUploadMsg), "map_upload_ticket")]
@@ -319,6 +324,9 @@ namespace MphRecomp.Online
         // place and only map list requests are answered
         public bool MapBlocks { get; set; }
         public bool MapsOnly { get; set; }
+        // server 0.13.6 (docs/PROFILE_SYNC.md §19): this app signs match results and takes the hub's rank from the license
+        // upload's answer (LicenseRankMsg); the hub keeps an older app's own rank (WelcomeMsg.RankOwned false)
+        public bool RankSigned { get; set; }
     }
 
     public sealed class WelcomeMsg : OnlineMsg
@@ -389,6 +397,32 @@ namespace MphRecomp.Online
         // import, LAN and online alike, as vanilla). Each id is taken once
         public bool RankLedger { get; set; }
         public List<RankChange>? Rank { get; set; }
+        // server 0.13.6 (§19): answer with LicenseRankMsg (the hub's numbers after this upload and what it decided about each
+        // change), not OkMsg. Sent only to a 0.13.6+ hub
+        public bool Verdicts { get; set; }
+    }
+
+    // server 0.13.6 (docs/PROFILE_SYNC.md §19): the hub's online numbers for this player after a license upload (null = the
+    // hub keeps none: a profile kept off the Gaming Hub; the device keeps its own) and what it decided about each change the
+    // upload carried: Taken = in the numbers now, Refused = never will be (an unsigned match, a pair over its daily limit, an
+    // older app's change), Waiting = not decided yet (the match's signed result hasn't come, or an opponent has never logged in)
+    public sealed class LicenseRankMsg : OnlineMsg
+    {
+        public HubRankInfo? Rank { get; set; }
+        public List<string> Taken { get; set; } = new();
+        public List<string> Refused { get; set; } = new();
+        public List<string> Waiting { get; set; } = new();
+    }
+
+    public sealed class HubRankInfo
+    {
+        public int Points { get; set; }
+        public int Level { get; set; }
+        public int WifiWins { get; set; }
+        public int OnlineMatches { get; set; }
+        public long WifiSeconds { get; set; }
+        public int BestWin { get; set; }
+        public int BestKill { get; set; }
     }
 
     // one change to the online numbers made on a device (a match, a quit penalty, a save import or its undo): what it added
@@ -404,6 +438,12 @@ namespace MphRecomp.Online
         public long Seconds { get; set; }
         public int BestWin { get; set; }
         public int BestKill { get; set; }
+        // server 0.13.6 (§19): what made it (RankChange.Quit / MatchKind / Served; null = an app before 0.13.6, never taken)
+        // and, for a match, its signed result's key (null: the match had no full set of signatures, so it can't move the
+        // hub's rank). A served match: the hub counted it from its own match host already, so it is in the hub's numbers
+        public string? Kind { get; set; }
+        public string? Match { get; set; }
+        public const string Quit = "quit", MatchKind = "match", Served = "served";
     }
 
     // "who can find me": true = everyone (name search), false = friend code only

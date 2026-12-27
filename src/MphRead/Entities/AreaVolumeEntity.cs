@@ -278,12 +278,12 @@ namespace MphRead.Entities
                 if (player.IsAltForm && flags.TestFlag(TriggerFlags.PlayerAlt)
                     || !player.IsAltForm && flags.TestFlag(TriggerFlags.PlayerBiped))
                 {
-                    if (player.LoadFlags.TestFlag(LoadFlags.Spawned) && _volume.TestPoint(player.Position))
+                    if (player.LoadFlags.TestFlag(LoadFlags.Spawned) && _volume.TestPoint(player.TriggerPoint)) // recomp: PlayerTriggerPoint.cs
                     {
                         bool trigger = true;
                         if (_data.InsideMessage == Message.Gravity)
                         {
-                            trigger = PrioritizeGravity(player.Position, player.SlotIndex);
+                            trigger = PrioritizeGravity(player.TriggerPoint, player.SlotIndex);
                         }
                         if (trigger)
                         {

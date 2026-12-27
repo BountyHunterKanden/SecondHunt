@@ -338,7 +338,7 @@ namespace MphRead.Entities
             HudObject octolith = HudInfo.GetHudObject(HudElements.Octolith);
             _octolithInst = new HudObjectInstance(octolith.Width, octolith.Height);
             _octolithInst.SetCharacterData(octolith.CharacterData, _scene);
-            _octolithInst.SetPaletteData(octolith.PaletteData, _scene);
+            _octolithInst.SetPaletteData(CaptureTeams.HudPalettes(octolith.PaletteData), _scene); // recomp: + blue, pink
             _octolithInst.Enabled = true;
             HudObject primeHunter = HudInfo.GetHudObject(_hudObjects.PrimeHunter);
             _primeHunterInst = new HudObjectInstance(primeHunter.Width, primeHunter.Height);
@@ -348,7 +348,7 @@ namespace MphRead.Entities
             HudObject nodes = HudInfo.GetHudObject(GameState.Teams ? HudElements.NodesOG : HudElements.NodesRB);
             _nodesInst = new HudObjectInstance(nodes.Width, nodes.Height);
             _nodesInst.SetCharacterData(nodes.CharacterData, _scene);
-            _nodesInst.SetPaletteData(nodes.PaletteData, _scene);
+            _nodesInst.SetPaletteData(CaptureTeams.HudPalettes(nodes.PaletteData), _scene); // recomp: + blue, pink
             _nodesInst.Enabled = true;
             HudObject systemLoad = HudInfo.GetHudObject(HudElements.SystemLoad);
             _nodeProgressMeter = HudElements.NodeProgressBar;
@@ -609,7 +609,7 @@ namespace MphRead.Entities
                 if (!IsAltForm && !IsMorphing && !IsUnmorphing)
                 {
                     if (!Flags1.TestFlag(PlayerFlags1.WeaponMenuOpen) && !ShowScoreboard
-                        && GameState.MatchState == MatchState.InProgress)
+                        && GameState.MatchState == MatchState.InProgress && !_scene.HostHudStandInAlt) // recomp: (no helmet in alt form)
                     {
                         if (_drawIceLayer)
                         {
@@ -662,6 +662,10 @@ namespace MphRead.Entities
                     && GameState.MatchState == MatchState.InProgress)
                 {
                     UpdateDroneReticle(); // recomp: the Trooper's drone aims its blasters (PlayerScoutDrone.cs)
+                }
+                else if (HostHyperBallAmmo)
+                {
+                    _ammoBarMeter.BarInst.Enabled = true; // recomp: the UA the Hyper Ball uses (PlayerHyperBall.cs)
                 }
                 _damageIndicator.Active = true;
             }
@@ -748,7 +752,8 @@ namespace MphRead.Entities
         private void UpdateBoostBombs()
         {
             float targetOffsetY = 208;
-            if (IsAltForm || IsMorphing)
+            if (_scene.HostHudStandInAlt) _boostBombsYOffset = 160; // recomp: the menu HUD editor's ALT FORM view: in place at once
+            if (IsAltForm || IsMorphing || _scene.HostHudStandInAlt)
             {
                 targetOffsetY = 160;
             }
@@ -937,6 +942,7 @@ namespace MphRead.Entities
         public bool HostSniperReticle => _sniperReticle; // recomp: test hook (MatchNetLoop weapons=1)
         // recomp: the reticle's frame now (0 = open, 3 = drawn in after a shot), for a host's custom reticle layers (app HUD editor)
         public int HostReticleFrame => _targetCircleInst?.CurrentFrame ?? 0;
+        public int HostWeaponIconFrame => _weaponIconInst?.CurrentFrame ?? 0; // recomp: test hook (Tools -hudviewtest)
         private bool _hudZoom = false;
 
         private void HudOnFiredShot()
@@ -1325,9 +1331,10 @@ namespace MphRead.Entities
                 {
                     if (!GameState.DialogPause)
                     {
-                        if (IsAltForm || IsMorphing || IsUnmorphing)
+                        _scene.HostHudAltShown = _scene.HostHudStandInAlt; // recomp: the menu HUD editor's ALT FORM view
+                        if (IsAltForm || IsMorphing || IsUnmorphing || _scene.HostHudStandInAlt)
                         {
-                            _scene.HostHudTag("bombs"); // recomp: HUD editor element (HUD/HostHudElements.cs)
+                            _scene.HostHudTag("bomb"); // recomp: HUD editor element (HUD/HostHudElements.cs)
                             DrawBoostBombs();
                             if (HostScoutDrone && _targetCircleInst.Enabled) // recomp: the drone's reticle (PlayerScoutDrone.cs)
                             {
@@ -1337,8 +1344,12 @@ namespace MphRead.Entities
                             }
                             if (HostScoutDrone)
                             {
-                                _scene.HostHudTag("drone"); // recomp: HUD editor element (HUD/HostHudElements.cs)
-                                DrawDroneDials(); // recomp: the drone's attack waits (PlayerDroneHud.cs)
+                                DrawDroneDials(); // recomp: the drone's attack waits, two HUD editor elements (PlayerDroneHud.cs)
+                            }
+                            if (HostHyperBallAmmo)
+                            {
+                                _scene.HostHudTag("ammo"); // recomp: HUD editor element (HUD/HostHudElements.cs)
+                                DrawAmmoBar(); // recomp: the UA the Hyper Ball uses, whatever weapon is held
                             }
                         }
                         else if (!ScanVisor)
@@ -1879,7 +1890,8 @@ namespace MphRead.Entities
         private void DrawAmmoBar()
         {
             WeaponInfo info = HostAmmoInfo(); // recomp: was EquipInfo.Weapon (the menu HUD editor's stand-in, PlayerHostHudState.cs)
-            if (info.AmmoCost == 0 || !_ammoBarMeter.BarInst.Enabled || HostAmmoIsMissiles(info))
+            bool ball = HostHyperBallAmmo;
+            if (info.AmmoCost == 0 || !_ammoBarMeter.BarInst.Enabled || !ball && HostAmmoIsMissiles(info))
             {
                 return;
             }
@@ -1888,10 +1900,10 @@ namespace MphRead.Entities
             int amount = HostAmmoAmount(info); // recomp: was _ammo[info.AmmoType] (the stand-in's is full)
             DrawMeter(_hudObjects.AmmoBarPosX + _objShiftX, _hudObjects.AmmoBarPosY + _objShiftY, amount, amount,
                 _ammoBarPalette, _ammoBarMeter, drawText: false, drawTanks: false, Features.HudOpacity);
-            amount /= info.AmmoCost;
+            amount /= ball ? HostHyperBallShot() : info.AmmoCost; // recomp: the Hyper Ball's, in the shots shown on foot
             DrawText2D(_hudObjects.AmmoBarPosX + _ammoBarMeter.BarOffsetX + _objShiftX,
                 _hudObjects.AmmoBarPosY + _ammoBarMeter.BarOffsetY + _objShiftY,
-                _ammoBarMeter.Align, _ammoBarPalette, $"{amount:00}", alpha: Features.HudOpacity);
+                _ammoBarMeter.Align, _ammoBarPalette, TwoDigits(amount), alpha: Features.HudOpacity);
         }
 
         // recomp: the MISSILES part's meter (HostMissilesOwn): the ammo bar's look with the missiles' ammo, at its own spot
@@ -1906,7 +1918,7 @@ namespace MphRead.Entities
             (float x, float y) = HostMissilesSpot();
             DrawMeter(x, y, amount, amount, _ammoBarPalette, _ammoBarMeter, drawText: false, drawTanks: false, Features.HudOpacity);
             DrawText2D(x + _ammoBarMeter.BarOffsetX, y + _ammoBarMeter.BarOffsetY, _ammoBarMeter.Align, _ammoBarPalette,
-                $"{amount / info.AmmoCost:00}", alpha: Features.HudOpacity);
+                TwoDigits(amount / info.AmmoCost), alpha: Features.HudOpacity);
         }
 
         // the MISSILES meter's spot (DS pixels, the meter's own spot as DrawMeter takes it): beside the ammo bar, on its
@@ -1929,7 +1941,7 @@ namespace MphRead.Entities
                 float posX = 244;
                 for (int i = 3; i > 0; i--)
                 {
-                    _bombInst.SetIndex(_bombAmmo < i ? 1 : 0, _scene);
+                    _bombInst.SetIndex(HostBombsLeft < i ? 1 : 0, _scene); // recomp: no flash as Sylux lays one (_bombAmmo)
                     _bombInst.PositionX = (posX - _bombInst.Width / 2) / 256f;
                     _bombInst.PositionY = posY / 192f;
                     DrawHudKeepShape(_bombInst);
@@ -1938,6 +1950,7 @@ namespace MphRead.Entities
                 string message = Strings.GetHudMessage(1); // bombs
                 DrawText2D(230, posY + 18, Align.Center, palette: 0, message);
             }
+            _scene.HostHudTag("boost"); // recomp: its own HUD editor element (owner 2026-12-26)
             if (_abilities.TestFlag(AbilityFlags.Boost))
             {
                 if (_altAttackCooldown == 0)
@@ -1991,7 +2004,7 @@ namespace MphRead.Entities
             if (drawText)
             {
                 int amount = GameState.Multiplayer ? curAmount : barAmount;
-                DrawText2D(x + meter.BarOffsetX, y + meter.BarOffsetY, meter.Align, _healthbarPalette, $"{amount:00}", alpha: alpha);
+                DrawText2D(x + meter.BarOffsetX, y + meter.BarOffsetY, meter.Align, _healthbarPalette, TwoDigits(amount), alpha: alpha);
                 if (meter.MessageId > 0)
                 {
                     string message = Strings.GetHudMessage(meter.MessageId);
@@ -2178,13 +2191,13 @@ namespace MphRead.Entities
             {
                 if (flag.Carrier != this)
                 {
-                    ColorRgb color = Metadata.TeamColors[flag.Data.TeamId];
+                    ColorRgb color = Metadata.TeamColors[flag.HostTeam];
                     if (flag.Carrier != null && (_scene.FrameCount & (4 * 2)) != 0) // todo: FPS stuff
                     {
                         color = flag.Carrier.TeamIndex == TeamIndex ? goodColor : new ColorRgb(31, 0, 0);
                     }
                     AddLocatorInfo(flag.Position, _octolithLocator, color);
-                    if (OctolithFlag != null && flag.Data.TeamId == TeamIndex)
+                    if (OctolithFlag != null && flag.HostTeam == TeamIndex)
                     {
                         AddLocatorInfo(flag.BasePosition, _nodeLocator, goodColor);
                     }
@@ -2457,9 +2470,9 @@ namespace MphRead.Entities
             {
                 if (GameState.Teams)
                 {
-                    return $"{GameState.TeamPoints[Players[slot].TeamIndex]} / {GameState.PointGoal}";
+                    return ScoreText(slot, GameState.TeamPoints[Players[slot].TeamIndex], GameState.PointGoal, time: false);
                 }
-                return $"{GameState.Points[slot]} / {GameState.PointGoal}";
+                return ScoreText(slot, GameState.Points[slot], GameState.PointGoal, time: false);
             }
             if (mode == GameMode.Survival || mode == GameMode.SurvivalTeams)
             {
@@ -2468,11 +2481,31 @@ namespace MphRead.Entities
             }
             if (mode == GameMode.Defender || mode == GameMode.DefenderTeams || mode == GameMode.PrimeHunter)
             {
-                return $"{FormatTime(TimeSpan.FromSeconds(GameState.Time[slot]))}/" +
-                    $"{FormatTime(TimeSpan.FromSeconds(GameState.TimeGoal))}";
+                return ScoreText(slot, (int)TimeSpan.FromSeconds(GameState.Time[slot]).TotalSeconds,
+                    (int)TimeSpan.FromSeconds(GameState.TimeGoal).TotalSeconds, time: true);
             }
             return " ";
         }
+
+        // recomp: the HUD asks for these texts several times a picture, so each is kept until its numbers change (a new string
+        // every time was garbage piling up through the match). Per thread: replays are also prepared on workers
+        [ThreadStatic] private static (int A, int B, bool Time, string? Text)[]? t_scoreTexts;
+
+        private string ScoreText(int slot, int a, int b, bool time)
+        {
+            var kept = t_scoreTexts ??= new (int, int, bool, string?)[SlotCapacity];
+            ref (int A, int B, bool Time, string? Text) k = ref kept[slot];
+            if (k.Text == null || k.A != a || k.B != b || k.Time != time)
+            {
+                k = (a, b, time, time ? $"{FormatTime(TimeSpan.FromSeconds(a))}/{FormatTime(TimeSpan.FromSeconds(b))}" : $"{a} / {b}");
+            }
+            return k.Text!;
+        }
+
+        private static readonly string?[] s_twoDigits = new string?[1000];
+
+        private static string TwoDigits(int n)
+            => (uint)n < (uint)s_twoDigits.Length ? s_twoDigits[n] ??= n.ToString("00") : n.ToString("00");
 
         // recomp (Tools -replayhudseats): each mode score as drawn (the drawing player's slot, the label's message id, the text)
         public static Action<int, int, string>? HostModeScoreNote;
@@ -2501,7 +2534,7 @@ namespace MphRead.Entities
             DrawModeScore(213, FormatModeScore(SlotIndex)); // lives left
         }
 
-        private void DrawOctolithInst(int frame)
+        private void DrawOctolithInst(int frame, int palette = 0)
         {
             bool drawIcon = false;
             if (OctolithFlag != null)
@@ -2531,6 +2564,7 @@ namespace MphRead.Entities
                 _octolithInst.PositionX = (_hudObjects.OctolithPosX + _objShiftX) / 256f;
                 _octolithInst.PositionY = (_hudObjects.OctolithPosY + _objShiftY) / 192f;
                 _octolithInst.SetIndex(frame, _scene);
+                _octolithInst.SetPalette(palette, _scene);
                 _scene.DrawHudObject(_octolithInst);
             }
         }
@@ -2546,7 +2580,8 @@ namespace MphRead.Entities
         {
             DrawModeScore(216, FormatModeScore(SlotIndex)); // octoliths
             _scene.HostHudTag("octolith"); // recomp: HUD editor element (HUD/HostHudElements.cs)
-            DrawOctolithInst(frame: TeamIndex == 0 ? 4 : 3);
+            int enemy = CaptureTeams.Other(TeamIndex); // recomp: any two colours (was orange's 4, green's 3)
+            DrawOctolithInst(CaptureTeams.HudFrame(enemy), CaptureTeams.HudPalette(enemy));
         }
 
         private void DrawHudDefender()
@@ -2581,7 +2616,8 @@ namespace MphRead.Entities
             {
                 _nodesInst.PositionX = (_hudObjects.NodeBonusPosX + _objShiftX) / 256f;
                 _nodesInst.PositionY = (_hudObjects.NodeBonusPosY + _objShiftY) / 192f;
-                _nodesInst.SetIndex(GameState.Teams && TeamIndex == 0 ? 2 : 4, _scene);
+                _nodesInst.SetIndex(GameState.Teams ? CaptureTeams.NodeFrame(TeamIndex) : 4, _scene); // recomp: 4 teams
+                _nodesInst.SetPalette(GameState.Teams ? CaptureTeams.HudPalette(TeamIndex) : 0, _scene);
                 _scene.DrawHudObject(_nodesInst);
                 string text = $"x {(_mainNodeBonus ? _teamNodeCounts[TeamIndex] : 2)}"; // (recomp: 2 = the stand-in's)
                 DrawText2D(_hudObjects.NodeBonusPosX + 12 + _objShiftX, _hudObjects.NodeBonusPosY + 2 + _objShiftY,
@@ -2594,7 +2630,8 @@ namespace MphRead.Entities
             {
                 _nodesInst.PositionX = (_hudObjects.EnemyBonusPosX + _objShiftX) / 256f;
                 _nodesInst.PositionY = (_hudObjects.EnemyBonusPosY + _objShiftY) / 192f;
-                _nodesInst.SetIndex(GameState.Teams && _nodeBonusOpponent == 1 ? 4 : 2, _scene);
+                _nodesInst.SetIndex(GameState.Teams ? CaptureTeams.NodeFrame(_nodeBonusOpponent) : 2, _scene); // recomp: 4 teams
+                _nodesInst.SetPalette(GameState.Teams ? CaptureTeams.HudPalette(_nodeBonusOpponent) : 0, _scene);
                 _scene.DrawHudObject(_nodesInst);
                 string text = $"x {_teamNodeCounts[_nodeBonusOpponent]}";
                 DrawText2D(_hudObjects.EnemyBonusPosX + 12 + _objShiftX, _hudObjects.EnemyBonusPosY + 2 + _objShiftY,
@@ -2629,13 +2666,14 @@ namespace MphRead.Entities
             foreach (NodeDefenseEntity defense in _scene.GetNodeDefenseEntities())
             {
                 int frame;
+                int shown = defense.Blinking ? defense.OccupyingTeam : defense.CurrentTeam; // recomp: 4 teams
                 if (defense.CurrentTeam == NodeDefenseEntity.NoTeam)
                 {
                     if (defense.Blinking)
                     {
                         if (GameState.Teams)
                         {
-                            frame = defense.OccupyingTeam == 0 ? 2 : 4;
+                            frame = CaptureTeams.NodeFrame(shown);
                         }
                         else
                         {
@@ -2649,14 +2687,7 @@ namespace MphRead.Entities
                 }
                 else if (GameState.Teams)
                 {
-                    if (defense.Blinking)
-                    {
-                        frame = defense.OccupyingTeam == 0 ? 2 : 4;
-                    }
-                    else
-                    {
-                        frame = defense.CurrentTeam == 0 ? 2 : 4;
-                    }
+                    frame = CaptureTeams.NodeFrame(shown);
                 }
                 else
                 {
@@ -2683,8 +2714,11 @@ namespace MphRead.Entities
                 _nodesInst.PositionX = (_hudObjects.NodeIconPosX + startX - posX + _objShiftX) / 256f;
                 _nodesInst.PositionY = (_hudObjects.NodeIconPosY - 8 + _objShiftY) / 192f;
                 _nodesInst.SetIndex(frame, _scene);
+                _nodesInst.SetPalette(GameState.Teams ? CaptureTeams.HudPalette(shown) : 0, _scene);
                 _scene.DrawHudObject(_nodesInst);
-                HostNoteNode(frame, defense.CurrentTeam == TeamIndex); // recomp: HUD editor styles (PlayerHostHudState.cs)
+                // recomp: HUD editor styles (PlayerHostHudState.cs); with teams the frame is a colour, not whose it is
+                int whose = frame == 0 ? 0 : (GameState.Teams ? shown == TeamIndex : frame == 4) ? 2 : 1;
+                HostNoteNode(whose, defense.CurrentTeam == TeamIndex, shown);
                 posX += 16;
             }
             string text = Strings.GetHudMessage(8); // NODES
@@ -3273,11 +3307,15 @@ namespace MphRead.Entities
             QueueHudMessage(x, y, Align.Center, maxWidth, 8, new ColorRgba(0x3FEF), 1, duration, category, text, dialogHide);
         }
 
+        [ThreadStatic] private static char[]? _wrapBuffer;
+
         public void QueueHudMessage(float x, float y, Align align, int maxWidth, float fontSize,
             ColorRgba color, float alpha, float duration, byte category, string text, bool dialogHide = false)
         {
             Debug.Assert(text.Length < 256);
-            char[] buffer = new char[512];
+            // recomp: kept (a message that stays up is queued again every step: 1 KB of garbage each time), cleared per use
+            char[] buffer = _wrapBuffer ??= new char[512];
+            Array.Clear(buffer);
             int lineCount = WrapText(text, maxWidth, buffer);
             float minDuration = Single.MaxValue;
             HudMessage? message = null;
@@ -3462,6 +3500,10 @@ namespace MphRead.Entities
         // recomp: the menu HUD editor's stand-in message (MESSAGES part, owner 2026-11-29 "make it editable in the editor"):
         // a kill line at the game's kill-message spot while no message shows
         public const float HostMessageY = 70;
+        public const float HostMessageHeight = 8;
+        // the drawn line's box runs to the end of its last tile, 6 past a closing "!", so its centre is 3 right of x 128; a
+        // place saved in the editor is that centre's, so the MESSAGES part's home keeps it
+        public const float HostMessageCentreX = 131;
 
         // recomp: the span (DS pixels, x 128 +- 70) a COMPACT / MINIMAL MESSAGES box is placed from, fixed rather than the
         // union of the messages drawn so far, which moved it as new spots showed (owner 2026-11-29 "Yes, pin it"): all of

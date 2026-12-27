@@ -15,10 +15,23 @@ namespace MphRead.Text
 
         public static void ClearCache()
         {
-            _cache.Clear();
+            lock (_cacheLock) _cache.Clear();
         }
 
+        // (second hunt 2026-12-14: one reader at a time. Two threads reading the same table for the first time both got
+        // to dict.Add, and the second threw "duplicate key ScanLog.bin": CLOUD SAVE's read of a campaign file off the
+        // menus' thread lost that race on the Odin and the file was called unreadable.)
+        private static readonly object _cacheLock = new();
+
         public static IReadOnlyList<StringTableEntry> ReadStringTable(string name)
+        {
+            lock (_cacheLock)
+            {
+                return ReadStringTableLocked(name);
+            }
+        }
+
+        private static IReadOnlyList<StringTableEntry> ReadStringTableLocked(string name)
         {
             if (_cache.TryGetValue(Scene.Language, out Dictionary<string, IReadOnlyList<StringTableEntry>>? dict))
             {
@@ -117,12 +130,16 @@ namespace MphRead.Text
 
         public static StringTableEntry? GetEntry(char type, uint id, string table)
         {
-            string fullId = $"{type}{id:000}";
+            // recomp: compared without making the id's string (a HUD message asks every step it is up)
+            Span<char> fullId = stackalloc char[12];
+            fullId[0] = type;
+            id.TryFormat(fullId[1..], out int digits, "000", System.Globalization.CultureInfo.InvariantCulture);
+            fullId = fullId[..(1 + digits)];
             IReadOnlyList<StringTableEntry> list = ReadStringTable(table);
             for (int i = 0; i < list.Count; i++)
             {
                 StringTableEntry entry = list[i];
-                if (entry.Id == fullId)
+                if (fullId.SequenceEqual(entry.Id))
                 {
                     return entry;
                 }

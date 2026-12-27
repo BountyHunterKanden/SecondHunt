@@ -405,7 +405,7 @@ namespace MphRecomp.Frontend
             Plate(StripX, StripY, StripW, StripH, 90, tag, greyed: false);
             DrawEmblem(row, GX(StripX + 14), GY(StripY + 14), GL(104), true, tag);
             // the picked disc's own banner (ImportBanners: a GameCube disc's) in place of "your disc", 2.4 times its size
-            string? banner = ImportBanners.For(ImportRoot, _gameSource);
+            string? banner = ImportBanners.For(ImportRoot, _gameSource, _importGame, Import);
             bool shown = banner != null && DrawPng(banner, GX(StripX + 136), GY(StripY + 6), GX(StripX + 136 + 96 * 2.4f), GY(StripY + 6 + 32 * 2.4f), tag);
             // (Prime 4: its game file or a RomFS folder)
             bool folder = Import.FolderOnly(_importGame) || _gameSource?.Folder == true;
@@ -516,7 +516,7 @@ namespace MphRecomp.Frontend
         private static string KindPicture(ImportItemInfo item) => ImportGames.IsSuit(item) ? ImportCardPictures.Suit
             : ImportGames.IsBall(item) ? ImportCardPictures.Ball
             : item.Kind == "arenas" ? ImportCardPictures.Radar
-            : item.Kind is "music" or ImportGames.SongsTileKind ? ImportCardPictures.Music
+            : item.Kind is "music" or "tracks" or ImportGames.SongsTileKind ? ImportCardPictures.Music
             : ImportCardPictures.Creature;
 
         // a dark box in the setup boxes' outline (mockup pixels; alpha out of 255)

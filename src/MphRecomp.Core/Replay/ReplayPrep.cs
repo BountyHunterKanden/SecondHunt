@@ -283,8 +283,22 @@ namespace MphRecomp.Replay
             if (old.ObjectCount != kbase.ObjectCount || old.LeafCount != kbase.LeafCount || old.Signature != kbase.Signature) return -1;
             int want = old.LastWholeStep;
             if (want <= 0) return -1;
-            // (a live feed: the steps up to it first -- a rejoined stream's catch-up comes in seconds)
-            while (more != null && file.Steps.Count < want && more()) { }
+            // (a live feed: the steps up to it first -- a rejoined stream's catch-up comes in seconds -- but only while they
+            // still fit a keyframe here: a match that only shares its start with an older one (bot matches from the same
+            // start share the key) parts from it early, and waiting for the older one's last keyframe held this match's
+            // own keyframes back to its end, Odin 12-11)
+            ulong h = HashSeed;
+            int i = 0;
+            while (more != null && file.Steps.Count < want)
+            {
+                bool parted = false;
+                for (; i < file.Steps.Count && !parted; i++)
+                {
+                    h = HashStep(h, file.Steps[i].Checksum);
+                    parted = (i + 1) % Every == 0 && !old.Has(i + 1, h);
+                }
+                if (parted || !more()) break;
+            }
             return old.LastWhole(PrefixHashes(file));
         }
 
@@ -402,27 +416,64 @@ namespace MphRecomp.Replay
     //                 u16 length (0xFFFF = none) + that many bytes. A flush writes its new events before its new steps, so
     //                 the prepare has a step's events before it plays it.
     //   <key>.end     the match is over (the steps are all there)
+    //   <key>.alive   held by the recording app while the match is on (a paused match writes no steps)
     // Only between two processes of this build, so the step layout is its own (a missed field makes the prepare's check
     // fail, which only leaves the seeks to checkpoints). A network match's host feeds its events too (2026-11-15: before
     // that an online replay opened just after its match seeked slowly until the after-match prepare was done).
     public sealed class ReplayFeed : IDisposable
     {
-        public const int StepBytes = 37;
+        // a step's bytes: its input as a replay file of this build writes it (ReplayFile.WriteInput at FormatVersion) + its
+        // checksum. (12-20: this was its own copy of the layout, fixed at 37 bytes, and missed the
+        // third-person true aim (format 96, CampaignInput.TrueAim): a live prepare of a match played in third person
+        // stopped "differs" at the first shot after step KeySteps (Odin vc 1059, spirit1dm1, step 2823). One layout now,
+        // so a new input field can't be left out of the feed again.)
+        public static readonly int StepBytes = MeasureStep();
+
+        static int MeasureStep()
+        {
+            var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true)) WriteStep(w, default);
+            return (int)ms.Length;
+        }
         internal const byte StepTag = 0, EventTag = 1;
         internal const int EventHead = 1 + 4 + 1 + 1 + 2;
-        // the prepare gives up on a feed that hasn't grown for this long (the recording app was closed)
+        // a feed that hasn't grown for this long: the prepare looks whether its match is still on (AlivePath), and gives up
+        // only when it isn't (the recording app was closed). The time alone decided until 12-26: a match paused for over
+        // 30 s lost its prepare, and its replay opened with the rest unprepared (Odin vc 1180, a 34 s pause)
         public const int StallMs = 30000;
 
         public static string Dir(string dataDir) => Path.Combine(ReplayPrep.Dir(dataDir), "live");
 
         static string StepsPath(string replayPath) => Path.ChangeExtension(replayPath, ".steps");
         static string EndPath(string replayPath) => Path.ChangeExtension(replayPath, ".end");
+        // held open, unshared, by the recording app from the feed's begin to its end, pauses included; the system lets go of
+        // it when that app closes or crashes
+        static string AlivePath(string replayPath) => Path.ChangeExtension(replayPath, ".alive");
+
+        // whether the feed's match is still on in its app (false too where file locks don't work: StallMs alone, as before)
+        static bool Recording(string replayPath)
+        {
+            try
+            {
+                using (new FileStream(AlivePath(replayPath), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                return false;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
 
         public static bool IsLive(string replayPath) => File.Exists(StepsPath(replayPath));
 
         readonly ReplayFile _file;
         readonly string _dataDir;
         FileStream? _steps;
+        FileStream? _alive;
         int _written;
         int _eventsWritten;
         bool _ended;
@@ -439,7 +490,7 @@ namespace MphRecomp.Replay
         }
 
         // the feed's files being written on a worker (Step), and the sidecar they're for
-        System.Threading.Tasks.Task<(string Path, FileStream Steps)>? _begin;
+        System.Threading.Tasks.Task<(string Path, FileStream Steps, FileStream Alive)>? _begin;
         string? _beginSidecar;
 
         // after each recorded step: true once, when the feed has begun (its files are written: start the prepare)
@@ -454,8 +505,9 @@ namespace MphRecomp.Replay
                     if (!_begin.IsCompleted) return false;
                     var begun = _begin;
                     _begin = null;
-                    (string path, FileStream steps) = begun.GetAwaiter().GetResult(); // (a failure throws to the caller: no live keyframes)
+                    (string path, FileStream steps, FileStream alive) = begun.GetAwaiter().GetResult(); // (a failure throws to the caller: no live keyframes)
                     _steps = steps;
+                    _alive = alive;
                     ReplayPath = path;
                     Sidecar = _beginSidecar;
                     if (n - _written >= ReplayPrep.Every) Flush(); // the steps recorded while the files were written
@@ -470,15 +522,19 @@ namespace MphRecomp.Replay
                 _eventsWritten = _file.NetEvents.Count;
                 _beginSidecar = ReplayPrep.SidecarPath(_dataDir, _file);
                 string beginKey = ReplayPrep.Key(_file);
-                _begin = System.Threading.Tasks.Task.Run(() => Begin(head, beginKey));
+                _begin = BeginOnWorker(head, beginKey);
                 return false;
             }
             if (n - _written >= ReplayPrep.Every) Flush();
             return false;
         }
 
+        // (apart from Step: the lambda's captures were garbage every step)
+        System.Threading.Tasks.Task<(string Path, FileStream Steps, FileStream Alive)> BeginOnWorker(MemoryStream head, string key) =>
+            System.Threading.Tasks.Task.Run(() => Begin(head, key));
+
         // a worker: the feed's files (the replay so far, its steps file opened for the steps to come)
-        (string Path, FileStream Steps) Begin(MemoryStream head, string key)
+        (string Path, FileStream Steps, FileStream Alive) Begin(MemoryStream head, string key)
         {
             {
                 string dir = Dir(_dataDir);
@@ -493,9 +549,10 @@ namespace MphRecomp.Replay
                 string temp = path + ".part";
                 using (FileStream t = File.Create(temp)) head.WriteTo(t);
                 File.Delete(EndPath(path));
+                var alive = new FileStream(AlivePath(path), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
                 var steps = new FileStream(StepsPath(path), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
                 File.Move(temp, path, overwrite: true);
-                return (path, steps);
+                return (path, steps, alive);
             }
         }
 
@@ -556,6 +613,7 @@ namespace MphRecomp.Replay
                     {
                         t.Result.Steps.Dispose();
                         File.WriteAllText(EndPath(t.Result.Path), written.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        LetGo(t.Result.Alive);
                     }
                     catch (Exception)
                     {
@@ -574,6 +632,14 @@ namespace MphRecomp.Replay
                 // (the prepare stops when the feed stalls)
             }
             _steps = null;
+            if (_alive != null) LetGo(_alive); // (after the end mark)
+            _alive = null;
+        }
+
+        static void LetGo(FileStream alive)
+        {
+            alive.Dispose();
+            try { File.Delete(alive.Name); } catch (Exception) { } // (left: Prune's, after a day)
         }
 
         public void Dispose() => End();
@@ -581,21 +647,7 @@ namespace MphRecomp.Replay
         // (the live stream's records, ReplayLive.cs: the same layout, between two devices of this build)
         internal static void WriteStep(BinaryWriter w, in ReplayStep step)
         {
-            CampaignInput i = step.Input;
-            w.Write(i.Move.X);
-            w.Write(i.Move.Y);
-            w.Write(i.AimDelta.X);
-            w.Write(i.AimDelta.Y);
-            w.Write((int)i.Buttons);
-            w.Write((sbyte)i.SelectWeapon);
-            w.Write(i.WeaponWheel.X);
-            w.Write(i.WeaponWheel.Y);
-            w.Write(i.DialogButton is MphRead.Entities.HostDialogButton b ? (sbyte)b : (sbyte)-1);
-            w.Write(i.TouchDown);
-            w.Write(i.TouchDx);
-            w.Write(i.TouchDy);
-            w.Write(i.MovePush);
-            w.Write(i.MoveDir);
+            ReplayFile.WriteInput(w, step.Input, ReplayFile.FormatVersion);
             w.Write(step.Checksum);
         }
 
@@ -609,25 +661,8 @@ namespace MphRecomp.Replay
             if (e.Input != null) w.Write(e.Input);
         }
 
-        internal static ReplayStep ReadStep(BinaryReader r)
-        {
-            var i = new CampaignInput
-            {
-                Move = new System.Numerics.Vector2(r.ReadSingle(), r.ReadSingle()),
-                AimDelta = new System.Numerics.Vector2(r.ReadSingle(), r.ReadSingle()),
-                Buttons = (CampaignButtons)r.ReadInt32(),
-                SelectWeapon = (MphRead.BeamType)r.ReadSByte(),
-                WeaponWheel = new System.Numerics.Vector2(r.ReadSingle(), r.ReadSingle())
-            };
-            sbyte dialog = r.ReadSByte();
-            i.DialogButton = dialog < 0 ? null : (MphRead.Entities.HostDialogButton)dialog;
-            i.TouchDown = r.ReadBoolean();
-            i.TouchDx = r.ReadSByte();
-            i.TouchDy = r.ReadSByte();
-            i.MovePush = r.ReadByte();
-            i.MoveDir = r.ReadByte();
-            return new ReplayStep { Input = i, Checksum = r.ReadUInt32() };
-        }
+        internal static ReplayStep ReadStep(BinaryReader r) =>
+            new ReplayStep { Input = ReplayFile.ReadInput(r, ReplayFile.FormatVersion), Checksum = r.ReadUInt32() };
 
         // (the prepare's process): `file` = the feed's replay file as loaded; More (ReplayPrep.Run's `more`) adds the steps
         // written since, waiting for them; false = the match is over and every step has been read (or the feed stalled /
@@ -666,7 +701,13 @@ namespace MphRecomp.Replay
                         _idle.Restart();
                         return true;
                     }
-                    if (ended || _idle.ElapsedMilliseconds > StallMs || _cancel?.Invoke() == true)
+                    bool gone = false;
+                    if (!ended && _idle.ElapsedMilliseconds > StallMs)
+                    {
+                        if (Recording(_replayPath)) _idle.Restart(); // (paused, or in the background: it goes on)
+                        else if (!File.Exists(EndPath(_replayPath))) gone = true; // (else just ended: its last steps, next look)
+                    }
+                    if (ended || gone || _cancel?.Invoke() == true)
                     {
                         Close(drain: false);
                         return false;
@@ -722,7 +763,7 @@ namespace MphRecomp.Replay
                 if (_closed) return;
                 _closed = true;
                 _r.Dispose();
-                foreach (string f in new[] { _replayPath, StepsPath(_replayPath), EndPath(_replayPath) })
+                foreach (string f in new[] { _replayPath, StepsPath(_replayPath), EndPath(_replayPath), AlivePath(_replayPath) })
                 {
                     try { File.Delete(f); } catch (Exception) { }
                 }
@@ -857,6 +898,21 @@ namespace MphRecomp.Replay
             _fs.Flush();
         }
 
+        // whether a sidecar was written by this build (its header only; another build's is never read again)
+        public static bool OfThisBuild(string path)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var r = new BinaryReader(fs, Encoding.UTF8);
+                return r.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic) && r.ReadInt32() == Version && r.ReadString() == ReplayPrep.BuildId;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
+            {
+                return false;
+            }
+        }
+
         // null: no sidecar, another build's or version's, or unreadable
         public static KeyframeSidecar? Open(string path)
         {
@@ -951,6 +1007,9 @@ namespace MphRecomp.Replay
         }
 
         // the latest whole record that fits (-1: none)
+        // whether a keyframe is kept here for `step` after the steps whose prefix hash is `prefix`
+        public bool Has(int step, ulong prefix) => _records.ContainsKey((step, prefix));
+
         public int LastWhole(ulong[] prefixes)
         {
             for (int at = Math.Min(_lastWhole, (prefixes.Length - 1) * ReplayPrep.Every); at > 0; at -= ReplayPrep.Every)

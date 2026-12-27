@@ -38,7 +38,7 @@ namespace MphRecomp.Arenas
                 return;
             }
             MusyX.WriteWav(file, x.Loop, x.Rate);
-            notes.Add($"spider ball sound: loop (sfx {m}, {x.Loop.Length / (float)x.Rate:0.00} s)");
+            notes.Add($"spider ball sound: loop (sfx {EchoesUsaSfx.Number(LoopId, m)}, {x.Loop.Length / (float)x.Rate:0.00} s)");
         }
 
         // Echoes' look (docs/SPIDER_BALL.md S1): the magnet beads (PART 22b005a1 SpiderBallMagnetEffect) and the arcs

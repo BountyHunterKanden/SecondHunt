@@ -765,7 +765,7 @@ internal sealed class GameMusicPlayer : MusicPlayer.IHost
 // Streams (PlayFreeStream/QueueStream: the title music and the voices, SDAT STRMs) play as voices on this same mixer,
 // see the streams section. Not implemented yet: environment SFX (PlayEnvironmentSfx, the ambient loops such as
 // electricity and bubbles) are still the silent base no-op.
-internal sealed class GameSfxPlayer : SfxInstanceBase
+internal sealed partial class GameSfxPlayer : SfxInstanceBase
 {
     // Android only grants a FAST/low-latency AudioTrack at the device's own native output rate (PROPERTY_OUTPUT_
     // SAMPLE_RATE, typically 48000): at any other rate AudioFlinger resamples and silently falls back to the normal
@@ -809,6 +809,22 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     public System.Func<Vector3>? ListenerUp;
     public System.Func<Vector3>? ListenerFacing;
 
+    // split screen: of the other players here, the nearest to a spot: their eye, up and facing; or null (the default: one pair of ears)
+    public System.Func<Vector3, (Vector3 Eye, Vector3 Up, Vector3 Facing)?>? SecondEar;
+
+    // from the ear a spot is heard by (split screen: the nearer player's) to the spot, and that ear's right
+    public Vector3 EarOffset(Vector3 at, out Vector3 right)
+    {
+        Vector3 to = at - GetListenerPosition();
+        if (SecondEar?.Invoke(at) is { } ear && (at - ear.Eye).LengthSquared < to.LengthSquared)
+        {
+            right = Vector3.Cross(ear.Facing, ear.Up).Normalized();
+            return at - ear.Eye;
+        }
+        right = Vector3.Cross(GetListenerFacing(), GetListenerUp()).Normalized();
+        return to;
+    }
+
     public override Vector3 GetListenerPosition() => ListenerPosition?.Invoke() ?? base.GetListenerPosition();
     public override Vector3 GetListenerUp() => ListenerUp?.Invoke() ?? base.GetListenerUp();
     public override Vector3 GetListenerFacing() => ListenerFacing?.Invoke() ?? base.GetListenerFacing();
@@ -840,6 +856,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         public SoundSource? HostSource;
         public float HostVolume;
         public bool SeatMuted;
+        public bool Menu; // Instance.Menu: heard while the game's sounds are held (SetPaused keepOutput)
         public bool Alive => !Stopped && !Finished && !Releasing;
     }
 
@@ -878,6 +895,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         // TELEPATHIC_MESSAGE, ARM9 0x206eda8). SfxScriptEntry.Delay is raw / 30 s, so script time runs at ScriptRate / 30.
         public float ScriptRate = 30;
         public bool Ui; // PlayUi: a front-end / menu sound, never a seat cue (FreeCamEar)
+        public bool Menu; // ... of a menu, not a mod's: it plays on while the game under the menu is paused (UpdateHeld)
         public readonly List<Layer> Layers = new();
 
         public bool AnyVoicePlaying => Layers.Exists(l => l.Voice.Alive);
@@ -897,7 +915,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     // (PlayUi) are not seat cues, and the announcer's voices (streams, QueueStream) stay: the owner keeps them all.
     static bool FreeCamEar => MphRead.Entities.PlayerEntity.HostNoViewer;
     static bool IsSeatCue(SoundSource? source) => source == null || source.Self;
-    bool _uiRequest; // inside PlayUi
+    bool _uiRequest, _menuRequest; // inside PlayUi
     bool SeatCueMuted(Instance inst) => FreeCamEar && !inst.Ui && IsSeatCue(inst.Source);
     int _nextHandle = 1;
     readonly HashSet<int> _logged = new(); // one MPHAudio line per distinct sample id, first time it plays
@@ -925,6 +943,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         _mixTrack = output.CreateTrack(_mixRate, 2, PcmFormat.Int16, burst * 2, PcmUsage.Effects, lowLatency: true);
         _mixTrack.Play();
         Log.Info("MPHAudio", $"sfx mixer: rate {_mixRate} Hz, burst {burst} frames, {_mixTrack.Describe()}");
+        JoinLive(); // (GameAudio.Ahead.cs)
         _mixThread = new System.Threading.Thread(MixerLoop) { IsBackground = true, Name = "mph-sfx-mixer" };
         _mixThread.Start();
     }
@@ -945,13 +964,17 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             while (!_mixStop)
             {
                 ThreadAllocProbe.Tick("mph-sfx-mixer"); // dev probe (Diagnostics/ThreadAllocProbe.cs)
+                StepAhead(_mixTrack!);
                 System.Array.Clear(mixL);
                 System.Array.Clear(mixR);
                 // (a replay's video export mixes the voices itself, on its own clock: MixExport; the speakers get silence)
-                if (!_mixHold && !_exportMix)
+                // held under the pause menu (SetPaused keepOutput): only the menu's own sounds
+                if ((!_mixHold || _mixMenu) && !_exportMix)
                 lock (_lock)
                 {
-                    if (!_exportMix) MixVoices(mixL, mixR, _mixChunkFrames, releaseMul);
+                    bool held = _mixHold;
+                    if (!_exportMix && (!held || _mixMenu)) StepUiScripts(_mixChunkFrames, menuOnly: held); // (GameAudio.UiScripts.cs)
+                    if (!_exportMix && (!held || _mixMenu)) MixVoices(mixL, mixR, _mixChunkFrames, releaseMul, menuOnly: held);
                 }
                 // the ship screens' post-mix echo (no-op elsewhere)
                 if (!_mixHold && !_exportMix) echo.Process(mixL, mixR, _mixChunkFrames);
@@ -991,11 +1014,13 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
 
     // under _lock: every live voice's next `frames` samples added into mixL / mixR (PCM16 scale), voices that end removed
     // (the mixer thread, a chunk at a time; a video export, a picture at a time)
-    void MixVoices(float[] mixL, float[] mixR, int frames, float releaseMul)
+    // menuOnly: the game's voices wait where they are
+    void MixVoices(float[] mixL, float[] mixR, int frames, float releaseMul, bool menuOnly = false)
     {
         for (int vi = _voices.Count - 1; vi >= 0; vi--)
         {
             Voice v = _voices[vi];
+            if (menuOnly && !v.Menu) continue;
             if (v.Stopped || v.Pcm.Length == 0)
             {
                 _voices.RemoveAt(vi);
@@ -1006,13 +1031,19 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             bool done = false;
             float master = v.Stream ? _streamMaster * _streamDuck : _sfxMaster;
             float volL = v.VolL * master, volR = v.VolR * master;
+            // (the voice's state in locals for the chunk: this loop runs for every voice on every output sample)
+            short[] pcm = v.Pcm;
+            double pos = v.Pos, step = v.Step;
+            bool loop = v.Loop, releasing = v.Releasing;
+            int loopStart = v.LoopStart;
+            float env = v.Env, fade = v.Fade, fadeStep = v.FadeStep;
             for (int i = 0; i < frames; i++)
             {
-                if (v.Pos >= end)
+                if (pos >= end)
                 {
-                    if (v.Loop)
+                    if (loop)
                     {
-                        v.Pos = v.LoopStart + (v.Pos - end) % loopLength;
+                        pos = loopStart + (pos - end) % loopLength;
                     }
                     else
                     {
@@ -1020,25 +1051,26 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
                         break;
                     }
                 }
-                int idx = (int)v.Pos;
-                int idx2 = idx + 1 < end ? idx + 1 : (v.Loop ? v.LoopStart : idx);
-                float frac = (float)(v.Pos - idx);
-                float s = v.Pcm[idx] + (v.Pcm[idx2] - v.Pcm[idx]) * frac;
-                if (v.Releasing)
+                int idx = (int)pos;
+                int idx2 = idx + 1 < end ? idx + 1 : (loop ? loopStart : idx);
+                float frac = (float)(pos - idx);
+                int a = pcm[idx];
+                float s = a + (pcm[idx2] - a) * frac;
+                if (releasing)
                 {
-                    s *= v.Env;
-                    v.Env *= releaseMul;
-                    if (v.Env < 2.5e-4f) // -72 dB: gone
+                    s *= env;
+                    env *= releaseMul;
+                    if (env < 2.5e-4f) // -72 dB: gone
                     {
                         done = true;
                         break;
                     }
                 }
-                if (v.FadeStep != 0)
+                if (fadeStep != 0)
                 {
-                    s *= v.Fade;
-                    v.Fade -= v.FadeStep;
-                    if (v.Fade <= 0)
+                    s *= fade;
+                    fade -= fadeStep;
+                    if (fade <= 0)
                     {
                         done = true;
                         break;
@@ -1046,8 +1078,11 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
                 }
                 mixL[i] += s * volL;
                 mixR[i] += s * volR;
-                v.Pos += v.Step;
+                pos += step;
             }
+            v.Pos = pos;
+            v.Env = env;
+            v.Fade = fade;
             if (done)
             {
                 v.Finished = true;
@@ -1084,6 +1119,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         if (_mixHold) return;
         lock (_lock)
         {
+            StepUiScripts(frames, menuOnly: false);
             MixVoices(l, r, frames, System.MathF.Pow(10, -54f / _mixRate));
         }
         _exportEcho?.Process(l, r, frames);
@@ -1093,20 +1129,45 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     // safe to call with no Scene at all (the front end has none); the campaign calls it too, instead of relying on
     // the virtual Load(Scene) below, which the game engine invokes on the plain no-op base *before* the campaign
     // activity gets a chance to install this instance as Sfx.Instance (see Sfx.SetHost's doc comment)
-    public void LoadTables()
+    // the game's sound tables as read from its files, for one player (LoadTables)
+    public sealed record SoundTables(IReadOnlyList<SoundSample> Samples, IReadOnlyList<DgnFile> DgnFiles,
+        IReadOnlyList<SfxScriptFile> SfxScripts, IReadOnlyList<Sound3dEntry> RangeData, sbyte[] SampleSlots);
+
+    // files only, no player needed: a match built during START's lead-in reads them there (CampaignRenderer.Prebuild.cs)
+    public static SoundTables ReadTables()
     {
-        _samples = SoundRead.ReadSoundSamples();
-        _dgnFiles = SoundRead.ReadDgnFiles();
-        _sfxScripts = SoundRead.ReadSfxScriptFiles();
-        _rangeData = SoundRead.ReadSound3dList();
+        IReadOnlyList<SoundSample> samples = SoundRead.ReadSoundSamples();
         SoundTable table = SoundRead.ReadSoundTables();
-        _sampleSlots = table.Entries.Select(e => (sbyte)e.SlotCount).ToArray();
-        for (int i = 0; i < _samples.Count && i < table.Entries.Count; i++)
+        for (int i = 0; i < samples.Count && i < table.Entries.Count; i++)
         {
-            _samples[i].Volume = table.Entries[i].InitialVolume / 127f;
+            samples[i].Volume = table.Entries[i].InitialVolume / 127f;
         }
+        return new SoundTables(samples, SoundRead.ReadDgnFiles(), SoundRead.ReadSfxScriptFiles(), SoundRead.ReadSound3dList(),
+            table.Entries.Select(e => (sbyte)e.SlotCount).ToArray());
+    }
+
+    // read: ReadTables' own, already made for this player
+    public void LoadTables(SoundTables? read = null)
+    {
+        (_samples, _dgnFiles, _sfxScripts, _rangeData, _sampleSlots) = read ?? ReadTables();
         Log.Info("MPHAudio", $"tables loaded: {_samples.Count} samples, {_dgnFiles.Count} dgn, {_sfxScripts.Count} scripts");
         StartStreamLoad();
+    }
+
+    // every sample decoded now, on its own thread while the match loads: the first time each sound played, its decode ran on
+    // the game's step (~1 MB of garbage over a match's first minute; 12-23). A sound asked for first is decoded there as before.
+    public void DecodeAhead()
+    {
+        IReadOnlyList<SoundSample>? samples = _samples;
+        if (samples == null) return;
+        new System.Threading.Thread(() =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long bytes = 0;
+            int n = 0;
+            for (; n < samples.Count && !_mixStop; n++) bytes += GetPcm(n).Length * 2L;
+            Log.Info("MPHAudio", $"{n} samples decoded ahead: {bytes / 1048576.0:0.0} MB in {sw.ElapsedMilliseconds} ms");
+        }) { IsBackground = true, Name = "mph-sfx-decode", Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
     }
 
     // First Hunt (docs/FIRST_HUNT_PORT.md P4): the cart's sample banks from the imported game (Paths.FhFileSystem must
@@ -1152,14 +1213,29 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     // they are, so the Bluetooth link stays up and unpausing is instant. Stopping and starting a track costs ~1.7 s
     // on the Odin with LE Audio earbuds, which froze the picture on unpause (owner 2026-11-20). Without it (the app
     // in the background, the menus under a game) the track really pauses, on the TrackOps worker, off this thread.
+    // The pause menu's own sounds (PlayUi) play on over a keepOutput pause (UpdateHeld): held too, they all came at once
+    // on RESUME (owner 2026-12-26).
     public void SetPaused(bool paused, bool keepOutput = false)
     {
+        _mixMenu = paused && keepOutput; // (before the hold: the mixer reads them the other way round)
         _mixHold = paused;
         if (paused && keepOutput) return;
-        bool trackPaused = paused;
+        PauseTrack(paused);
+    }
+
+    // the app is back from the background with its pause menu still open: the track runs again, the game's sounds stay held
+    public void ResumeOutputHeld()
+    {
+        _mixMenu = true;
+        _mixHold = true;
+        PauseTrack(false);
+    }
+
+    void PauseTrack(bool trackPaused)
+    {
         if (trackPaused == _mixTrackPaused) return;
         _mixTrackPaused = trackPaused;
-        if (paused) _mixResume.Reset();
+        if (trackPaused) _mixResume.Reset();
         TrackOps.Run(() =>
         {
             if (_mixTrackPaused != trackPaused) return; // changed again meanwhile
@@ -1175,13 +1251,15 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         });
     }
 
-    // SetPaused: the mixer writes silence and leaves the voices alone
+    // SetPaused: the mixer writes silence and leaves the voices alone; _mixMenu: all but the menu's (Voice.Menu)
     volatile bool _mixHold;
+    volatile bool _mixMenu;
     volatile bool _mixTrackPaused;
 
     public void Dispose()
     {
         MusicDuck.Unregister(this);
+        LeaveLive();
         _mixStop = true;
         _mixResume.Set();
         _mixThread?.Join(500);
@@ -1195,16 +1273,19 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     // scriptRate: the screen's DS script clock (60 = title menus and the in-ship menu, 30 = in game, the briefing and the
     // planet select; half for an id the game plays with bit 31). Returns the sample's handle (-1 for a script or
     // nothing), for a loop the caller stops. (Script clock + handle: see Instance.ScriptRate.)
-    public int PlayUi(int sfxId, float scriptRate = 30)
+    // menu: false for a sound of the game itself (a mod's), which waits with the game under the pause menu
+    public int PlayUi(int sfxId, float scriptRate = 30, bool menu = true)
     {
         _uiRequest = true;
+        _menuRequest = menu;
+        _uiScriptRate = scriptRate;
         try
         {
             return PlayUiSound(sfxId, scriptRate);
         }
         finally
         {
-            _uiRequest = false;
+            _uiRequest = _menuRequest = false;
         }
     }
 
@@ -1286,6 +1367,11 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
 
     // SfxInstance.SetUpInstance: false (with the existing instance) when the request should reuse a playing one
     // silent: the request has no volume (a DGN whose curves are all 0), so it may only update a playing instance
+    // (its own method: its closure was made on every request, an item's hum every step, 12-23)
+    Instance OldestInstance(SoundSource? source) => _instances.Where(i => !i.Removed && !i.Kept)
+        .OrderByDescending(i => source != null && ReferenceEquals(i.Source, source))
+        .ThenByDescending(i => i.PlayTime).First();
+
     bool SetUpInstance(int id, SoundSource? source, bool loop, float recency, bool sourceOnly, bool cancellable,
         bool noUpdate, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Instance? inst, bool silent = false)
     {
@@ -1319,10 +1405,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         if (_instances.Count(i => !i.Removed) >= MaxInstances)
         {
             // SfxInstance.FindInstance: take over the longest-playing instance, preferring one from the same source
-            Instance oldest = _instances.Where(i => !i.Removed && !i.Kept)
-                .OrderByDescending(i => source != null && ReferenceEquals(i.Source, source))
-                .ThenByDescending(i => i.PlayTime).First();
-            StopInstance(oldest);
+            StopInstance(OldestInstance(source));
         }
         inst = new Instance
         {
@@ -1332,6 +1415,8 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             Cancellable = cancellable,
             NoUpdate = noUpdate,
             Ui = _uiRequest,
+            Menu = _menuRequest,
+            ScriptRate = _uiRequest ? _uiScriptRate : 30, // (from its first note: the mixer may step it before PlayUiSound goes on)
             FrozenPosition = noUpdate && source != null && !source.Self ? source.Position : null,
         };
         _instances.Add(inst);
@@ -1392,12 +1477,11 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             float pan = 0;
             if (source != null && !source.Self)
             {
-                Vector3 toSource = source.Position - GetListenerPosition();
+                Vector3 toSource = EarOffset(source.Position, out Vector3 right3);
                 float dist = toSource.Length;
                 vol *= Falloff(dist, source.ReferenceDistance, source.MaxDistance);
                 if (dist > 0.001f)
                 {
-                    Vector3 right3 = Vector3.Cross(GetListenerFacing(), GetListenerUp()).Normalized();
                     pan = System.Math.Clamp(Vector3.Dot(right3, toSource.Normalized()), -1f, 1f);
                 }
             }
@@ -1454,6 +1538,13 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         if (voice is Voice v) v.Releasing = true; // faded out by the mixer, as a stopped sample
     }
 
+    // ... faded out in a straight line over its own time (a Prime cannon's charge sound let go, CampaignRenderer.PrimeShotFx.cs)
+    public void FadePcm(object? voice, int ms)
+    {
+        if (ms <= 0) StopPcm(voice);
+        else if (voice is Voice v) lock (_lock) v.FadeStep = 1000f / ms / _mixRate;
+    }
+
     void PcmGains(Voice v, float volume, SoundSource? source)
     {
         v.HostSource = source;
@@ -1463,12 +1554,11 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         float pan = 0;
         if (source != null && !source.Self)
         {
-            Vector3 toSource = source.Position - GetListenerPosition();
+            Vector3 toSource = EarOffset(source.Position, out Vector3 right3);
             float dist = toSource.Length;
             vol *= Falloff(dist, source.ReferenceDistance, source.MaxDistance);
             if (dist > 0.001f)
             {
-                Vector3 right3 = Vector3.Cross(GetListenerFacing(), GetListenerUp()).Normalized();
                 pan = System.Math.Clamp(Vector3.Dot(right3, toSource.Normalized()), -1f, 1f);
             }
         }
@@ -1476,6 +1566,8 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         v.VolL = vol * (1 - pan) * 0.5f;
         v.VolR = vol * (1 + pan) * 0.5f;
     }
+
+    [ThreadStatic] static short[][]? t_dgnPcms;
 
     public override void PlayDgn(int id, SoundSource? source, bool loop, bool noUpdate,
         float recency, bool cancellable, float amountA, float amountB)
@@ -1490,7 +1582,8 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             return;
         }
         DgnFile file = _dgnFiles[dgnId];
-        var pcms = new short[file.Entries.Count][];
+        if (t_dgnPcms == null || t_dgnPcms.Length < file.Entries.Count) t_dgnPcms = new short[Math.Max(8, file.Entries.Count)][];
+        short[][] pcms = t_dgnPcms; // (kept: a moving alt form asks for its sound every step)
         for (int i = 0; i < file.Entries.Count; i++)
         {
             pcms[i] = GetPcm((int)file.Entries[i].SfxId);
@@ -1576,6 +1669,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
     {
         lock (_lock)
         {
+            _lastUpdate = System.Diagnostics.Stopwatch.GetTimestamp();
             // a host loop placed once (PlayPcmLoop without MovePcm) mutes as free cam starts and comes back as it ends
             foreach (Voice v in _voices)
             {
@@ -1586,35 +1680,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             }
             for (int i = 0; i < _instances.Count; i++)
             {
-                Instance inst = _instances[i];
-                if (inst.Removed)
-                {
-                    continue;
-                }
-                if (inst.Script != null)
-                {
-                    if (inst.Source == null || !Sfx.SfxMute)
-                    {
-                        UpdateScript(inst, time);
-                    }
-                    continue;
-                }
-                foreach (Layer layer in inst.Layers)
-                {
-                    if (layer.RelVolume == 0 && layer.Voice.Alive)
-                    {
-                        layer.Voice.Stopped = true; // a DGN layer whose curve reached zero volume
-                    }
-                }
-                if (inst.AnyVoicePlaying)
-                {
-                    inst.PlayTime += time;
-                    RefreshGains(inst);
-                }
-                else
-                {
-                    StopInstance(inst);
-                }
+                UpdateInstance(_instances[i], time);
             }
             _instances.RemoveAll(i => i.Removed);
             // every 2 s: flag an unusually busy mixer (a pile-up of one id means a request that should be reusing a
@@ -1634,6 +1700,64 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         UpdateStreams(time);
     }
 
+    void UpdateInstance(Instance inst, float time)
+    {
+        if (inst.Removed)
+        {
+            return;
+        }
+        if (inst.Script != null)
+        {
+            if (MixerSteps(inst)) return; // (GameAudio.UiScripts.cs)
+            if (inst.Source == null || !Sfx.SfxMute)
+            {
+                UpdateScript(inst, time);
+            }
+            return;
+        }
+        foreach (Layer layer in inst.Layers)
+        {
+            if (layer.RelVolume == 0 && layer.Voice.Alive)
+            {
+                layer.Voice.Stopped = true; // a DGN layer whose curve reached zero volume
+            }
+        }
+        if (inst.AnyVoicePlaying)
+        {
+            inst.PlayTime += time;
+            RefreshGains(inst);
+        }
+        else
+        {
+            StopInstance(inst);
+        }
+    }
+
+    // every frame of a keepOutput pause (CampaignAudio.cs UpdateAudioPause): the menu's own sounds go on, the game's stay
+    // where they are. A script's sounds start only as it is stepped, which the paused game doesn't do. Nothing while
+    // something else still calls Update (an online match runs on under its menu), so no script is stepped twice.
+    public void UpdateHeld()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        lock (_lock)
+        {
+            double time = (now - System.Math.Max(_lastHeld, _lastUpdate)) / (double)System.Diagnostics.Stopwatch.Frequency;
+            // (up to the frame before this one: a match that stalled steps again later in this frame)
+            bool stepped = (_lastHeld - _lastUpdate) / (double)System.Diagnostics.Stopwatch.Frequency < 0.1;
+            _lastHeld = now;
+            if (stepped) return;
+            bool removed = false;
+            for (int i = 0; i < _instances.Count; i++)
+            {
+                if (!_instances[i].Menu) continue;
+                UpdateInstance(_instances[i], (float)System.Math.Min(time, 0.1));
+                removed |= _instances[i].Removed;
+            }
+            if (removed) _instances.RemoveAll(i => i.Removed);
+        }
+    }
+
+    long _lastUpdate, _lastHeld; // Stopwatch ticks, under _lock
     int _updates;
     int _lastBusyVoices;
 
@@ -1749,7 +1873,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             TableVolume = tableVolume,
             PitchMul = pitchMul,
             Pan = pan,
-            Voice = new Voice { Pcm = pcm, Loop = loop, LoopStart = loopStart },
+            Voice = new Voice { Pcm = pcm, Loop = loop, LoopStart = loopStart, Menu = inst.Menu },
         };
         inst.Layers.Add(layer);
         ApplyGain(inst, layer);
@@ -1761,7 +1885,8 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             _voices[oldest].Stopped = true;
             _voices.RemoveAt(oldest);
         }
-        LogOnce(sampleId, $"sample {sampleId}: {pcm.Length} samples @ {sample.SampleRate} Hz, loop {loop}" +
+        // (asked first: the line was built for every sound that started, and thrown away after its first)
+        if (!_logged.Contains(sampleId)) LogOnce(sampleId, $"sample {sampleId}: {pcm.Length} samples @ {sample.SampleRate} Hz, loop {loop}" +
             (loopStart > 0 ? $" from {loopStart}" : "") + $", vol L{layer.Voice.VolL:0.00}/R{layer.Voice.VolR:0.00}, " +
             $"pitch x{pitchMul:0.00}, from {(inst.Dgn != null ? "DGN" : inst.Script != null ? "script" : "sample")} id {inst.SfxId}");
         return true;
@@ -1797,16 +1922,12 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         float pan = layer.Pan ?? 0;
         if (source != null && !source.Self && layer.Pan == null)
         {
-            Vector3 listenerPos = GetListenerPosition();
-            Vector3 toSource = (inst.FrozenPosition ?? source.Position) - listenerPos;
+            Vector3 toSource = EarOffset(inst.FrozenPosition ?? source.Position, out Vector3 right3);
             float dist = toSource.Length;
             float refDist = source.ReferenceDistance, maxDist = source.MaxDistance;
             vol *= Falloff(dist, refDist, maxDist);
             if (dist > 0.001f)
             {
-                Vector3 facing = GetListenerFacing();
-                Vector3 up = GetListenerUp();
-                Vector3 right3 = Vector3.Cross(facing, up).Normalized();
                 pan = System.Math.Clamp(Vector3.Dot(right3, toSource.Normalized()), -1f, 1f);
             }
         }
@@ -1847,7 +1968,7 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         {
             return source.Volume;
         }
-        float dist = ((frozen ?? source.Position) - GetListenerPosition()).Length;
+        float dist = EarOffset(frozen ?? source.Position, out _).Length;
         return source.Volume * Falloff(dist, source.ReferenceDistance, source.MaxDistance);
     }
 
@@ -1947,10 +2068,8 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
         inst.Removed = true;
     }
 
-    // WaveData is headerless raw PCM: 16-bit little-endian for MPH's ADPCM-sourced samples (SoundRead.GetWaveData's
-    // ADPCM branch writes 16-bit values), 8-bit unsigned for the rarer PCM8 case (its bytes are the signed source
-    // XORed with 0x80 -- the standard signed<->unsigned PCM8 swap) -- expanded to 16-bit here either way, since the
-    // mixer only deals in one format. Decoded once per id and cached in RAM (no disk I/O at all).
+    // a sample as 16-bit PCM, the mixer's one format (SoundRead.GetWavePcm16: MPH's ADPCM decoded, the rarer signed PCM8
+    // widened). Decoded once per id and cached in RAM (no disk I/O at all).
     short[] GetPcm(int sampleId)
     {
         if (_samples == null || sampleId < 0 || sampleId >= _samples.Count)
@@ -1965,29 +2084,15 @@ internal sealed class GameSfxPlayer : SfxInstanceBase
             }
         }
         SoundSample sample = _samples[sampleId];
-        byte[] raw;
+        short[] pcm;
         try
         {
-            raw = sample.WaveData.Value;
+            pcm = SoundRead.GetWavePcm16(sample); // (no byte copy beside it: 12-23, garbage in play)
         }
         catch (System.Exception ex)
         {
-            Log.Error("MPHAudio", $"sample {sampleId} WaveData decode failed: {ex}");
-            raw = System.Array.Empty<byte>();
-        }
-        short[] pcm;
-        if (sample.Format == WaveFormat.PCM8)
-        {
-            pcm = new short[raw.Length];
-            for (int i = 0; i < raw.Length; i++)
-            {
-                pcm[i] = (short)(((int)raw[i] - 128) * 256);
-            }
-        }
-        else
-        {
-            pcm = new short[raw.Length / 2];
-            System.Buffer.BlockCopy(raw, 0, pcm, 0, pcm.Length * 2);
+            Log.Error("MPHAudio", $"sample {sampleId} decode failed: {ex}");
+            pcm = System.Array.Empty<short>();
         }
         lock (_lock)
         {

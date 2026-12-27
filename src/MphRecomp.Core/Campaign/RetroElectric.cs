@@ -24,8 +24,10 @@ namespace MphRecomp.Campaign
         public static float Bend = 1f;
 
         // Layer 3: the glow, 1: the core; Color: LCLn (Corruption adds its RGB whole and uses the alpha only to drop a
-        // line once it is 0 as a byte, MP3 main.dol RenderLines 0x803a2a14); Texture: TEXR along the line (0: none)
-        public readonly record struct Line(Vector3[] Points, float WidthPx, Vector4 Color, int Layer, uint Texture);
+        // line once it is 0 as a byte, MP3 main.dol RenderLines 0x803a2a14); Texture: TEXR along the line (0: none);
+        // with Sheet set, also Uv, the texture's part that runs along it (u0, v0, u1, v1), and Blend, how it is drawn
+        public readonly record struct Line(Vector3[] Points, float WidthPx, Vector4 Color, int Layer, uint Texture,
+            Vector4 Uv = default, RetroBlend Blend = RetroBlend.Default);
 
         sealed class Bolt
         {
@@ -42,11 +44,19 @@ namespace MphRecomp.Campaign
         readonly int _most, _segs;
         float _remainder;
         int _frame;
+        Vector3 _bornAt, _bornVel;      // the bolt being born: its start emitter's point and velocity (PITR, PINV)
 
         public Matrix4 Transform = Matrix4.Identity;
         public bool Emitting = true;
         public bool Additive => (_d["BLDM"]?.I ?? 1) != 0;
         public uint Texture => _d.Texture;
+        // the texture's size, for an arc drawn by all of Corruption's rules (its program, rs5mp3_p.dol 0x803a0d6c; the Prime 3
+        // cannon's): a TEXP picks the tile of the texture that shows, by the arc's age, and BLDM says how it is blended. Left
+        // unset, the whole texture runs along the line and the drawing chooses the blend, as the other arcs were passed
+        public (int W, int H)? Sheet;
+        // BLDM counts its modes in an order of its own, turned into the particles' by a table (rs5mp3_p.dol 0x80587508)
+        static readonly byte[] s_arcModes = { 1, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12 };
+        RetroBlend ArcBlend => _d["BLDM"] is { I: >= 0 and < 12 } m ? RetroBlends.Mp3(s_arcModes[m.I]).Blend : RetroBlend.Add;
         public int Live => _live.Count;
         public int Most => _most;
         // GRAT: new bolts a frame
@@ -93,6 +103,7 @@ namespace MphRecomp.Campaign
                 for (int i = 0; i < n && _live.Count < _most; i++)
                 {
                     (Vector3 p0, Vector3 v0) = Start();
+                    (_bornAt, _bornVel) = (p0, v0);
                     (Vector3 p1, Vector3 v1) = End();
                     Add(p0, v0, p1, v1, null);
                 }
@@ -238,9 +249,21 @@ namespace MphRecomp.Campaign
                     if (w <= 0 || _d["LWD" + k] == null) continue;
                     Vector4 col = Color(_d["LCL" + k], b.Age, b.Life);
                     if ((int)(Math.Clamp(col.W, 0, 1) * 255) <= 0) continue;   // the game's alpha test: alpha > 0
-                    into.Add(new Line(pts, w, col, k, Texture is 0 or UInt32.MaxValue ? 0 : Texture));
+                    uint tex = Texture is 0 or UInt32.MaxValue ? 0 : Texture;
+                    into.Add(Sheet == null ? new Line(pts, w, col, k, tex) : new Line(pts, w, col, k, tex, Tile(b.Age, b.Life), ArcBlend));
                 }
             }
+        }
+
+        // TEXP: the tiles (its two ints wide and high) counted from the top left along the row, the one its real picks out of 0..1
+        Vector4 Tile(int age, int life)
+        {
+            if (_d["TEXR"] is not { Kind: "TEXP" } tex || Sheet is not (int w, int h) || w <= 0 || h <= 0) return new Vector4(0, 0, 1, 1);
+            int tw = Math.Max(1, Int(tex.Kid(0), w)), th = Math.Max(1, Int(tex.Kid(1), h));
+            int cols = Math.Max(1, w / tw), rows = Math.Max(1, h / th);
+            int tile = Math.Clamp((int)(Real(tex.Kid(2), 0, age, life) * cols * rows), 0, cols * rows - 1);
+            float u = tile % cols * tw / (float)w, v = tile / cols * th / (float)h;
+            return new Vector4(u, v, u + tw / (float)w, v + th / (float)h);
         }
 
         // ---- the elements an ELSC uses ----
@@ -319,6 +342,7 @@ namespace MphRecomp.Campaign
                 case "SUB_": return Real(e.Kid(0), 0, frame, life) - Real(e.Kid(1), 0, frame, life);
                 case "MULT": return Real(e.Kid(0), 0, frame, life) * Real(e.Kid(1), 0, frame, life);
                 case "KEYE": case "KEYP": return Keyed(e, frame, life, 1, 0);
+                case "LFTW": return MathHelper.Lerp(Real(e.Kid(0), 0, frame, life), Real(e.Kid(1), 0, frame, life), Math.Min(1f, frame / (float)Math.Max(1, life)));
                 // PULS(a, b, A, B): Retro's CREPulse, A while frame % (a + b + 1) < a, else B (b < 1: always A)
                 case "PULS": return Real(Pulse(e, frame) ? e.Kid(2) : e.Kid(3), 0, frame, life);
             }
@@ -344,6 +368,10 @@ namespace MphRecomp.Campaign
             {
                 case "CNST": return new Vector3(Real(e.Kid(0), 0, frame, 1), Real(e.Kid(1), 0, frame, 1), Real(e.Kid(2), 0, frame, 1));
                 case "RNDV": return RandomDir() * Real(e.Kid(0), 0, frame, 1);
+                case "PITR": return _bornAt;
+                case "PINV": return _bornVel.LengthSquared > 1e-12f ? _bornVel.Normalized() : Vector3.Zero;
+                case "RTOV": return new Vector3(Real(e.Kid(0), 0, frame, 1));
+                case "MULT": return Vec(e.Kid(0), frame) * Vec(e.Kid(1), frame);
                 case "ADD_": return Vec(e.Kid(0), frame) + Vec(e.Kid(1), frame);
                 case "PULS": return Vec(Pulse(e, frame, vector: true) ? e.Kid(2) : e.Kid(3), frame);
                 case "KEYE": case "KEYP": return new Vector3(Keyed(e, 0, 1, 3, 0), Keyed(e, 0, 1, 3, 1), Keyed(e, 0, 1, 3, 2));

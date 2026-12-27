@@ -103,8 +103,8 @@ namespace MphRecomp.Frontend
         private const float PanelMid = 126.9f, PanelWidth = 262.4f;
 
         // the teams (2026-12-03, SecondHunt issue 18: four teams, any split): TEAM steps to the next one the mode has
-        // (Capture two), their card colours and names
-        private static int NextTeam(MatchSettings s, int team) => (team + 1) % MatchSettings.TeamsFor(s.Mode);
+        // (Capture any two of the four: MatchSettings.StepTeam), their card colours and names
+        private static int NextTeam(MatchSettings s, int team) => (team + 1) % s.TeamChoices;
         private static (float R, float G, float B) TeamColour(int team) => team switch
         {
             0 => Orange, 2 => (80 / 255f, 140 / 255f, 1f), 3 => (255 / 255f, 90 / 255f, 190 / 255f), _ => Green, // 3: pink (2026-12-05, was purple 200,100,255)
@@ -251,7 +251,7 @@ namespace MphRecomp.Frontend
             {
                 foreach (MphRecomp.Import.ImportGameInfo g in Import.Service?.Games ?? Array.Empty<MphRecomp.Import.ImportGameInfo>())
                 {
-                    foreach (MphRecomp.Import.ImportItemInfo i in g.Items) if (ImportGames.Offered(i) && ImportGames.NeedsUpdate(i)) stale++;
+                    foreach (MphRecomp.Import.ImportItemInfo i in g.Items) if (ImportGames.Counted(g, i) && ImportGames.NeedsUpdate(i)) stale++;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -802,7 +802,8 @@ namespace MphRecomp.Frontend
             int page = _onlineMenu?.Page?.Index ?? -1;
             bool friendsPage = page == s_onFriends || page == s_onAdd || page == s_onLicense;
             if (invite != null && (page == s_onHub || page == s_onBrowse || page == s_onDetail || friendsPage)) Invited(invite);
-            if (page != s_onHub && page != s_onBrowse && page != s_onDetail && !friendsPage) return;
+            bool results = page == MultiplayerMenu.ResultsPage && MultiplayerMenu.OnlineResults; // (ADD FRIEND there: OnlineMenus.ResultsFriend.cs)
+            if (page != s_onHub && page != s_onBrowse && page != s_onDetail && !friendsPage && !results) return;
             if (RefreshDue(changed)) RefreshOnline(lists: page != s_onDetail); // (pushes: at most once a second)
             if (changed && page == s_onLicense) FetchLicense();
         }
@@ -832,9 +833,10 @@ namespace MphRecomp.Frontend
         {
             OnlineMatch? m = _hosting ?? _joined ?? Kept;
             if (m == null || m.Disposed) return;
-            bool changed = false;
+            bool changed = false, links = false;
             while (m.Client.Events.TryDequeue(out OnlineMsg? ev))
             {
+                if (ev is RequestEvent or AddedEvent or RemovedEvent) links = true; // (a friend request, its answer, a friend gone)
                 if (ev is ReplayOfferEvent) { FindPush(ev); continue; } // (a shared replay: not the lobby's)
                 if (ev is not MemberEvent member || member.GameId != m.Game.Id) continue;
                 m.Members.RemoveAll(c => c.Code == member.Player.Code);
@@ -846,9 +848,11 @@ namespace MphRecomp.Frontend
             // once a second: the host's LOBBY to everyone (also from RESULTS), a joiner's LOOK while it's in the lobby (or
             // choosing a hunter from it)
             int page = _onlineMenu?.Page?.Index ?? -1;
+            RefreshMatchRoster(m.Client, page, links); // (OnlineMenus.ResultsFriend.cs)
             bool inLobby = (m == _hosting || m == _joined) && (page == s_onLobby || page == s_onLicense && _licReturn == s_onLobby
                 || MultiplayerMenu.InOnlineSetup && (page == MultiplayerMenu.HunterPage || page == s_onWho && WhoEditing) || KeepsLobby(page));
             m.Net.LobbyTick(inLobby);
+            if (inLobby) KeepCardInStep(m);
             if (changed) Redraw();
         }
 
@@ -894,7 +898,7 @@ namespace MphRecomp.Frontend
                 OnlinePlayer me = Me();
                 string? dir = ProfileDir;
                 string? license = Multiplayer != null ? LicenseJson(Multiplayer.License) : null;
-                List<RankChange> changes = Multiplayer?.RankChanges() ?? new(); // (0.13.1: this device's rank changes for the server's copy)
+                List<RankChange> changes = Multiplayer?.RankChanges() ?? new(); // (this device's rank changes for the hub: HunterLicense.ServerRank.cs)
                 LoadLicenseHold(); // (after RESTORE: no upload until the player picks; OnlineMenus.License.cs)
                 Task.Run(async () =>
                 {
@@ -911,12 +915,15 @@ namespace MphRecomp.Frontend
                             GameApp, timeout.Token);
                         if (back != null) Console.WriteLine("online: the match's connection is the hub's again");
                         else MphRecomp.Arenas.Editor.MapBlocklist.Set(c.BlockedMaps); // (9.2 D: maps taken down after a report; null = an older server)
-                        // (0.13.1: the rank changes go to a hub that keeps rank; an older one keeps none, so this device's has them: SendLicense)
-                        bool ledger = c.ServerAtLeast(RankChange.SinceServer);
-                        _ = UploadLicense(c, license, ledger ? changes : null,
-                            ledger && changes.Count > 0 ? () => Post(() => Multiplayer?.RankSent(changes.Select(x => x.Id))) : null);
-                        if (!ledger && changes.Count > 0) Post(() => Multiplayer?.RankSent(changes.Select(x => x.Id)));
-                        _ = FlushResults(c, dir); // (head-to-head reports still waiting: LAN matches, a lost connection)
+                        // (0.13.6: a hub that keeps this rank gets the rank changes and answers with its numbers and their verdicts,
+                        // after the signed results waiting here reached it; one that doesn't keeps none, so this device's has them)
+                        bool verdicts = HubKeepsRank(c);
+                        if (!verdicts && changes.Count > 0) Post(() => Multiplayer?.RankSent(changes.Select(x => x.Id)));
+                        _ = Task.Run(async () =>
+                        {
+                            await FlushResults(c, dir); // (head-to-head reports and signed results still waiting: LAN matches, a lost connection)
+                            await UploadLicense(c, license, verdicts ? changes : null, verdicts ? a => Post(() => Multiplayer?.TakeHubRank(a)) : null);
+                        });
                         _ = MphRecomp.Replay.SharedReplays.SyncAsync(c, dir, ServerUri); // (friends' shared replays waiting + the block setting; own served-match recordings taken)
                         MphRecomp.Profile.CloudSync.Current?.HubConnected(CloudSaveRules.Supported(c)); // (CLOUD SAVE pulls again)
                         Post(() =>
@@ -928,7 +935,6 @@ namespace MphRecomp.Frontend
                             _retryAt = 0;
                             RestoreAfterReconnect(c); // (after a drop: the party and the search again; OnlineMenus.Reconnect.cs)
                             KnowFindable(c.Findable);
-                            if (back == null) TakeServerRank(c, changes); // (0.13.1: plus the changes on their way; OnlineMenus.License.cs)
                             if (c.Held == null) ChargeQuitPenalty(c, "the online login"); // (a held seat: its rejoin decides)
                             if (!RunWhenConnected()) OfferRejoin(c); // (a settings row that waited on it: OnlineMenus.Settings.cs)
                             RefreshOnline(lists: true);
@@ -2181,7 +2187,8 @@ namespace MphRecomp.Frontend
 
         // the server's card after an edit: the rules, and WHO CAN JOIN's people and who sees it (its server tells a served
         // game's match host the people). A refused WHO CAN JOIN edit: the host's seats back as the card has them, and why
-        private void SendGameEdit(OnlineMatch m, MatchSettings t, WhoEdit? who)
+        // (quiet: KeepCardInStep's resend, no popup when it fails; it tries again later)
+        private void SendGameEdit(OnlineMatch m, MatchSettings t, WhoEdit? who, bool quiet = false)
         {
             (bool, bool, bool)? flags = who is { Who: >= 0 } w ? (w.Who == 0, w.Who is 0 or 1 or 2, w.Who is 0 or 2) : null;
             if (who != null)
@@ -2189,25 +2196,97 @@ namespace MphRecomp.Frontend
                 Console.WriteLine($"online: host changed the game to {who.People} people + {who.Bots} bots"
                     + (who.Who >= 0 ? ", " + WhoChoices[who.Who].Label : ""));
             }
+            _cardSentAt = Environment.TickCount64;
+            Interlocked.Increment(ref _cardSending);
+            if (DropCardUpdates > 0)
+            {
+                // (-onlinecreatetest carddrop=1: the update is lost on the way, as on 12-09; KeepCardInStep has to catch it)
+                DropCardUpdates--;
+                Console.WriteLine("online: (test) the card update was dropped");
+                Interlocked.Decrement(ref _cardSending);
+                return;
+            }
             _ = Task.Run(async () =>
             {
+                Exception? failed = null;
                 try
                 {
-                    await m.UpdateGameAsync(t, who?.People, flags);
+                    // a lost connection or a slow hub: twice more (the server refusing it, an OnlineException, is final)
+                    for (int attempt = 0; ; attempt++)
+                    {
+                        try
+                        {
+                            await m.UpdateGameAsync(t, who?.People, flags);
+                            failed = null;
+                            break;
+                        }
+                        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or OperationCanceledException or IOException
+                            && attempt < 2 && !m.Disposed)
+                        {
+                            failed = ex;
+                            Console.Error.WriteLine($"online: can't update the game's card ({ex.Message}), trying again");
+                            await Task.Delay(1000 * (attempt + 1));
+                        }
+                    }
                 }
                 catch (Exception ex) when (ex is OnlineException or System.Net.WebSockets.WebSocketException or OperationCanceledException
                     or ObjectDisposedException or InvalidOperationException or IOException)
                 {
-                    Console.Error.WriteLine("online: can't update the game's card: " + ex.Message);
-                    if (who == null) return;
-                    Post(() =>
-                    {
-                        if (m.Disposed) return;
-                        if (m == _hosting) m.Net.SetSeats(null, m.Game.Info.MaxPlayers);
-                        Import.Popup?.Inform("couldn't change who can join.\n\n" + Problem(ex));
-                    });
+                    failed = ex;
                 }
+                finally
+                {
+                    Interlocked.Decrement(ref _cardSending);
+                    _cardSentAt = Environment.TickCount64;
+                }
+                if (failed == null) return;
+                Console.Error.WriteLine("online: can't update the game's card: " + failed.Message);
+                if (quiet && who == null) return;
+                Post(() =>
+                {
+                    if (m.Disposed) return;
+                    if (who != null)
+                    {
+                        if (m == _hosting) m.Net.SetSeats(null, m.Game.Info.MaxPlayers);
+                        Import.Popup?.Inform("couldn't change who can join.\n\n" + Problem(failed));
+                    }
+                    else
+                    {
+                        // (the lobby has the change; the games list keeps the old card until KeepCardInStep gets it through)
+                        Import.Popup?.Inform("the games list still shows this game's old mode and arena, so other players see that.\n\n"
+                            + Problem(failed) + "\n\nit will keep trying.");
+                    }
+                });
             });
+        }
+
+        // the card follows the lobby (2026-12-10, live RVNZ56: a served lobby's owner changed the arena, the match host played it,
+        // the server's card kept the old Echoes arena and a player without Echoes couldn't join). Once a second in the lobby, the
+        // device that runs it (the host, or a served game's owner) checks the card against the lobby as it is (the host's
+        // template; an owner's, the match host's last LOBBY) and sends it again when they've differed for 3 s with no update
+        // on its way (an edit's own update and the LOBBY that follows it get 5 s), at most once every 10 s
+        public static int DropCardUpdates; // (test: that many updates are lost, -onlinecreatetest carddrop=1)
+        private static long _cardSentAt;
+        private static int _cardSending;
+        private long _cardCheckAt, _cardOffSince = -1;
+
+        private void KeepCardInStep(OnlineMatch m)
+        {
+            long now = Environment.TickCount64;
+            if (now < _cardCheckAt) return;
+            _cardCheckAt = now + 1000;
+            MatchSettings? lobby = m == _hosting ? _hostTemplate : m.Net.Settings;
+            if (m != Runner || !LobbyEditable(m) || lobby == null || m.CardSays(lobby))
+            {
+                _cardOffSince = -1;
+                return;
+            }
+            if (_cardOffSince < 0) _cardOffSince = now;
+            if (now - _cardOffSince < 3000 || Volatile.Read(ref _cardSending) > 0 || now - _cardSentAt < 5000) return;
+            Console.WriteLine($"online: the games list showed {m.Game.Id} as {m.Game.Info.Mode} in {m.Game.Info.Arena}, "
+                + $"the lobby is {lobby.Mode} in {lobby.Arena}: sending the card again");
+            _cardSentAt = now + 5000; // (with the 5 s above: every 10 s at most while it doesn't take)
+            SendGameEdit(m, lobby, who: null, quiet: true);
         }
 
         private (MatchSettings, int)? RehostTemplate(MatchSettings? last)
@@ -2351,19 +2430,19 @@ namespace MphRecomp.Frontend
                 && _onlineMenu.Sounds.Item(MultiplayerMenu.LobbyPage, _soundMpStart).Sound is int startSound and > 0
                 && !(host != null && host.LastSoundId == startSound && Environment.TickCount64 - host.LastSoundAt < 3000))
                 host?.OnSound(_onlineMenu, startSound, "online match start");
-            string setup = MatchSetupText.Write(s, "online");
             if (Multiplayer != null && _onlineMenu != null)
             {
                 // the way into the match LAN takes (loading page, then the fade to black): the START sound plays out on it
                 // instead of being cut by the match screen opening (owner 2026-10-26)
                 _intoMatch = true;
+                string setup = Multiplayer.GetMatchReady(_onlineMenu, s, "online"); // (built during it, as a lobby match is: App MatchPrebuild.cs)
                 Multiplayer.BeginIntoGame(_onlineMenu, () =>
                 {
                     _intoMatch = false;
                     StartOnlineMatch(setup);
                 });
             }
-            else StartOnlineMatch(setup);
+            else StartOnlineMatch(MatchSetupText.Write(s, "online"));
         }
 
         // ---- drawing (FrontendSession.Build, after the page's own triangles) ----

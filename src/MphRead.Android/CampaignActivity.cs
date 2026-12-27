@@ -8,6 +8,7 @@ using Android.Widget;
 using System;
 using MphRecomp.Frontend;
 using MphRecomp.Multiplayer.Net;
+using AppLog = MphRecomp.App.Platform.Log;
 
 namespace MphRecomp.App;
 
@@ -18,7 +19,7 @@ namespace MphRecomp.App;
 // (CampaignRenderer.Create lists them).
 //   am start -n com.mphrecomp.app/com.mphrecomp.app.CampaignActivity --es room UNIT2_LAND
 [Activity(Name = "com.mphrecomp.app.CampaignActivity", Label = "mph-recomp campaign",
-    Exported = BuildFlags.ExportDevActivities, ScreenOrientation = Android.Content.PM.ScreenOrientation.Landscape,
+    Exported = BuildFlags.ExportDevActivities, ScreenOrientation = Android.Content.PM.ScreenOrientation.SensorLandscape,
     Theme = "@android:style/Theme.Black.NoTitleBar.Fullscreen",
     // as GameActivity: a controller connecting or the share sheet / credits (pause menu) returning must not restart the game
     ConfigurationChanges = Android.Content.PM.ConfigChanges.Orientation | Android.Content.PM.ConfigChanges.ScreenSize
@@ -37,13 +38,15 @@ public class CampaignActivity : Activity
         string settingsPath = System.IO.Path.Combine(ext, "recomp_settings.json");
         var args = new LaunchArgs(key => Intent?.GetStringExtra(key));
         // a match from the lobby's START was built during its lead-in (MatchPrebuild.cs); anything else is made here
-        _renderer = MatchPrebuild.Take(args.Get(MatchSetupText.ArgName)) ?? CampaignRenderer.Create(FilesDir!.AbsolutePath, ext, args);
+        _renderer = MatchPrebuild.Take(args.Get(MatchSetupText.ArgName), args.Get("net")) ?? CampaignRenderer.Create(FilesDir!.AbsolutePath, ext, args);
         _view = new GLSurfaceView(this);
         _view.SetEGLContextClientVersion(3);
         // stencil: MphRead's translucency passes sort overlapping translucent surfaces with it
         _view.SetEGLConfigChooser(8, 8, 8, 8, 24, 8);
         _view.PreserveEGLContextOnPause = true;
-        _view.SetRenderer(new GlScreenRenderer(_renderer));
+        var screen = new GlScreenRenderer(_renderer);
+        _view.SetRenderer(screen);
+        _edges = TouchEdges.Attach(_view, screen); // (the pause menu's corner buttons and every touch below, as in the menus)
         var root = new FrameLayout(this);
         root.AddView(_view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _status = new TextView(this) { TextSize = 12f, Text = _renderer.StatusTextOn ? "loading " + (args.Get("room") ?? "UNIT2_LAND") + "..." : "" }; // players: no debug line over the load (owner 11-06)
@@ -52,7 +55,19 @@ public class CampaignActivity : Activity
         _status.SetPadding(24, 16, 24, 16);
         root.AddView(_status, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
         { Gravity = GravityFlags.Top | GravityFlags.Left });
-        _renderer.StatusSink = s => RunOnUiThread(() => _status.Text = s);
+        _renderer.StatusSink = s => RunOnUiThread(() =>
+        {
+            _status.Text = s;
+            PlaceStatus();
+        });
+        // FPS COUNTER, over everything; the status line starts under it at the top left
+        _fps = FpsCounterView.Attach(this, root, screen, _edges);
+        _fps.Changed = PlaceStatus;
+        void PlaceStatus()
+        {
+            (int left, int top) = _edges?.TextInset() ?? (24, 16);
+            _status.SetPadding(left, top + (_fps?.TopLeftHeight ?? 0), 24, 16);
+        }
         PauseOverlay pause = _renderer.PauseMenu!;
         pause.DevTools += () => RunOnUiThread(() =>
         {
@@ -87,19 +102,21 @@ public class CampaignActivity : Activity
     }
 
     PadRelease? _padRelease;
+    FpsCounterView? _fps;
 
     TextView? _panel; // the centred text panel (the ship's save prompt, game over, a match's results)
 
     // the panel's line (of its text, by newlines) under window pixel (x, y); null off its text
     int? PanelLine(float x, float y) => TextLine(_panel, x, y);
 
-    // the line (of its text, by newlines) of text view p under window pixel (x, y); null off its text
-    static int? TextLine(TextView? p, float x, float y)
+    // the line (of its text, by newlines) of text view p under the game's pixel (x, y); null off its text
+    int? TextLine(TextView? p, float x, float y)
     {
         if (p == null || p.Visibility != ViewStates.Visible || p.Layout is not Android.Text.Layout layout)
         {
             return null;
         }
+        if (_edges != null) (x, y) = _edges.ToWindow(x, y);
         var at = new int[2];
         p.GetLocationInWindow(at);
         float px = x - at[0] - p.TotalPaddingLeft, py = y - at[1] - p.TotalPaddingTop + p.ScrollY;
@@ -131,8 +148,11 @@ public class CampaignActivity : Activity
         _renderer.ExitSink = () => RunOnUiThread(() =>
         {
             // a First Hunt game started from its own menus (FirstHuntActivity) goes back to them
+            // NoAnimation (here and in MainActivity's hand-on): Android's own window slide kept the game's last picture over
+            // the finished menus for ~0.5 s (Odin, filmed 2026-12-24: RESULTS seen 0.8 s after the fade, 0.2 s without it)
             if (Intent?.GetStringExtra("fhmenu") == null)
-                StartActivity(new Intent(this, typeof(MainActivity)).AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop));
+                StartActivity(new Intent(this, typeof(MainActivity)).AddFlags(
+                    ActivityFlags.ClearTop | ActivityFlags.SingleTop | ActivityFlags.NoAnimation));
             Finish();
         });
         // dev --es replayselftest: the match's saved replay opened in its place, seeked at once (MatchReplaySelfTest.cs)
@@ -223,7 +243,7 @@ public class CampaignActivity : Activity
         // shut down under it, and Samus showed). The next activity's OnResume waits for this
         if (IsFinishing) _renderer.Shutdown();
     }
-    protected override void OnResume() { base.OnResume(); _view.OnResume(); _renderer.ResumeAudio(); _refresh?.Stop(); _refresh = DisplayRefresh.Ask(this, askMode: !BuildFlags.Public); } // (public: no mode ask, as 0.5.3 (issue 13 paused); the refresh read for the paced clock, owner 12-06)
+    protected override void OnResume() { base.OnResume(); MphRecomp.Frontend.FrontendSession.CloudResume(); _view.OnResume(); _renderer.ResumeAudio(); _refresh?.Stop(); _refresh = DisplayRefresh.Ask(this, askMode: !BuildFlags.Public); } // (public: no mode ask, as 0.5.3 (issue 13 paused); the refresh read for the paced clock, owner 12-06)
     DisplayRefresh? _refresh; // the screen's top refresh, and the game clock told what it runs at (DisplayRefresh.cs)
     protected override void OnDestroy() { _padRelease?.Detach(); _renderer.Shutdown(); _renderer.DisposeAudio(); base.OnDestroy(); }
 
@@ -306,6 +326,7 @@ public class CampaignActivity : Activity
                 // the pause menu: D-pad (a HAT axis on the Odin) and left stick move the focus, once per push
                 int hx = Step(e.GetAxisValue(Axis.HatX), 0.5f), hy = Step(e.GetAxisValue(Axis.HatY), 0.5f);
                 int sx = Step(e.GetAxisValue(Axis.X), 0.6f), sy = Step(e.GetAxisValue(Axis.Y), 0.6f);
+                MenuHold.Dir(hx != 0 ? hx : sx, -(hy != 0 ? hy : sy)); // (HUD editor DRAW: a held direction repeats the cursor)
                 float l2 = e.GetAxisValue(Axis.Ltrigger), r2 = e.GetAxisValue(Axis.Rtrigger);
                 if (_renderer.PauseMenu?.CaptureDevice != null)
                 {
@@ -385,11 +406,24 @@ public class CampaignActivity : Activity
         Keycode.DpadDown => PadButton.DpadDown,
         Keycode.DpadLeft => PadButton.DpadLeft,
         Keycode.DpadRight => PadButton.DpadRight,
+        // the AYN Odin's rear buttons, with M1 / M2 on "Default" in the Odin's own settings (set to a front button there they
+        // arrive as that button)
+        Keycode.ButtonC => PadButton.M1,
+        Keycode.ButtonZ => PadButton.M2,
         _ => null,
     };
 
+    // the Odin's own rear buttons (its built-in controller, 2020:0112): the menus don't use them. Not taken, Android turns
+    // button C / Z into a D-pad centre press, which the menus read as A. Another controller's keep that: on some, C and Z
+    // are front buttons (a Switch-order pad's A is button C)
+    internal static bool RearButton(Keycode k, KeyEvent? e) => k is Keycode.ButtonC or Keycode.ButtonZ
+        && e?.Device is { VendorId: 0x2020, ProductId: 0x0112 };
+
     public override bool OnKeyDown(Keycode keyCode, KeyEvent? e)
     {
+        if (keyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.Enter) MenuHold.Pad(true); // (HUD editor DRAW: held A draws)
+        if (keyCode is >= Keycode.DpadUp and <= Keycode.DpadRight) MenuHold.DpadKey(keyCode - Keycode.DpadUp, true); // (and a held D-pad repeats)
+        if (keyCode is Keycode.ButtonL1 or Keycode.ButtonR1) MenuHold.ShoulderKey(keyCode == Keycode.ButtonR1, true); // (and L / R held: shape width / height)
         if (_touchEditor != null)
         {
             if (e?.RepeatCount == 0 && keyCode is Keycode.Back or Keycode.Escape or Keycode.ButtonB) _touchEditor.Back();
@@ -502,8 +536,11 @@ public class CampaignActivity : Activity
         }
     }
 
+    TouchEdges? _edges;
+
     public override bool OnTouchEvent(MotionEvent? e)
     {
+        if (e != null) _edges?.ToCanvas(e);
         // the gun-adjust pause's bot switches (BotStuckToggle.cs): a tap on a switch's line of the status text flips it
         if (e != null && e.ActionMasked == MotionEventActions.Down && _renderer.GunPauseOpen
             && TextLine(_status, e.GetX(), e.GetY()) is int statusLine && _renderer.BotSwitchTap(_status!.Text ?? "", statusLine))
@@ -610,6 +647,9 @@ public class CampaignActivity : Activity
 
     public override bool OnKeyUp(Keycode keyCode, KeyEvent? e)
     {
+        if (keyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.Enter) MenuHold.Pad(false);
+        if (keyCode is >= Keycode.DpadUp and <= Keycode.DpadRight) MenuHold.DpadKey(keyCode - Keycode.DpadUp, false);
+        if (keyCode is Keycode.ButtonL1 or Keycode.ButtonR1) MenuHold.ShoulderKey(keyCode == Keycode.ButtonR1, false);
         if (_touchEditor != null) return true;
         // a button let go while the customizer waits: the capture commits once every pressed button is up (combos)
         if (_renderer.PauseMenu?.CaptureDevice != null

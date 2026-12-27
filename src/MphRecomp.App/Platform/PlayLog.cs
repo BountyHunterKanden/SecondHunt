@@ -97,7 +97,36 @@ public static class PlayLog
     static void Debug(string[] tags, string message) => Log.Debug("MPHPlay", tags, message);
 
     // "P2 TROOPER "name" (you)": the seat, its character as the menus name it, the nickname
+    // (kept per seat until something it says changes: named once or twice in every shot's and hit's line)
+    sealed class SeatName
+    {
+        public string Text = "";
+        public MatchPlayer? Seat;
+        public Hunter Hunter;
+        public string? Character, Skin, Nickname;
+        public bool Bot, Main;
+    }
+    static readonly SeatName?[] _who = new SeatName?[16];
+
     static string Who(int slot)
+    {
+        MatchPlayer? seat = LiveGame.Settings?.Players is { } seats && slot >= 0 && slot < seats.Count ? seats[slot] : null;
+        if (seat == null || slot >= _who.Length) return MakeWho(slot);
+        bool main = slot == PlayerEntity.MainPlayerIndex;
+        SeatName? kept = _who[slot];
+        if (kept == null || !ReferenceEquals(kept.Seat, seat) || kept.Hunter != seat.Hunter || kept.Character != seat.Character
+            || kept.Skin != seat.Skin || kept.Nickname != seat.Nickname || kept.Bot != seat.Bot || kept.Main != main)
+        {
+            _who[slot] = kept = new SeatName
+            {
+                Text = MakeWho(slot), Seat = seat, Hunter = seat.Hunter, Character = seat.Character, Skin = seat.Skin,
+                Nickname = seat.Nickname, Bot = seat.Bot, Main = main,
+            };
+        }
+        return kept.Text;
+    }
+
+    static string MakeWho(int slot)
     {
         if (slot < 0) return "the arena";
         var sb = new StringBuilder("P").Append(slot + 1);
@@ -162,7 +191,19 @@ public static class PlayLog
     static string[] Lower(string s) => s.Length == 0 ? [] : s.ToLowerInvariant().Split(':', StringSplitOptions.RemoveEmptyEntries);
 
     // "OmegaCannon" -> "Omega Cannon", "mp2:Grenchler" -> "mp2 Grenchler"
+    // (kept: the game's own names, asked on every shot and hit)
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _words = new();
+
     static string Words(string s)
+    {
+        if (_words.TryGetValue(s, out string? words)) return words;
+        words = MakeWords(s);
+        if (_words.Count >= 1024) _words.Clear();
+        _words[s] = words;
+        return words;
+    }
+
+    static string MakeWords(string s)
     {
         if (s.Length == 0) return "nothing";
         var sb = new StringBuilder(s.Length + 4);

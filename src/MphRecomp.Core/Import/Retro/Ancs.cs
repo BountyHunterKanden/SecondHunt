@@ -19,6 +19,10 @@ namespace MphRecomp.Import.Retro
             public uint Cmdl, Cskr, Cinf;
             public readonly List<(uint Index, string Name)> AnimNames = new();
             public readonly List<(uint Id, uint Parms, uint Anims)> PasStates = new();
+            // every PAS entry: its state, the animation (the character's own number: UsedAnims[n] is its index in the
+            // animation set) and its parameter values in the
+            // state's order (bool as 0 / 1). The gun import reads which clip the disc gives each gun action from it
+            public readonly List<(uint State, uint Anim, double[] Parms)> PasAnims = new();
             public readonly Dictionary<string, List<uint>> Particles = new();
             public readonly List<string> Aabbs = new();
             public readonly List<(string Name, List<(string Name, string Type, uint Id, string Bone)> Components)> Effects = new();
@@ -38,10 +42,22 @@ namespace MphRecomp.Import.Retro
             public readonly List<uint> Weights = new();
         }
 
+        // our own number for a blend record with its "outgoing animation keeps running" switch off
+        public const uint HeldBlend = 5;
+
         public sealed class AnimSet
         {
             public int Version;
             public readonly List<(string Name, MetaAnim Anim)> Anims = new();
+            // how the game goes from one animation to another (indices into Anims): the listed pairs, else the default.
+            // Kind 0 its own animation, 1 blend, 2 phase blend, 3 snap, HeldBlend a blend (1 or 2) whose outgoing animation
+            // stands still while the new one comes in; Seconds the blend time
+            public readonly List<(uint From, uint To, uint Kind, float Seconds)> Transitions = new();
+            // a kind 0 pair's own animation: the game goes From -> this -> To (each step by the set's transitions again)
+            public readonly Dictionary<(uint From, uint To), MetaAnim> TransitionAnims = new();
+            public (uint Kind, float Seconds) DefaultTransition = (3, 0);
+            // a change to animation To from any animation without a listed pair (looked up before the default)
+            public readonly List<(uint To, uint Kind, float Seconds)> HalfTransitions = new();
             public readonly List<(uint Anim, uint Evnt)> Resources = new();
             public int EventsAt = -1;   // Echoes: where its inline event sets start (EchoesEvents.Read)
         }
@@ -86,7 +102,18 @@ namespace MphRecomp.Import.Retro
             throw new KeyNotFoundException($"character {want}");
         }
 
-        static List<(uint, uint, uint)> Pas(Reader r)
+        // the animation-state table ("PAS4") that starts at `offset` of `b`: its entries (state, animation, parameters);
+        // `end`: the first byte after it. Corruption's characters (CHAR) carry the same table.
+        public static List<(uint State, uint Anim, double[] Parms)> PasTable(byte[] b, int offset, out int end)
+        {
+            var anims = new List<(uint State, uint Anim, double[] Parms)>();
+            var r = new Reader(b, offset);
+            Pas(r, anims);
+            end = r.O;
+            return anims;
+        }
+
+        static List<(uint, uint, uint)> Pas(Reader r, List<(uint State, uint Anim, double[] Parms)>? anims = null)
         {
             if (r.B.AsSpan(r.O, 4).SequenceEqual("PAS4"u8) == false)
             {
@@ -99,13 +126,33 @@ namespace MphRecomp.Import.Retro
             {
                 uint sid = r.U32(), np = r.U32(), na = r.U32();
                 int skip = 0;
+                var types = new uint[np];
                 for (uint k = 0; k < np; k++)
                 {
                     uint t = r.U32(); r.Skip(8);
+                    types[k] = t;
                     if (t is 0 or 1 or 2 or 4) { r.Skip(8); skip += 4; }
                     else if (t == 3) { r.Skip(2); skip += 1; }
                 }
-                r.Skip(checked((int)((4 + skip) * na)));
+                if (anims == null)
+                {
+                    r.Skip(checked((int)((4 + skip) * na)));
+                }
+                else
+                {
+                    for (uint k = 0; k < na; k++)
+                    {
+                        uint anim = r.U32();
+                        var vals = new double[np];
+                        for (int q = 0; q < np; q++)
+                        {
+                            if (types[q] == 3) vals[q] = r.U8();
+                            else if (types[q] == 2) vals[q] = r.F32();
+                            else if (types[q] is 0 or 1 or 4) vals[q] = (int)r.U32();
+                        }
+                        anims.Add((sid, anim, vals));
+                    }
+                }
                 states.Add((sid, np, na));
             }
             return states;
@@ -133,7 +180,7 @@ namespace MphRecomp.Import.Retro
                 if (ver < 10) r.S();
                 c.AnimNames.Add((idx, r.S()));
             }
-            c.PasStates.AddRange(Pas(r));
+            c.PasStates.AddRange(Pas(r, c.PasAnims));
             c.Particles["PART"] = U32List(r);
             c.Particles["SWHC"] = U32List(r);
             if (ver >= 6) c.Particles["unk"] = U32List(r);
@@ -218,12 +265,23 @@ namespace MphRecomp.Import.Retro
             throw new InvalidDataException($"meta anim type {t} at {r.O - 4:x}");
         }
 
-        static void Trans(Reader r)
+        // returns the transition's kind (0 its own animation, 1 blend, 2 phase blend, 3 snap, HeldBlend) and its blend time
+        static (uint Kind, float Seconds) Trans(Reader r) => Trans(r, out _);
+
+        static (uint Kind, float Seconds) Trans(Reader r, out MetaAnim? own)
         {
+            own = null;
             uint t = r.U32();
-            if (t == 0) { Meta(r); return; }
-            if (t is 1 or 2) { r.Skip(14); return; }
-            if (t == 3) return;
+            if (t == 0) { own = Meta(r); return (t, 0); }
+            if (t is 1 or 2)
+            {
+                float d = r.F32();
+                r.Skip(5); // the time's type, the character-space switch
+                bool runs = r.U8() != 0;
+                r.Skip(4);
+                return (runs ? t : HeldBlend, d);
+            }
+            if (t == 3) return (t, 0);
             throw new InvalidDataException($"meta trans {t} at {r.O - 4:x}");
         }
 
@@ -253,9 +311,16 @@ namespace MphRecomp.Import.Retro
             if (ver >= 2)
             {
                 uint nt = r.U32();
-                for (uint i = 0; i < nt; i++) { r.U32(); r.U32(); r.U32(); Trans(r); }
+                for (uint i = 0; i < nt; i++)
+                {
+                    r.U32();
+                    uint from = r.U32(), to = r.U32();
+                    (uint kind, float seconds) = Trans(r, out MetaAnim? own);
+                    set.Transitions.Add((from, to, kind, seconds));
+                    if (own != null) set.TransitionAnims[(from, to)] = own;
+                }
             }
-            Trans(r);
+            set.DefaultTransition = Trans(r);
             if (ver >= 3)
             {
                 uint nb = r.U32();
@@ -265,7 +330,12 @@ namespace MphRecomp.Import.Retro
             if (ver >= 4)
             {
                 uint nh = r.U32();
-                for (uint i = 0; i < nh; i++) { r.U32(); Trans(r); }
+                for (uint i = 0; i < nh; i++)
+                {
+                    uint to = r.U32();
+                    (uint kind, float seconds) = Trans(r);
+                    set.HalfTransitions.Add((to, kind, seconds));
+                }
             }
             if (echoes) set.EventsAt = r.O;
             if (!echoes)

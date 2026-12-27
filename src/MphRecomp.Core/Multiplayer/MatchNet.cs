@@ -17,6 +17,8 @@ namespace MphRecomp.Campaign
         private ItemSync? _itemSync;
         private long _itemsSentAt = long.MinValue;
         private long _statsSentAt = -1000;
+        private const int TouchJumpSteps = 6;
+        private readonly long[] _touchJumpUntil = new long[PlayerEntity.MaxPlayers];
 
         // host: every seat after this frame (and the items, every 4th frame or when they change; everyPart: always, for the
         // online deltas, which send only what changed anyway, with the online-only extras)
@@ -38,6 +40,10 @@ namespace MphRecomp.Campaign
             {
                 snap.Seats[i] = PlayerEntity.Players[i].NetCapture();
                 snap.Seats[i].Flags |= PlayerEntity.Players[i].NetTurretFlag; // (11-27: Weavel's turret up, NetFollowTurret)
+                // (12-25: a double tap jumps without the button, so the guests' copies never heard of it: no jump sound or pose there.
+                // It lasts one step here; held on for a few, as a press is, so a guest that misses a snapshot still gets it)
+                if (PlayerEntity.Players[i].NetTouchJump) _touchJumpUntil[i] = Frame + TouchJumpSteps;
+                if (Frame < _touchJumpUntil[i]) snap.Seats[i].Controls |= NetControls.Jump;
                 snap.Points[i] = (short)GameState.Points[i];
                 snap.Kills[i] = (short)GameState.Kills[i];
                 snap.Deaths[i] = (short)GameState.Deaths[i];
@@ -509,6 +515,11 @@ namespace MphRecomp.Multiplayer
                 // time); the prediction's like-for-like error says when the pose is really off
                 _host.ApplySnapshot(snap, _prediction != null && !Net.ClientPrediction.SnapFix ? OnlineSnapDistance
                     : _prediction != null ? 0f : 0.5f);
+                // (the ones that came with it, older: their poses only)
+                while (_online != null && _online.TryTakePassedSnapshot(out Net.Snapshot passed))
+                {
+                    if (passed.Tick < snap.Tick && local < passed.Seats.Length) _smoothing?.Add(passed, local, _seq);
+                }
                 _smoothing?.Add(snap, local, _seq);
                 if (_prediction != null)
                 {
@@ -586,6 +597,7 @@ namespace MphRecomp.Multiplayer
             OpenTK.Mathematics.Vector3 reportAt = self.Position + (_prediction?.Pending ?? OpenTK.Mathematics.Vector3.Zero);
             bool reportAlt = self.IsAltForm;
             OpenTK.Mathematics.Vector3 reportSpeed = self.Speed;
+            _smoothing?.ApplyJumps(local); // (the other players' double-tap jumps the host relayed)
             _host.Step(input);
             PlayerEntity me = _host.Player;
             // a switch made on this device (wheel, cycling, a predicted pickup) is asked of the host until the host has it
@@ -712,7 +724,8 @@ namespace MphRecomp.Multiplayer
                 PirateBlaster = host.PirateBlaster,
                 Crates = host.Crates, Breakables = host.Breakables, // (the same crates + breakables as the host's: ids, NetWorld)
                 ExtraCharacters = host.ExtraCharacters, // (shown only: the host's seats already have them stripped)
-                FruitySync = host.FruitySync
+                FruitySync = host.FruitySync,
+                CaptureColours = host.CaptureColours
             };
             for (int i = 0; i < host.Players.Count; i++)
             {

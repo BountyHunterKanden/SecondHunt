@@ -102,7 +102,7 @@ namespace MphRecomp.Multiplayer
         public bool? HoverWalk { get; set; }
         // Dark Samus's morph ball: the jump button hops it as high as a bomb jump and the bomb button held is Corruption's
         // Hyper Ball, paid from UA, instead of bombs (PlayerEntity.HostBallJump / HostHyperBall, docs/DARK_SAMUS_HYPER.md):
-        // null = on (off in a public build: MatchStart); replays recorded before it (format < 32) read as off, 32-44 as on,
+        // null = on (public builds since 0.7.0); replays recorded before it (format < 32) read as off, 32-44 as on,
         // and from format 45 the file says (ReplayFile), so they play exactly
         public bool? HyperBall { get; set; }
         // ...without the ball hop (owner 2026-10-18: "remove morph ball jump entirely for dark Samus"): null = on (no hop);
@@ -250,8 +250,8 @@ namespace MphRecomp.Multiplayer
         // null = on; replays recorded before it (format < 33) read as off, so they play exactly
         public bool? Paralyzer { get; set; }
         // Dark Samus's affinity weapon is the Hyper Beam (docs/DARK_SAMUS_HYPER.md H2, MphRead Metadata/HyperBeam.cs): her
-        // affinity pickups give it, and its full charge held is Hyper Mode rapid fire. null = on in a dev build, off in a
-        // public one (owner 2026-10-24: "dev only", as the Hyper Ball) and in served matches (SecondHunt.MatchHost); replays
+        // affinity pickups give it, and its full charge held is Hyper Mode rapid fire. null = on (public builds and
+        // served matches since 0.7.0); replays
         // say how the match played it from format 60 and older ones read as off, so they play exactly
         public bool? HyperBeam { get; set; }
 
@@ -343,6 +343,13 @@ namespace MphRecomp.Multiplayer
         // bots can't cross are dealt with; not on the wire); replays before format 111 read as off; off in the campaign
         // and First Hunt
         public bool? BotGoalReach { get; set; }
+        // the Trooper can't cling to the placer's invisible walls (owner 2026-12-25 "block the cling"; PlayerEntity
+        // .HostNoClingEntity): null = on (not on the wire); replays recorded before it (format < 513) read as off
+        public bool? PlacedWallNoCling { get; set; }
+        // Mining Plaza's bots pass over a pickup the room as it stands has no route to but will have (the Deathalt behind the
+        // shut gate; owner 2026-12-26 "Yes, for 0.6.3"; PlayerEntity.HostBotItemShut, PlayerAiItemShut.cs): null = on (not on
+        // the wire: the host's bots); replays recorded before it (format < 1665) read as off; off in the campaign and First Hunt
+        public bool? BotItemShut { get; set; }
         // Nodes bots' "our node is occupied" checks read the node's seats (owner's Nodes replay, Mining Plaza, 11-06: bots
         // stood beside enemy nodes; PlayerEntity.HostBotNodeOccupied): null = on (not on the wire); replays before format 85
         // read as off
@@ -382,6 +389,13 @@ namespace MphRecomp.Multiplayer
         // Main Quarry's crane magnet is solid to stand on and its jump pad 3 lands on it in both crane positions (owner 12-07;
         // MainQuarryCrane.Magnet): null = on (not on the wire); replays before format 113 read as off
         public bool? QuarryMagnet { get; set; }
+        // Main Quarry's crane top (cab roof, deck, mast, the boom the rope hangs from) can't be stood on (owner 2026-12-10;
+        // MainQuarryCrane.Roof): null = on (not on the wire); replays before format 3201 read as off
+        public bool? QuarryCraneTop { get; set; }
+        // a human's click inside the last 9 frames of a press-only weapon's cooldown (Volt Driver, Missile, Judicator,
+        // Magmaul) fires the frame the cooldown ends, so mashing fires at the cap (owner 2026-12-20; PlayerEntity.HostClickBuffer,
+        // PlayerParalyzer.cs): null = on (not on the wire); replays before format 129 read as off (the click is dropped)
+        public bool? ClickBuffer { get; set; }
         // Monitor Station's round platform sinks under a player (Arenas/Prime1Platform.cs, owner 12-01; not written: null = on,
         // replays before format 103 read it as off: the platform stays still, as it was)
         public bool? SinkPlatform { get; set; }
@@ -396,6 +410,13 @@ namespace MphRecomp.Multiplayer
         // and a LAN/online guest's pick of it works on the host): null = on; replays recorded before it (format < 27) read
         // as off, so they play exactly
         public bool? PirateBlasterKey { get; set; }
+        // the Hyper Beam in the beam pool as the Pirate Blaster is (owner 2026-12-23): its
+        // own weapon key, the Omega Cannon's slot kept, Echoes' weapon crates, a Dark Samus bot's check (PlayerEntity
+        // .HostHyperBeamPool, EchoesCrates.Hyper): null = on; replays recorded before it (format < 135) read as off
+        public bool? HyperBeamPool { get; set; }
+        // Dark Samus's missiles never home (owner 2026-12-23: that's Samus's affinity; PlayerEntity.HostPlainMissiles): null =
+        // on; replays recorded before it (format < 141) read as off, so they play exactly
+        public bool? DarkSamusPlainMissiles { get; set; }
         // the characters' abilities (the Trooper's Wall Cling + Scout Drone, Characters.AbilitiesFor) in a LAN/online match:
         // the host sets it (LAN protocol 9, online 8) and snapshots carry the state (Net/SeatAbilities); null = off there
         // (an older host, replays recorded before it: format < 22). Local matches have them whatever this says
@@ -519,6 +540,7 @@ namespace MphRecomp.Multiplayer
             }
         }
 
+
         // the palette slot a seat's body ends up in once the match starts: its team's (4 orange / 5 green, MphRead
         // GameState) in a team mode, else AssignRecolors' (worked out here without changing the seats). The 3rd/4th team
         // (blue / purple, 2026-12-03): LookAlikes.Variant 10 / 11, drawing only (their MPH Recolor is 5 / 4)
@@ -534,29 +556,120 @@ namespace MphRecomp.Multiplayer
         public const int MaxTeams = 4;
         public static int TeamsFor(GameMode mode) => mode == GameMode.Capture ? 2 : MaxTeams;
 
+        // the colours a seat can pick from: all four, in Capture too (two of them in a match, owner 2026-12-23: "keep a two
+        // team limit but change the octalith color depending on the teams"). Orange and green only with a host from before it
+        // (CaptureColours false: read back by UnpackTeam, never sent as such)
+        public bool? CaptureColours { get; set; }
+        public int TeamChoices => Mode == GameMode.Capture && CaptureColours == false ? 2 : MaxTeams;
+
+        // Capture's two teams from the seats' picks (-1 = none): the first two colours in seat order stay, a seat on a third
+        // (the mode was changed from one with four teams) loses its pick
+        private static void KeepTwo(int[] teams)
+        {
+            int a = -1, b = -1;
+            for (int i = 0; i < teams.Length; i++)
+            {
+                if (teams[i] < 0 || teams[i] == a || teams[i] == b) continue;
+                if (a < 0) a = teams[i];
+                else if (b < 0) b = teams[i];
+                else teams[i] = -1;
+            }
+        }
+
+        // the seats without a team (-1) onto the smaller of the two: orange / green, in Capture its two colours
+        public static int[] FillTeams(GameMode mode, int[] picks)
+        {
+            int[] teams = (int[])picks.Clone();
+            if (mode == GameMode.Capture) KeepTwo(teams);
+            (int low, int high) = mode == GameMode.Capture ? CaptureTeams.Pair(teams) : (0, 1);
+            int lows = teams.Count(t => t == low), highs = teams.Count(t => t == high);
+            for (int i = 0; i < teams.Length; i++)
+            {
+                if (teams[i] >= 0) continue;
+                teams[i] = lows <= highs ? low : high;
+                if (teams[i] == low) lows++;
+                else highs++;
+            }
+            return teams;
+        }
+
+        // a seat's TEAM moved to `team`. In Capture a third colour can't join two: it recolours the seat's whole side instead
+        public static int[] StepTeam(GameMode mode, int[] teams, int seat, int team)
+        {
+            int[] next = (int[])teams.Clone();
+            int was = teams[seat];
+            next[seat] = team;
+            if (mode == GameMode.Capture && next.Distinct().Count() > 2)
+            {
+                for (int i = 0; i < next.Length; i++) if (teams[i] == was) next[i] = team;
+            }
+            return next;
+        }
+
+        // a host's seat onto a team: the seats' own players change (they stay through a lobby's rebuilds)
+        public void PutTeam(int seat, int team)
+        {
+            if (seat < 0 || seat >= Players.Count) return;
+            if (Mode != GameMode.Capture || team < 0)
+            {
+                Players[seat].Team = team;
+                return;
+            }
+            int[] now = TeamAssignment(), next = StepTeam(Mode, now, seat, team);
+            for (int i = 0; i < next.Length; i++)
+            {
+                if (i == seat || Players[i].Team >= 0 || next[i] != now[i]) Players[i].Team = next[i];
+            }
+            // (the seats nobody has picked for would fill into another colour than they showed: kept too)
+            if (!TeamAssignment().SequenceEqual(next)) for (int i = 0; i < next.Length; i++) Players[i].Team = next[i];
+        }
+
+        // A seat's team and recolour as a match message or a replay file carries them. Capture: the team is its side (0 / 1),
+        // as every version plays it, and the recolour, which every version works out again itself (AssignRecolors), is 16 + the
+        // colour (31 = no pick). So an app from before 2026-12-23 plays the same match in orange and green, with no protocol or
+        // replay format change; without the 16 the sender is one, and its teams are read as it folds them (2, 3 = no pick)
+        private const int ColourMark = 0x10, NoColour = 0x1F;
+
+        public (int Team, int Recolor)[] PackTeams()
+        {
+            var seats = Players.Select(p => (p.Team, p.Recolor)).ToArray();
+            if (Mode != GameMode.Capture || CaptureColours == false) return seats;
+            int[] teams = TeamAssignment();
+            (int _, int high) = CaptureTeams.Pair(teams);
+            for (int i = 0; i < seats.Length; i++)
+            {
+                seats[i] = Players[i].Team < 0 ? (-1, NoColour) : (teams[i] == high ? 1 : 0, ColourMark | teams[i]);
+            }
+            return seats;
+        }
+
+        // the seats just read, back to colours
+        public void UnpackTeams()
+        {
+            if (Mode != GameMode.Capture) return;
+            bool marked = Players.Count > 0 && Players.All(p => (p.Recolor & ~0xF) == ColourMark);
+            CaptureColours = marked ? null : false;
+            foreach (MatchPlayer p in Players)
+            {
+                if (marked)
+                {
+                    int colour = p.Recolor & 0xF;
+                    p.Team = colour < MaxTeams ? colour : -1;
+                    p.Recolor = 0;
+                }
+                else if (p.Team >= 2)
+                {
+                    p.Team = -1;
+                }
+            }
+        }
+
         // Each seat's team in a team mode: explicit teams are kept, the rest fill whichever of orange / green is smaller.
         // Any split is fine (owner 2026-12-03 "I want all kind of unbalanced teams allowed"): 1 v 3, 1 v 7, 2 v 5
         public int[] TeamAssignment()
         {
-            int[] teams = new int[Players.Count];
-            int[] counts = new int[MaxTeams];
-            for (int i = 0; i < Players.Count; i++)
-            {
-                teams[i] = Players[i].Team >= 0 && Players[i].Team < TeamsFor(Mode) ? Players[i].Team : -1;
-                if (teams[i] >= 0)
-                {
-                    counts[teams[i]]++;
-                }
-            }
-            for (int i = 0; i < Players.Count; i++)
-            {
-                if (teams[i] < 0)
-                {
-                    teams[i] = counts[0] <= counts[1] ? 0 : 1;
-                    counts[teams[i]]++;
-                }
-            }
-            return teams;
+            int choices = TeamChoices;
+            return FillTeams(Mode, Players.Select(p => p.Team >= 0 && p.Team < choices ? p.Team : -1).ToArray());
         }
 
         // how many teams have a seat (TeamAssignment's); a team game needs two or more

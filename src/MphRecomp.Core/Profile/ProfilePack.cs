@@ -9,6 +9,7 @@ using System.Text.Json;
 using MphRecomp.Campaign;
 using MphRecomp.Config;
 using MphRecomp.Frontend;
+using MphRecomp.Online;
 
 namespace MphRecomp.Profile
 {
@@ -44,10 +45,23 @@ namespace MphRecomp.Profile
             yield return (FirstHuntFile, 0);
         }
 
+        // every file of the saves folder a pack holds (CLOUD SAVE's worker watches them: Profile/CloudSync.cs)
+        public static IEnumerable<string> SyncedSavePaths(string savesDir)
+        {
+            foreach ((string file, int slot) in SaveFiles())
+            {
+                yield return Path.Combine(savesDir, file);
+                if (slot > 0) yield return SpeedrunFile.PathFor(savesDir, slot);
+            }
+            yield return Path.Combine(savesDir, UnlockMarker);
+        }
+
         public static string FileNameFor(string name, DateTime now)
         {
             string safe = new string((name ?? "").Where(c => char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_').ToArray());
-            return $"SecondHunt-profile-{(safe.Length > 0 ? safe : "HUNTER")}-{now:yyyy-MM-dd}{Extension}";
+            // (to the second, so two exports never share a name: Android saved the second of a day as "... (1)" while the
+            // game's box named the first. Owner 2026-12-15)
+            return $"SecondHunt-profile-{(safe.Length > 0 ? safe : "HUNTER")}-{now:yyyy-MM-dd-HHmmss}{Extension}";
         }
 
         // ---- export ----
@@ -58,24 +72,31 @@ namespace MphRecomp.Profile
         {
             string tmp = path + ".tmp";
             ProfileManifest m;
-            using (FileStream fs = File.Create(tmp)) m = WriteTo(fs, license, settings, savesDir, appVersion);
+            // (an exported file names its hunter; a device that never went online gets its identity now, so its file has one)
+            string hunter = OnlineIdentity.LoadOrCreate(profileDir).FriendCode;
+            using (FileStream fs = File.Create(tmp)) m = WriteTo(fs, license, settings, savesDir, appVersion, hunter, null, profileDir);
             File.Move(tmp, path, overwrite: true);
             Remember(profileDir, savesDir);
             return m;
         }
 
         // The pack into a stream (CLOUD SAVE seals it: Profile/CloudSync.cs); profile_sync.json is left alone.
+        // deleted (CLOUD SAVE only): the saves deleted on some device since they were synced, by name with the hash they
+        // had then, so a device that still holds exactly that file deletes it too instead of putting it back (ApplyDeleted)
+        // hunter: the friend code of the online identity whose license this is (the license only ever merges into that
+        // hunter's: Apply)
         public static ProfileManifest WriteTo(Stream stream, HunterLicense license, RecompSettings settings, string savesDir,
-            string appVersion)
+            string appVersion, string? hunter, IReadOnlyDictionary<string, string>? deleted = null, string? profileDir = null)
         {
             ProfileManifest m = new()
             {
+                Code = hunter ?? "",
                 Format = Format, Version = Version, App = appVersion, CreatedUtc = DateTime.UtcNow,
                 Device = license.EnsureProfileDevice(), Name = license.Name, RankLevel = license.RankLevel,
                 RankPoints = license.RankPoints, Matches = license.Matches,
             };
-            string licenseJson = license.PackJson();
-            string settingsJson = ProfileSettingsKeys.Pick(settings);
+            string licenseJson = license.PackJson(hunter);
+            string settingsJson = ProfileSettingsKeys.Pick(settings, profileDir);
             using (ZipArchive zip = new(stream, ZipArchiveMode.Create, leaveOpen: true))
             {
                 Entry(zip, "license.json", Encoding.UTF8.GetBytes(licenseJson));
@@ -87,14 +108,14 @@ namespace MphRecomp.Profile
                 {
                     string from = Path.Combine(savesDir, file);
                     if (!File.Exists(from)) continue;
-                    byte[] data = File.ReadAllBytes(from);
+                    byte[] data = ReadShared(from);
                     if (slot > 0)
                     {
                         CampaignSlotSummary sum = saves.Summarize(slot);
                         if (!sum.Readable) continue; // (a broken file stays here)
                         m.Slots.Add(new ProfileSlot { Slot = slot, Percent = sum.CompletionPercent, PlaySeconds = sum.PlaySeconds, SavedAtUtc = sum.SavedAtUtc });
                         string splits = SpeedrunFile.PathFor(savesDir, slot);
-                        if (File.Exists(splits)) Entry(zip, "saves/" + Path.GetFileName(splits), File.ReadAllBytes(splits));
+                        if (File.Exists(splits)) Entry(zip, "saves/" + Path.GetFileName(splits), ReadShared(splits));
                     }
                     else
                     {
@@ -108,6 +129,13 @@ namespace MphRecomp.Profile
                     m.HuntersUnlocked = true;
                 }
                 if (m.Slots.Count > 0 || m.FirstHunt) m.Sections.Add("saves");
+                if (deleted != null)
+                {
+                    foreach (var kv in deleted.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                    {
+                        if (!File.Exists(Path.Combine(savesDir, kv.Key))) m.Deleted.Add(new ProfileDeleted { File = kv.Key, Hash = kv.Value });
+                    }
+                }
                 Entry(zip, "manifest.json", JsonSerializer.SerializeToUtf8Bytes(m, Options));
             }
             return m;
@@ -188,16 +216,30 @@ namespace MphRecomp.Profile
                 p.Slots.Add(plan);
                 if (slot > 0)
                 {
+                    CampaignSaveFile f;
                     try
                     {
-                        CampaignSaveFile f = CampaignSaves.FromJson(Encoding.UTF8.GetString(data));
-                        plan.There = Describe(f.Story != null ? SummaryOf(data, savesDir, slot) : null, f.SavedAtUtc);
+                        f = CampaignSaves.FromJson(Encoding.UTF8.GetString(data));
                     }
                     catch (Exception ex) when (ex is InvalidDataException or JsonException or ArgumentException)
                     {
                         plan.Action = SlotAction.Unreadable;
+                        plan.Why = $"{ex.GetType().Name}: {ex.Message}";
                         continue;
                     }
+                    // (2026-12-14, the Odin: a file that reads was called unreadable because its summary, only the text
+                    // a box shows, threw. The file's own read above is what decides; no summary = no description.)
+                    CampaignSlotSummary? sum = null;
+                    try
+                    {
+                        sum = f.Story != null ? SummaryOf(data, savesDir, slot) : null;
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or JsonException or ArgumentException or InvalidOperationException
+                        or NullReferenceException or IndexOutOfRangeException or KeyNotFoundException)
+                    {
+                        plan.Why = $"no summary ({ex.GetType().Name}: {ex.Message})";
+                    }
+                    plan.There = Describe(sum, f.SavedAtUtc);
                 }
                 else
                 {
@@ -210,8 +252,23 @@ namespace MphRecomp.Profile
                     plan.UseIncoming = true;
                     continue;
                 }
-                string hash = Hash(File.ReadAllBytes(here));
-                if (hash == Hash(data)) plan.Action = SlotAction.Same;
+                string hash = Hash(ReadShared(here));
+                if (hash == Hash(data))
+                {
+                    plan.Action = SlotAction.Same;
+                    // The same campaign file on both sides with other speedrun splits (a split saved between two saves of
+                    // the file): the pack's are taken when this device hasn't changed its own since the last sync, else
+                    // this device's stay and go up. Before 2026-12-14 splits only travelled with a file that was taken,
+                    // so each device kept its own and CLOUD SAVE sent them back and forth.
+                    string splitsName = $"speedrun{slot}.json";
+                    if (slot > 0 && p.Saves.TryGetValue(splitsName, out byte[]? theirSplits))
+                    {
+                        string mine = SpeedrunFile.PathFor(savesDir, slot);
+                        string? mineHash = File.Exists(mine) ? Hash(ReadShared(mine)) : null;
+                        plan.TakeSplits = mineHash != Hash(theirSplits)
+                            && (mineHash == null || seen.TryGetValue(splitsName, out string? lastSplits) && lastSplits == mineHash);
+                    }
+                }
                 else if (seen.TryGetValue(file, out string? last) && last == hash) plan.Action = SlotAction.Take;
                 else plan.Action = SlotAction.Conflict;
                 if (slot > 0)
@@ -266,10 +323,49 @@ namespace MphRecomp.Profile
         // saves each slot's plan picked. Saves nothing but the save files and profile_sync.json: the caller saves the
         // license and the settings (their own Save, with their own backups). profileDir null: profile_sync.json is left
         // alone (CLOUD SAVE keeps its own). Returns log lines.
-        public static List<string> Apply(ProfileImport p, HunterLicense? license, RecompSettings? settings, string savesDir, string? profileDir)
+        // hunter: this device's friend code (null = it has no online identity). A license is one hunter's: the pack's merges
+        // only when the pack names this same hunter (SameHunter). Any other pack (another hunter's, or an old one that
+        // names nobody) gives its saves and settings and leaves the license alone, so nobody's rank, unlocks or numbers
+        // reach another hunter through a file or the cloud.
+        // The manifest's code is plain text anyone can change, so it isn't believed alone (2026-12-15): the license inside
+        // names its hunter under its own signature (HunterLicense.Hunter), and that has to be this hunter too.
+        // trusted (CLOUD SAVE: the hub gave this copy to this hunter's own key): a license from before licenses named
+        // their hunter is taken as well.
+        public static bool SameHunter(ProfileImport p, string? hunter, bool trusted = false)
+        {
+            if (string.IsNullOrEmpty(hunter) || p.Manifest.Code != hunter) return false;
+            string named = LicenseHunter(p.LicenseJson);
+            return named == hunter || named == "" && trusted;
+        }
+
+        // the hunter a pack's license names ("" = none, or no license that reads)
+        static string LicenseHunter(string? licenseJson)
+        {
+            if (licenseJson == null) return "";
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(licenseJson);
+                return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(nameof(HunterLicense.Hunter), out JsonElement h)
+                    && h.ValueKind == JsonValueKind.String ? h.GetString() ?? "" : "";
+            }
+            catch (JsonException)
+            {
+                return "";
+            }
+        }
+
+        public static List<string> Apply(ProfileImport p, HunterLicense? license, RecompSettings? settings, string savesDir, string? profileDir,
+            string? hunter, bool trusted = false)
         {
             List<string> log = new();
-            if (license != null && p.LicenseJson != null)
+            if (license != null && p.LicenseJson != null && !SameHunter(p, hunter, trusted))
+            {
+                string named = LicenseHunter(p.LicenseJson);
+                if (p.Manifest.Code == hunter && !string.IsNullOrEmpty(hunter))
+                    log.Add($"profile: the pack says hunter {hunter} but its license {(named == "" ? "names no hunter" : "names hunter " + named)}: license left out");
+                else log.Add($"profile: the pack's license is {(p.Manifest.Code == "" ? "no named hunter's" : "hunter " + p.Manifest.Code + "'s")}, this device is {(string.IsNullOrEmpty(hunter) ? "no hunter yet" : hunter)}: license left out");
+            }
+            else if (license != null && p.LicenseJson != null)
             {
                 HunterLicense.FileCheck check = HunterLicense.Check(p.LicenseJson);
                 HunterLicense? other = check is HunterLicense.FileCheck.Signed or HunterLicense.FileCheck.Edited or HunterLicense.FileCheck.Unsigned
@@ -306,6 +402,14 @@ namespace MphRecomp.Profile
                 }
                 log.Add($"profile: {plan.File} taken from the pack ({plan.There})" + (kept != null ? $", this device's kept as {BeforeSyncFolder}/{Path.GetFileName(kept)}" : ""));
             }
+            foreach (SlotPlan plan in p.Slots.Where(s => s.TakeSplits && s.Action == SlotAction.Same))
+            {
+                string splitsName = $"speedrun{plan.Slot}.json";
+                if (!p.Saves.TryGetValue(splitsName, out byte[]? splits)) continue;
+                // (this device's are the ones synced last, which the other device has moved on from: nothing to keep)
+                WriteFile(Path.Combine(savesDir, splitsName), splits);
+                log.Add($"profile: {splitsName} taken from the pack (the splits of a file both have)");
+            }
             if (p.HuntersUnlocked && !File.Exists(saves.UnlockMarkerPath))
             {
                 Directory.CreateDirectory(savesDir);
@@ -313,6 +417,31 @@ namespace MphRecomp.Profile
                 log.Add("profile: campaign hunters unlocked (from the pack)");
             }
             if (profileDir != null) Remember(profileDir, savesDir);
+            return log;
+        }
+
+        // CLOUD SAVE: the saves another device deleted (the pack's manifest). One this device still has exactly as it was
+        // then (the same hash) goes to saves/before_sync/ with its splits; one changed here since stays, and goes back up
+        // with the next put. Returns log lines.
+        public static List<string> ApplyDeleted(ProfileImport p, string savesDir)
+        {
+            List<string> log = new();
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
+            foreach (ProfileDeleted d in p.Manifest.Deleted)
+            {
+                (string file, int slot) = SaveFiles().FirstOrDefault(f => f.File == d.File);
+                if (file == null || p.Saves.ContainsKey(file)) continue; // (not a save's name; or the pack has the file again)
+                string here = Path.Combine(savesDir, file);
+                if (!File.Exists(here)) continue;
+                if (Hash(ReadShared(here)) != d.Hash)
+                {
+                    log.Add($"profile: {file} was deleted on another device but changed here: kept");
+                    continue;
+                }
+                string? kept = KeepBeforeSync(savesDir, file, stamp, move: true);
+                if (slot > 0) KeepBeforeSync(savesDir, $"speedrun{slot}.json", stamp, move: true);
+                log.Add($"profile: {file} deleted (it was deleted on another device), kept as {BeforeSyncFolder}/{Path.GetFileName(kept)}");
+            }
             return log;
         }
 
@@ -325,16 +454,127 @@ namespace MphRecomp.Profile
             Directory.CreateDirectory(dir);
             string to = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(file)}_{stamp}{Path.GetExtension(file)}");
             for (int i = 2; File.Exists(to); i++) to = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(file)}_{stamp}~{i}{Path.GetExtension(file)}");
-            if (move) File.Move(from, to);
+            if (move)
+            {
+                lock (FileGate) File.Move(from, to); // (CLOUD SAVE's worker may be reading it)
+            }
             else File.Copy(from, to);
             return to;
+        }
+
+        // ---- saves/before_sync/: bringing one back (APP > FILES > REPLACED FILES, RecompMenus.Profile.cs) ----
+
+        // every copy in saves/before_sync/ (a sync or an import replaced the save, or it was deleted: here with DELETE, or
+        // on another device), the one kept last first. When it was kept is the stamp in its name: the file's own time is
+        // when it was last SAVED (a move keeps it), which named and ordered them wrongly (owner 2026-12-15: "i deleted 3
+        // but its offering file one with yesterdays time"). A copy that is the file in its place now isn't listed, and of
+        // copies with the same content only the newest is.
+        public static List<ReplacedSave> Replaced(string savesDir)
+        {
+            List<ReplacedSave> list = new();
+            string dir = Path.Combine(savesDir, BeforeSyncFolder);
+            if (!Directory.Exists(dir)) return list;
+            foreach ((string file, int slot) in SaveFiles())
+            {
+                string stem = Path.GetFileNameWithoutExtension(file), ext = Path.GetExtension(file);
+                string inPlace = Path.Combine(savesDir, file);
+                HashSet<string> seen = new();
+                try
+                {
+                    if (File.Exists(inPlace)) seen.Add(Hash(ReadShared(inPlace)));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+                foreach (string kept in Directory.GetFiles(dir, stem + "_*" + ext).OrderByDescending(k => KeptAt(k, stem)))
+                {
+                    string what = "first hunt records";
+                    try
+                    {
+                        byte[] data = ReadShared(kept);
+                        if (!seen.Add(Hash(data))) continue;
+                        if (slot > 0)
+                        {
+                            CampaignSaveFile f = CampaignSaves.FromJson(Encoding.UTF8.GetString(data));
+                            what = Describe(f.Story != null ? SummaryOf(data, savesDir, slot) : null, f.SavedAtUtc);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
+                    {
+                        continue; // (not a save this game reads: nothing to bring back)
+                    }
+                    list.Add(new ReplacedSave { File = file, Slot = slot, Path = kept, ReplacedUtc = KeptAt(kept, stem), What = what });
+                }
+            }
+            return list.OrderByDescending(r => r.ReplacedUtc).ToList();
+        }
+
+        // when a copy went to before_sync: the stamp KeepBeforeSync put in its name (local time; "~2" after it = a second
+        // one in the same second); a name without one falls back to the file's time
+        private static DateTime KeptAt(string path, string stem)
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
+            string stamp = name.Length > stem.Length + 1 ? name[(stem.Length + 1)..] : "";
+            int tilde = stamp.IndexOf('~');
+            if (tilde >= 0) stamp = stamp[..tilde];
+            return DateTime.TryParseExact(stamp, "yyyy-MM-dd_HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeLocal | System.Globalization.DateTimeStyles.AdjustToUniversal, out DateTime at)
+                ? at : File.GetLastWriteTimeUtc(path);
+        }
+
+        // puts a replaced save back in its place; the one there now goes to before_sync first (so this can be undone the
+        // same way), and the splits kept with it (the same stamp) come back too. Returns a log line.
+        public static string BringBack(string savesDir, ReplacedSave r)
+        {
+            byte[] data = ReadShared(r.Path);
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
+            string? kept = KeepBeforeSync(savesDir, r.File, stamp, move: true);
+            if (r.Slot > 0)
+            {
+                string splitsName = $"speedrun{r.Slot}.json";
+                KeepBeforeSync(savesDir, splitsName, stamp, move: true);
+                string oldStamp = Path.GetFileNameWithoutExtension(r.Path)[(Path.GetFileNameWithoutExtension(r.File).Length + 1)..];
+                string oldSplits = Path.Combine(Path.GetDirectoryName(r.Path)!, $"speedrun{r.Slot}_{oldStamp}.json");
+                if (File.Exists(oldSplits)) WriteFile(Path.Combine(savesDir, splitsName), ReadShared(oldSplits));
+            }
+            WriteFile(Path.Combine(savesDir, r.File), data);
+            CloudSync.Changed($"{r.File} brought back"); // (CLOUD SAVE: it goes up as this device's change)
+            return $"profile: {r.File} brought back from {BeforeSyncFolder}/{Path.GetFileName(r.Path)} ({r.What})"
+                + (kept != null ? $", the one it replaced kept as {BeforeSyncFolder}/{Path.GetFileName(kept)}" : "");
+        }
+
+        // CLOUD SAVE's worker reads the synced files from its own thread while the game saves them (to a .tmp, then moved
+        // over the file). On Windows a file that is open, shared or not, can't be moved over: the save threw "access
+        // denied" (2026-12-14, found by -cloudsavetest). So the worker reads them under FileGate, and every save that
+        // moves a file into place does the move under it (MoveOver). Held for the few ms of a read; never over the network.
+        public static readonly object FileGate = MphRecomp.Online.PlayerMutes.WriteGate; // (one lock: the mute list's save is compiled without this class)
+
+        public static void MoveOver(string tmp, string path)
+        {
+            lock (FileGate) File.Move(tmp, path, overwrite: true);
+        }
+
+        // (and a read that lets a save that writes the file in place go on)
+        public static byte[] ReadShared(string path)
+        {
+            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using MemoryStream ms = new();
+            fs.CopyTo(ms);
+            return ms.ToArray();
+        }
+
+        public static string ReadSharedText(string path)
+        {
+            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using StreamReader reader = new(fs, Encoding.UTF8);
+            return reader.ReadToEnd();
         }
 
         static void WriteFile(string path, byte[] data)
         {
             string tmp = path + ".tmp";
             File.WriteAllBytes(tmp, data);
-            File.Move(tmp, path, overwrite: true);
+            MoveOver(tmp, path);
         }
 
         // ---- profile_sync.json: the saves' hashes at the last export or import (this device's own; never in a pack) ----
@@ -348,14 +588,113 @@ namespace MphRecomp.Profile
             foreach ((string file, _) in SaveFiles())
             {
                 string path = Path.Combine(savesDir, file);
-                if (File.Exists(path)) hashes[file] = Hash(File.ReadAllBytes(path));
+                if (File.Exists(path)) hashes[file] = Hash(ReadShared(path));
             }
             return hashes;
         }
 
+        // What a profile holds whichever device packed it (NeutralJson, the synced settings, the saves, the unlock), as
+        // one hash: of this device's, and of a pack's. Equal after a pull = the cloud already has all this device has, so
+        // nothing is put. (2026-12-14: every pull was followed by a put, two devices answered each other's puts and used
+        // up the hunter's put allowance, and a real change then waited behind it.)
+        public static string NeutralHash(HunterLicense license, RecompSettings settings, string savesDir, string? profileDir)
+        {
+            Dictionary<string, string> saves = SaveHashes(savesDir);
+            foreach ((_, int slot) in SaveFiles())
+            {
+                string splits = slot > 0 ? SpeedrunFile.PathFor(savesDir, slot) : "";
+                if (slot > 0 && File.Exists(splits)) saves[Path.GetFileName(splits)] = Hash(ReadShared(splits));
+            }
+            CampaignSaves cs = new(savesDir);
+            return Neutral(license.NeutralJson(), ProfileSettingsKeys.Pick(settings, profileDir), saves,
+                cs.HuntersUnlocked() || File.Exists(cs.UnlockMarkerPath));
+        }
+
+        // (settings: the pack's own, before any merge) null: the pack has no license or settings to compare
+        public static string? NeutralHash(ProfileImport p, string? settings)
+        {
+            string? license = HunterLicense.NeutralJson(p.LicenseJson);
+            if (license == null || settings == null) return null;
+            Dictionary<string, string> saves = new();
+            foreach (var kv in p.Saves) saves[kv.Key] = Hash(kv.Value);
+            return Neutral(license, settings, saves, p.HuntersUnlocked);
+        }
+
+        static string Neutral(string license, string settings, Dictionary<string, string> saves, bool unlocked)
+        {
+            // (the text itself, not a hash of it: NeutralDiff names what differs, for the log)
+            StringBuilder sb = new();
+            sb.Append(Canon(license)).Append(NeutralSep).Append(Canon(settings)).Append(NeutralSep);
+            sb.Append('{').Append(string.Join(",", saves.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"\"{kv.Key}\":\"{kv.Value}\""))).Append('}');
+            sb.Append(NeutralSep).Append(unlocked ? "{\"unlocked\":true}" : "{\"unlocked\":false}");
+            return sb.ToString();
+        }
+
+        const char NeutralSep = '\u0001';
+
+        // what differs between two NeutralHash texts, by name: "license: SavedAt, TotalSeconds; settings: MusicVolume"
+        public static string NeutralDiff(string? a, string? b)
+        {
+            if (a == null || b == null) return "nothing to compare with";
+            if (a == b) return "nothing";
+            string[] pa = a.Split(NeutralSep), pb = b.Split(NeutralSep);
+            if (pa.Length != 4 || pb.Length != 4) return "unknown";
+            string[] names = { "license", "settings", "saves", "unlock" };
+            List<string> parts = new();
+            for (int i = 0; i < 4; i++)
+            {
+                if (pa[i] == pb[i]) continue;
+                List<string> keys = new();
+                try
+                {
+                    var oa = System.Text.Json.Nodes.JsonNode.Parse(pa[i])!.AsObject();
+                    var ob = System.Text.Json.Nodes.JsonNode.Parse(pb[i])!.AsObject();
+                    foreach (string k in oa.Select(kv => kv.Key).Union(ob.Select(kv => kv.Key)).OrderBy(k => k, StringComparer.Ordinal))
+                    {
+                        if ((oa[k]?.ToJsonString() ?? "(none)") != (ob[k]?.ToJsonString() ?? "(none)")) keys.Add(k);
+                    }
+                }
+                catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+                {
+                    keys.Add("unreadable");
+                }
+                parts.Add($"{names[i]}: {string.Join(", ", keys.Take(12))}{(keys.Count > 12 ? $" (+{keys.Count - 12})" : "")}");
+            }
+            return string.Join("; ", parts);
+        }
+
+        // JSON with every object's keys in order
+        static string Canon(string json)
+        {
+            static System.Text.Json.Nodes.JsonNode? Sort(System.Text.Json.Nodes.JsonNode? n)
+            {
+                if (n is System.Text.Json.Nodes.JsonObject o)
+                {
+                    System.Text.Json.Nodes.JsonObject r = new();
+                    foreach (var kv in o.OrderBy(kv => kv.Key, StringComparer.Ordinal)) r[kv.Key] = Sort(kv.Value?.DeepClone());
+                    return r;
+                }
+                if (n is System.Text.Json.Nodes.JsonArray a)
+                {
+                    System.Text.Json.Nodes.JsonArray r = new();
+                    foreach (var v in a) r.Add(Sort(v?.DeepClone()));
+                    return r;
+                }
+                return n?.DeepClone();
+            }
+            try
+            {
+                return Sort(System.Text.Json.Nodes.JsonNode.Parse(json))?.ToJsonString() ?? "";
+            }
+            catch (JsonException)
+            {
+                return json;
+            }
+        }
+
         // what a pack of this profile would hold, as one hash (not the zip's bytes: those carry times): CLOUD SAVE puts
         // only when it changed
-        public static string ContentHash(HunterLicense license, RecompSettings settings, string savesDir)
+        public static string ContentHash(HunterLicense license, RecompSettings settings, string savesDir, string? profileDir = null)
         {
             using IncrementalHash h = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Add(string name, byte[] data)
@@ -363,14 +702,14 @@ namespace MphRecomp.Profile
                 h.AppendData(Encoding.UTF8.GetBytes(name + ":" + data.Length + ":"));
                 h.AppendData(data);
             }
-            Add("license", Encoding.UTF8.GetBytes(license.PackJson()));
-            Add("settings", Encoding.UTF8.GetBytes(ProfileSettingsKeys.Pick(settings)));
+            Add("license", Encoding.UTF8.GetBytes(license.PutJson())); // (without the game time, which runs on in the menus)
+            Add("settings", Encoding.UTF8.GetBytes(ProfileSettingsKeys.Pick(settings, profileDir)));
             foreach ((string file, int slot) in SaveFiles())
             {
                 string path = Path.Combine(savesDir, file);
-                if (File.Exists(path)) Add(file, File.ReadAllBytes(path));
+                if (File.Exists(path)) Add(file, ReadShared(path));
                 string splits = slot > 0 ? SpeedrunFile.PathFor(savesDir, slot) : "";
-                if (slot > 0 && File.Exists(splits)) Add(Path.GetFileName(splits), File.ReadAllBytes(splits));
+                if (slot > 0 && File.Exists(splits)) Add(Path.GetFileName(splits), ReadShared(splits));
             }
             CampaignSaves saves = new(savesDir);
             Add(UnlockMarker, new[] { (byte)(saves.HuntersUnlocked() || File.Exists(saves.UnlockMarkerPath) ? 1 : 0) });
@@ -406,6 +745,7 @@ namespace MphRecomp.Profile
         public string App { get; set; } = "";
         public DateTime CreatedUtc { get; set; }
         public string Device { get; set; } = "";
+        public string Code { get; set; } = ""; // the hunter's friend code ("" = a pack from before 2026-12-14: names nobody)
         public string Name { get; set; } = "";
         public int RankLevel { get; set; }
         public int RankPoints { get; set; }
@@ -414,6 +754,14 @@ namespace MphRecomp.Profile
         public List<ProfileSlot> Slots { get; set; } = new();
         public bool FirstHunt { get; set; }
         public bool HuntersUnlocked { get; set; }
+        public List<ProfileDeleted> Deleted { get; set; } = new();
+    }
+
+    // a save deleted on a device after it was synced: its name in saves/ and the hash it had
+    public sealed class ProfileDeleted
+    {
+        public string File { get; set; } = "";
+        public string Hash { get; set; } = "";
     }
 
     public sealed class ProfileSlot
@@ -430,6 +778,16 @@ namespace MphRecomp.Profile
         public Dictionary<string, string> Hashes { get; set; } = new();
     }
 
+    // a save in saves/before_sync/ (ProfilePack.Replaced)
+    public sealed class ReplacedSave
+    {
+        public string File { get; set; } = ""; // its name in saves/
+        public int Slot { get; set; } // 1-3, 0 = First Hunt's
+        public string Path { get; set; } = "";
+        public DateTime ReplacedUtc { get; set; }
+        public string What { get; set; } = "";
+    }
+
     public enum SlotAction { Take, Same, Conflict, Unreadable }
 
     public sealed class SlotPlan
@@ -439,8 +797,11 @@ namespace MphRecomp.Profile
         public SlotAction Action { get; set; }
         public string Here { get; set; } = "";
         public string There { get; set; } = "";
+        public string Why { get; set; } = ""; // (why it can't be read, or why it has no summary: for the log)
         // the pack's copy replaces this device's
         public bool UseIncoming { get; set; }
+        // the campaign file is the same on both sides and the pack's speedrun splits replace this device's (Plan)
+        public bool TakeSplits { get; set; }
     }
 
     public sealed class ProfileImport

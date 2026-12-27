@@ -36,12 +36,16 @@ internal static class CampaignGlCache
         try { file = Path.Combine(AppPlatform.CacheDir, "glprog", key + ".bin"); }
         catch (Exception ex) { Log.Warn(Tag, "GL program cache: no cache dir: " + ex.Message); }
         string how = "from its saved binary";
-        p = file != null ? FromBinary(file) : 0;
-        if (p == 0)
+        // (12-10) a driver that dies loading or compiling a program leaves this name for the next start's crash report
+        using (MphRecomp.Diagnostics.CrashCrumb.Step($"GL program {name}: loading its saved binary / compiling"))
         {
-            how = "compiled";
-            p = Link(vs, fs, name);
-            if (p != 0 && file != null) how += Save(p, file) ? " (binary saved)" : " (binary not saved)";
+            p = file != null ? FromBinary(file) : 0;
+            if (p == 0)
+            {
+                how = "compiled";
+                p = Link(vs, fs, name);
+                if (p != 0 && file != null) how += Save(p, file) ? " (binary saved)" : " (binary not saved)";
+            }
         }
         Log.Info(Tag, $"GL program {name}: {how} in {sw.Elapsed.TotalMilliseconds:0.0} ms");
         if (p != 0) _programs[key] = p;

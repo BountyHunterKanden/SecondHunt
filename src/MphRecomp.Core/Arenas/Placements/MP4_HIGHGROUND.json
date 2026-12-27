@@ -2,7 +2,7 @@
   "Room": "MP4 HIGHGROUND",
   "RoomId": 97,
   "Arena": "High Ground",
-  "Saved": "2026-10-11 10:40:34",
+  "Saved": "2026-12-27 01:58:34",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -21,9 +21,30 @@
         -2.888
       ],
       "RespawnSeconds": 10
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        10.638,
+        11.595,
+        0.503
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        10.57,
+        11.595,
+        -1.251
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

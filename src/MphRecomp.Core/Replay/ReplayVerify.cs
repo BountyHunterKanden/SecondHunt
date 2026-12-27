@@ -13,14 +13,17 @@ namespace MphRecomp.Replay
         public readonly record struct Result(bool Exact, int Steps, int Recorded, int FailedAt, string? Refused,
             double MsPerStep)
         {
+            // stopped by Run's cancel before the end (nothing settled)
+            public bool Cancelled { get; init; }
             public string Verdict => Refused != null ? "REFUSED: " + Refused
                 : FailedAt >= 0 ? $"NOT EXACT from step {FailedAt} of {Recorded} ({MsPerStep:0.000} ms/step)"
                 : !Exact ? $"NOT EXACT: ended at step {Steps}, the recording has {Recorded}"
                 : $"exact, {Steps} steps ({MsPerStep:0.000} ms/step)";
         }
 
-        // afterStep(step, scene): after each step, before its check (diagnosis: ReplayState.Dump)
-        public static Result Run(ReplayFile file, Action<int, Scene>? afterStep = null)
+        // afterStep(step, scene): after each step, before its check (diagnosis: ReplayState.Dump). cancel: asked each step,
+        // true stops it (Result.Cancelled: the menus' check pausing for a match, ReplayProof)
+        public static Result Run(ReplayFile file, Action<int, Scene>? afterStep = null, Func<bool>? cancel = null)
         {
             string? why = ReplayPlayer.CheckBeforeStart(file);
             if (why != null)
@@ -39,6 +42,10 @@ namespace MphRecomp.Replay
                 var sw = Stopwatch.StartNew();
                 while (!host.Ended && player.TryNext(out CampaignInput input))
                 {
+                    if (cancel?.Invoke() == true)
+                    {
+                        return new Result(false, (int)host.Frame, file.Steps.Count, -1, null, 0) { Cancelled = true };
+                    }
                     host.Step(input);
                     afterStep?.Invoke(player.Position, host.Scene);
                     if (!player.Check(host.Scene))

@@ -56,7 +56,8 @@ internal static class CampaignGyro
     }
 }
 
-internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyroAimSource
+internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyroAimSource,
+    Android.Hardware.Display.DisplayManager.IDisplayListener
 {
     public const string Tag = "MPHGyro";
     const int GyroPeriodUs = 5000;   // 200 Hz: the most Android 12+ allows without HIGH_SAMPLING_RATE_SENSORS
@@ -72,7 +73,14 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
     readonly Intent? _intent;
     HandlerThread? _thread;
     Handler? _handler;
-    SurfaceOrientation _rotation;
+    volatile SurfaceOrientation _rotation; // written on the main thread (display turned) and the sensor thread (poll)
+    Android.Hardware.Display.DisplayManager? _displays;
+    // the activity's display as DisplayManager has it: its Rotation is the system's own. Activity.Display's comes from
+    // the activity's last configuration, which can still be the old turn when OnDisplayChanged runs (Odin 12-26: one
+    // flip back in a campaign never reached the gyro)
+    Display? _display;
+    Java.Lang.Runnable? _rotationPoll; // and a re-read twice a second while the sensors run, in case a turn's callback is missed
+    const int RotationPollMs = 500;
     long _lastGyroNs, _lastAccelNs;
     bool _enabled, _registered, _resumed, _log;
     readonly object _stateLock = new(); // the UI thread (lifecycle) and the GL thread (pause menu) both start/stop
@@ -99,6 +107,12 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
         _log = intent?.GetStringExtra("gyrolog") == "1";
         ApplySettings();
         PadGyros.Changed += PadsChanged;
+        // the game screen is sensor landscape (a controller with its plug on the left holds the phone upside down):
+        // a 180-degree turn mid-play keeps the size, so no config change comes; follow the display instead
+        _displays = (Android.Hardware.Display.DisplayManager?)activity.GetSystemService(Context.DisplayService);
+        _display = _displays?.GetDisplay(ActivityDisplayId());
+        _displays?.RegisterDisplayListener(this, null);
+        _rotationPoll = new Java.Lang.Runnable(PollRotation);
         if (_gyroscope != null)
         {
             Log.Info(Tag, $"gyroscope: {_gyroscope.Name} ({_gyroscope.Vendor}), max {_gyroscope.MaximumRange:0.#} rad/s, "
@@ -267,6 +281,8 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
         }
         _listening = manager;
         _registered = true;
+        _handler!.RemoveCallbacks(_rotationPoll!);
+        _handler.PostDelayed(_rotationPoll!, RotationPollMs);
         Log.Info(Tag, pad
             ? $"sensors on: controller \"{padName}\" ({gyro.Name}, max {gyro.MaximumRange:0.#} deg/s; "
                 + $"accelerometer {accel?.Name ?? "none"}), turn axis {_padAxis}"
@@ -282,6 +298,7 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
         _listening?.UnregisterListener(this);
         _listening = null;
         _registered = false;
+        if (_rotationPoll != null) _handler?.RemoveCallbacks(_rotationPoll);
         _onPad = false;
         Aim.Reset();
         Aim.Bias = default;
@@ -306,13 +323,31 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
             Stop();
         }
         PadGyros.Changed -= PadsChanged;
+        _displays?.UnregisterDisplayListener(this);
+        _displays = null;
+        _display = null;
         _thread?.QuitSafely();
         _thread = null;
         _handler = null;
     }
 
+    int ActivityDisplayId()
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            return _activity.Display?.DisplayId ?? Display.DefaultDisplay;
+        }
+#pragma warning disable CA1422 // the activity's display via WindowManager: the only way before API 30
+        return _activity.WindowManager?.DefaultDisplay?.DisplayId ?? Display.DefaultDisplay;
+#pragma warning restore CA1422
+    }
+
     SurfaceOrientation DisplayRotation()
     {
+        if (_display is { } display)
+        {
+            return display.Rotation;
+        }
         if (OperatingSystem.IsAndroidVersionAtLeast(30))
         {
             return _activity.Display?.Rotation ?? SurfaceOrientation.Rotation0;
@@ -321,6 +356,27 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
         return _activity.WindowManager?.DefaultDisplay?.Rotation ?? SurfaceOrientation.Rotation0;
 #pragma warning restore CA1422
     }
+
+    void RefreshRotation(string why)
+    {
+        SurfaceOrientation rotation = DisplayRotation();
+        if (rotation == _rotation) return;
+        _rotation = rotation;
+        Log.Info(Tag, $"display turned: {rotation} ({why})");
+    }
+
+    // the screen turned (landscape <-> reverse landscape): the handheld's axes map to the screen the other way round
+    public void OnDisplayChanged(int displayId) => RefreshRotation("display callback");
+
+    // the sensor thread, twice a second while the sensors run: one int read through JNI, no garbage
+    void PollRotation()
+    {
+        if (!_registered) return;
+        RefreshRotation("poll");
+        _handler?.PostDelayed(_rotationPoll!, RotationPollMs);
+    }
+    public void OnDisplayAdded(int displayId) { }
+    public void OnDisplayRemoved(int displayId) { }
 
     // Sensor axes are fixed to the device's natural orientation; the game wants them fixed to the screen as it is
     // drawn. Z (out of the screen) never changes. (Android's canonical remap; a landscape-natural handheld is Rotation0.)
@@ -332,24 +388,49 @@ internal sealed class GyroSensor : Java.Lang.Object, ISensorEventListener, IGyro
         _ => new(x, y, z)
     };
 
+    readonly float[] _values = new float[3]; // (only the sensor thread's)
+    static IntPtr s_valuesField; // SensorEvent.values, a public final float[]
+
+    bool ReadValues(SensorEvent e)
+    {
+        if (s_valuesField == IntPtr.Zero)
+        {
+            IntPtr type = JNIEnv.FindClass("android/hardware/SensorEvent");
+            s_valuesField = JNIEnv.GetFieldID(type, "values", "[F");
+            JNIEnv.DeleteGlobalRef(type);
+        }
+        IntPtr array = JNIEnv.GetObjectField(e.Handle, s_valuesField);
+        if (array == IntPtr.Zero) return false;
+        try
+        {
+            if (JNIEnv.GetArrayLength(array) < 3) return false;
+            JNIEnv.CopyArray(array, _values);
+            return true;
+        }
+        finally
+        {
+            JNIEnv.DeleteLocalRef(array);
+        }
+    }
+
     public void OnSensorChanged(SensorEvent? e)
     {
-        // e.Sensor and e.Values are JNI field reads, and each Values read wraps the Java array in a NEW managed peer:
-        // read each once (300 events a second; the peers kept the GC bridge busy -- 2026-09-30 frame-drop check)
+        // e.Sensor is a JNI field read, and e.Values would wrap the Java array in a NEW managed peer and a list each time
+        // (300 events a second: 88 KB/s of garbage, and the peers kept the GC bridge busy). So the three numbers are copied
+        // straight out of the Java array into one kept array (12-23)
         if (e == null)
         {
             return;
         }
         Sensor? sensor = e.Sensor;
-        IList<float>? values = e.Values;
-        if (sensor == null || values == null || values.Count < 3)
+        if (sensor == null || !ReadValues(e))
         {
             return;
         }
+        float[] values = _values;
         bool pad = _onPad;
         var v = pad ? new System.Numerics.Vector3(values[0], values[1], values[2])
             : ToScreen(_rotation, values[0], values[1], values[2]);
-        (values as IDisposable)?.Dispose();
         SensorType type = sensor.Type;
         if (type == SensorType.Gyroscope)
         {

@@ -11,6 +11,8 @@ namespace MphRead.Entities
         private readonly bool _capture = false;
         private readonly bool _modeActive = false; // recomp: see OctolithFlagEntity
 
+        public int HostTeam => CaptureTeams.Of((int)_data.TeamId); // recomp: its side's team in Capture
+
         public NodeData3? ClosestNode { get; set; } = null;
 
         // flag base has a model in Bounty, but is invisible in Capture
@@ -46,7 +48,7 @@ namespace MphRead.Entities
             }
             foreach (PlayerEntity player in _scene.GetPlayerEntities())
             {
-                if (player.OctolithFlag == null || _capture && player.TeamIndex != _data.TeamId)
+                if (player.OctolithFlag == null || _capture && player.TeamIndex != HostTeam)
                 {
                     continue;
                 }
@@ -73,7 +75,7 @@ namespace MphRead.Entities
         {
             foreach (OctolithFlagEntity octolith in _scene.GetOctolithFlagEntities())
             {
-                if (octolith.Data.TeamId == player.TeamIndex && !octolith.AtBase)
+                if (octolith.HostTeam == player.TeamIndex && !octolith.AtBase)
                 {
                     return false;
                 }

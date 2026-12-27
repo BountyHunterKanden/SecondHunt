@@ -67,6 +67,9 @@ internal sealed partial class HudEditor
     Rect _panel, _title, _prev, _next, _sizeTrack, _opacityTrack, _hide, _reset, _editReticle, _resetAll, _cancel, _save;
     Rect _header, _hunterPrev, _hunterNext, _modePrev, _modeNext, _same, _styleRow;
     readonly Rect[] _styleBtns = new Rect[4];
+    // VIEW: ON FOOT | ALT FORM (the main menu only: PickAlt)
+    Rect _viewRow;
+    readonly Rect[] _viewBtns = new Rect[2];
     Rect _splitRow; // AMMO's SPLIT MISSILES box (HudLayout.MissilesSplit)
     // MINIMIZE (owner 2026-11-30: "the edit window to have a minimize button so the full screen can be seen better"):
     // the header's _ button folds the panel to a small SHOW PANEL tab (tap it to unfold, drag it to move it)
@@ -120,20 +123,24 @@ internal sealed partial class HudEditor
         _last = _clock.Elapsed.TotalSeconds;
     }
 
-    float U => _height / 360f;
+    float U => _height / 360f * _uScale;
+    // > 1 while a panel is drawn bigger than the rest (the DRAW page's controls and the colour picker on wide screens,
+    // HudEditor.Draw.cs); always back to 1 after
+    float _uScale = 1;
 
     // SAVE: written, and the editor stays open (what EXIT goes back to from now on)
     void Save()
     {
         SyncScreenParts();
         PinShared();
+        string drafts = SaveDrafts(); // (a reticle UNSAVED EDIT not in use goes into the library: HudEditor.Reticle.cs)
         _onSave();
         _savedProfiles = _layout.Profiles.Copy();
         _savedPrint = _savedProfiles.Fingerprint();
         _savedHelmet = _settings.HelmetOpacity;
         _savedVisor = _settings.VisorOpacity;
         _exitArmedUntil = 0;
-        Toast("SAVED");
+        Toast(drafts.Length > 0 ? "SAVED: " + drafts : "SAVED");
     }
 
     // a part every hunter shares (ONE HUD FOR ALL HUNTERS, or SAME FOR ALL HUNTERS) in a style of ours (COMPACT, MINIMAL...)
@@ -150,11 +157,14 @@ internal sealed partial class HudEditor
             if (!HudStyleArt.Drawn(id) || HudStyleArt.Effective(id, _layout.Style(id)) == HudStyles.Mph) continue;
             if (_layout.Edits.TryGetValue(id, out LayoutEdit? now) && now.Moved) continue;
             LayoutEdit edit = Edit(id);
-            string anchor = LayoutEdit.NearestAnchor(home.CentreX, home.CentreY, _width, _height);
-            (float x, float y) = LayoutEdit.Unplace(anchor, home.CentreX, home.CentreY, _width, _height);
+            (float cx, float cy) = _layout.Centre(id, home, edit); // (its home, or half of an old pair's)
+            string anchor = LayoutEdit.NearestAnchor(cx, cy, _width, _height);
+            (float x, float y) = LayoutEdit.Unplace(anchor, cx, cy, _width, _height);
             edit.Anchor = anchor;
             edit.X = x;
             edit.Y = y;
+            edit.AtRest = HudLayout.Slides(id);
+            edit.Pair = 0;
         }
         _layout.Resolve();
     }
@@ -290,7 +300,22 @@ internal sealed partial class HudEditor
     void SetScale(string id, float scale)
     {
         if (!HudLayout.Sizable(id)) { Toast(NoMoveText(id)); return; }
-        Edit(id).Scale = LayoutEdit.ClampScale(MathF.Round(scale * 100) / 100);
+        LayoutEdit edit = Edit(id);
+        if (HudLayout.Slides(id) && (!edit.AtRest || edit.Pair != 0))
+        {
+            // (saved before 0.7.0: from here on its place is the part's own, at rest)
+            HudLayout.Box home = _layout.Homes[id];
+            (float x, float y) = _layout.Centre(id, home, edit);
+            if (edit.Moved || edit.Pair != 0 && MathF.Abs(x - home.CentreX) + MathF.Abs(y - home.CentreY) > 0.01f)
+            {
+                string? anchor = edit.Pair != 0 ? LayoutEdit.NearestAnchor(x, y, _width, _height) : edit.Anchor;
+                (float ex, float ey) = LayoutEdit.Unplace(anchor, x, y, _width, _height);
+                (edit.X, edit.Y, edit.Anchor) = (ex, ey, anchor);
+            }
+            edit.AtRest = true;
+            edit.Pair = 0;
+        }
+        edit.Scale = LayoutEdit.ClampScale(MathF.Round(scale * 100) / 100);
         Tidy(id);
     }
 
@@ -473,7 +498,7 @@ internal sealed partial class HudEditor
         if (_panel.Contains(x, y))
         {
             foreach (string name in new[] { "prev", "next", "hide", "reset", "editreticle", "resetall", "cancel", "save", "same",
-                "hprev", "hnext", "mprev", "mnext", "st0", "st1", "st2", "st3", "split", "min", "try", "undo", "redo", "nl", "nr", "nu", "nd" })
+                "hprev", "hnext", "mprev", "mnext", "view0", "view1", "st0", "st1", "st2", "st3", "split", "min", "try", "undo", "redo", "nl", "nr", "nu", "nd" })
             {
                 if (name == "try" && Try == null) continue;
                 if (name is "nl" or "nr" or "nu" or "nd" && !(HasSelected && HudLayout.Movable(_selected!))) continue;
@@ -481,6 +506,7 @@ internal sealed partial class HudEditor
                 if (name == "editreticle" && !ReticlePicked) continue;
                 if (name is "hprev" or "hnext" && PickHunter == null) continue;
                 if (name is "mprev" or "mnext" && PickMode == null) continue;
+                if (name is "view0" or "view1" && PickAlt == null) continue;
                 if (name.StartsWith("st", StringComparison.Ordinal) && !(HasSelected && HudStyleArt.Styled(_selected!))) continue;
                 if (Hit(name).Contains(x, y))
                 {
@@ -589,6 +615,8 @@ internal sealed partial class HudEditor
             case "hnext": StepHunter(1); break;
             case "mprev": StepMode(-1); break;
             case "mnext": StepMode(1); break;
+            case "view0": SetView(false); break;
+            case "view1": SetView(true); break;
             case "st0":
             case "st1":
             case "st2":
@@ -647,6 +675,8 @@ internal sealed partial class HudEditor
         "hnext" => _hunterNext,
         "mprev" => _modePrev,
         "mnext" => _modeNext,
+        "view0" => _viewBtns[0],
+        "view1" => _viewBtns[1],
         "st0" => _styleBtns[0],
         "st1" => _styleBtns[1],
         "st2" => _styleBtns[2],
@@ -688,7 +718,7 @@ internal sealed partial class HudEditor
         float u = U, w = _width, h = _height;
         float pw = MathF.Min(w - 16 * u, 300 * u), pad = 6 * u;
         bool split = SplitShown;
-        float ph = pad + 186 * u + (split ? 16 * u : 0) + pad;
+        float ph = pad + 186 * u + (split ? 16 * u : 0) + (PickAlt != null ? 18 * u : 0) + pad;
         if (_minimized)
         {
             // just the SHOW PANEL tab (every other part of the panel out of reach)
@@ -696,6 +726,7 @@ internal sealed partial class HudEditor
             _min = _prev = _next = _hide = _reset = _editReticle = _resetAll = _cancel = _save = _same = _try = _undoBtn = _redoBtn = default;
             _hunterPrev = _hunterNext = _modePrev = _modeNext = _splitRow = _sizeTrack = _opacityTrack = default;
             Array.Clear(_styleBtns);
+            Array.Clear(_viewBtns);
             Array.Clear(_nudge);
         }
         float px, py;
@@ -725,6 +756,14 @@ internal sealed partial class HudEditor
         _modePrev = PickMode != null ? new Rect(x0 + pick + 4 * u, y, x0 + pick + 20 * u, y + 12 * u) : default;
         _modeNext = PickMode != null ? new Rect(x0 + 2 * pick - 12 * u, y, x0 + 2 * pick + 4 * u, y + 12 * u) : default;
         y += 16 * u;
+        if (PickAlt != null)
+        {
+            _viewRow = new Rect(x0, y, x1, y + 14 * u);
+            float vl = x0 + 66 * u, vw = (x1 - vl - 2 * u) / 2;
+            _viewBtns[0] = new Rect(vl, y, vl + vw, y + 14 * u);
+            _viewBtns[1] = new Rect(x1 - vw, y, x1, y + 14 * u);
+            y += 18 * u;
+        }
         _title = new Rect(x0, y, x1, y + 14 * u);
         _prev = new Rect(x0, y, x0 + 20 * u, y + 14 * u);
         _next = new Rect(x1 - 20 * u, y, x1, y + 14 * u);
@@ -804,6 +843,19 @@ internal sealed partial class HudEditor
         {
             SetScale(_selected!, Scale(_selected!) - _stick * dt * 0.8f);
         }
+        if (_altShown != _layout.AltShown && _layout.AltShown == AltAt) // (not while another hunter's or mode's view starts)
+        {
+            // the other VIEW is up: its own parts first (BOMBS or the drone's in alt form)
+            _altShown = _layout.AltShown;
+            if (!HasSelected) _selected = null;
+            _altPick = _altShown ? 30 : 0; // (frames: they join the order as they first draw)
+        }
+        if (_altPick > 0 && (_layout.Order.Contains("droneburst") ? "droneburst" : _layout.Order.Contains("bomb") ? "bomb" : null) is string own)
+        {
+            _selected = own;
+            _altPick = 0;
+        }
+        else if (_altPick > 0) _altPick--;
         if (_selected == null && _layout.Order.Count > 0) _selected = _layout.Order[0];
         // a nudge arrow held: again every 0.06 s
         if (!_reticlePage && !_settingsPage && _drag == Drag.Button && NudgeDir(_button) is (int ndx, int ndy) && now >= _nudgeNext)
@@ -816,6 +868,7 @@ internal sealed partial class HudEditor
         Layout();
         float u = U;
         _list.Clear();
+        ReticleArt.EditorFrame = -1; // (the DRAW page sets the frame it shows: HudEditor.Draw.cs)
         if (_reticlePage || _settingsPage)
         {
             if (_reticlePage) DrawReticlePage();
@@ -865,6 +918,10 @@ internal sealed partial class HudEditor
         float tx = _reticlePage ? (_panel.X0 + _panel.X1) / 2 : _width / 2f;
         if (_reticlePage) ty = _panel.Y1 + 4 * u > _height - 14 * u ? _panel.Y0 + 2 * u : _panel.Y1 + 4 * u;
         if (_settingsPage) ty = _panel.Y0 > 16 * u ? _panel.Y0 - 14 * u : _panel.Y1 + 2 * u;
+        // no room under the panel (a tall one that starts above the middle: SAVED was off the bottom of the screen, owner 12-26):
+        // over it, and never past the screen's edges
+        if (ty + 13 * u > _height) ty = _panel.Y0 - 16 * u;
+        ty = MathF.Max(2 * u, MathF.Min(ty, _height - 13 * u));
         Fill(tx - tw / 2, ty, tx + tw / 2, ty + 12 * u, 0, 0, 0, 0.75f);
         Text(_toast, tx, ty + 2 * u, 2, u, 1, 1, 1, 1);
     }
@@ -928,6 +985,18 @@ internal sealed partial class HudEditor
         Button(_min, "", true, false);
         Fill(_min.X0 + 4 * u, _min.Y1 - 4 * u, _min.X1 - 4 * u, _min.Y1 - 4 * u + MathF.Max(1, 1.5f * u), 1, 1, 1, 1);
         Fill(_header.X0, _header.Y1 + 1.5f * u, _header.X1, _header.Y1 + 1.5f * u + MathF.Max(1, 0.5f * u), Cyan[0], Cyan[1], Cyan[2], 0.35f);
+        if (PickAlt != null)
+        {
+            // VIEW: the HUD on foot or in alt form (its bombs, boost, drone dials)
+            Text("VIEW", _panel.X0 + 6 * u, _viewRow.Y0 + 3 * u, 0, u, 0.85f, 0.9f, 1, 1);
+            for (int k = 0; k < 2; k++)
+            {
+                Rect b = _viewBtns[k];
+                bool on = k == 1 == AltAt;
+                Button(b, k == 1 ? "ALT FORM" : "ON FOOT", true, on);
+                if (on) Frame(b.X0, b.Y0, b.X1, b.Y1, MathF.Max(1, u), Yellow[0], Yellow[1], Yellow[2], 1);
+            }
+        }
         // title: < NAME >, draggable
         Button(_prev, "<", true, false);
         Button(_next, ">", true, false);

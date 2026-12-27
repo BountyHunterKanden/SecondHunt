@@ -135,6 +135,39 @@ namespace MphRecomp.Frontend
                     else menu.ClearItemTransform(item);
                 }
             }
+            MoveResultNames(menu, compact); // (online: ADD FRIEND beside them)
+        }
+
+        // online RESULTS' ADD FRIEND buttons take the name cells' right end (from x `right`; OnlineMenus.ResultsFriend.cs): every
+        // name centred on what is left of its cell, a longer one made smaller to fit. right < 0: the names' own places
+        // (kept for the page's entry: Results lays the rows out after OnlineMenus has set this)
+        internal void ResultsNameRoom(MenuEngine menu, float right, bool compact)
+        {
+            _resultsNameRight = right;
+            if (_resultsBound && MatchResults.Last != null) LayoutResults8(menu, compact);
+        }
+
+        private float _resultsNameRight = -1;
+
+        private void MoveResultNames(MenuEngine menu, bool compact)
+        {
+            if (_resultsNameRight < 0 || MatchResults.Last is not MatchResults r) return;
+            float[] cellY = { 117, 89, 61, 33 };
+            MatchResults.Player?[] shown = ResultsShown(r);
+            for (int row = 0; row < shown.Length; row++)
+            {
+                if (shown[row] is not MatchResults.Player p) continue;
+                float width = menu.Font.Measure(MenuName(p, p.Seat == r.LocalSeat));
+                float scale = Math.Min(compact ? CompactScale : 1, width > 0 ? (_resultsNameRight - 4) / width : 1);
+                float py = cellY[row % 4] - 189;
+                float ty = compact ? cellY[row / 2] - 189 + (row % 2 == 0 ? CompactHalf : -CompactHalf) : py;
+                foreach (int item in ResultNameItems(row))
+                {
+                    if (item < 0) continue;
+                    float x = menu.Page!.Items[item].X;
+                    menu.SetItemTransform(item, scale, x, py, _resultsNameRight / 2 - x, ty - py);
+                }
+            }
         }
 
         // the top screen's place with 5-8 players: 1st-3rd and last as vanilla's (the last place medal is the skull), 4th-7th

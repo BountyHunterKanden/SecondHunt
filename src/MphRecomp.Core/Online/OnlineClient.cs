@@ -60,7 +60,7 @@ namespace MphRecomp.Online
 
         // device: the scrambled device ID sent with the login (null = this device's DeviceTag; tests pass their own)
         public static async Task<OnlineClient> ConnectAsync(Uri server, OnlineIdentity identity, string name, string app,
-            CancellationToken ct = default, string? device = null, bool cloudOnly = false, bool mapsOnly = false)
+            CancellationToken ct = default, string? device = null, bool cloudOnly = false, bool mapsOnly = false, bool rankSigned = true)
         {
             var client = new OnlineClient();
             try
@@ -98,6 +98,7 @@ namespace MphRecomp.Online
                     CloudOnly = cloudOnly,
                     MapBlocks = true, // (0.13.0: this app understands ev_map_blocks)
                     MapsOnly = mapsOnly,
+                    RankSigned = rankSigned, // (0.13.6; false: the hub's self-test playing an older app: signed results, the hub's rank from the license upload's answer)
                 }, ct);
                 OnlineMsg? reply = await OnlineProtocol.ReceiveAsync(client._ws, ct);
                 if (reply is ErrorMsg error)

@@ -16,7 +16,8 @@ namespace MphRecomp.Frontend
         private bool SeatIcon(MatchPlayer p, float x, float top, float d, int tag)
         {
             bool extra = p.Character != null || Characters.Of(p.Hunter, p.Skin) is { HasOriginal: false };
-            if (extra && Multiplayer?.SkinIcon(_drawMenu!, p.Skin) is int skin and >= 0)
+            // (any HD skin's own picture, a hunter's too: owner 2026-12-25, "if it's the HD hunter, then it's an HD portrait")
+            if ((extra || !Characters.IsOriginal(p.Skin)) && Multiplayer?.SkinIcon(_drawMenu!, p.Skin) is int skin and >= 0)
             {
                 Quad(skin, x, top, x + d, top - d, 0, 0, 1, 1, 1, 1, 1, 1, tag);
                 return true;

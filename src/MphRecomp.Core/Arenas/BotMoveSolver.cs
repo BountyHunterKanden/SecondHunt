@@ -126,8 +126,12 @@ namespace MphRecomp.Arenas
                     // (SceneSetup: only a "Simple" file gets them; Main Gyro Chamber, Mining Plaza). The node on the pad, by
                     // the rule a bot's pad ride uses (PlayerAiPadRide): else the pad's flights were graded "moved at start"
                     // and went into the table as "none" (12-06 [bot-bridge-search], Gyro 76>77 78>79 82>83 84>85). For a
-                    // link's start only: the in-range check below stays the AI's own (aiPadNodes), or the links into
-                    // such a node, which a bot does reach in play, would grade "none"
+                    // link's start. The in-range check below takes the pad's own node by the scene's rule (12-27: a fresh Echoes
+                    // import has two node sets, and every link into a pad was graded "none")
+                    if (ReadNodeData.FindClosestNode(nodes, pad.Position, useMaxDist: true) is { } aiNode)
+                    {
+                        aiPadNodes.Add(aiNode);
+                    }
                     NodeData3? onPad = null;
                     float best = 2.5f * 2.5f;
                     foreach (NodeData3 n in nodes)

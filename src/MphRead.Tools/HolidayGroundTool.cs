@@ -128,6 +128,7 @@ namespace MphRead
                     if (pass2 == "ahead" && Metadata.GetRoomByName(arena).Item1 is RoomMetadata aheadMeta)
                     {
                         MphRecomp.Holiday.HolidayGround.ReadAhead(aheadMeta);
+                        MphRecomp.Holiday.HolidaySnow.PrepareAhead(aheadMeta); // (its sky map too, as MenuArenaBackdrop.ReadAhead)
                         System.Threading.Thread.Sleep(1500); // (the pause menu is up a second or so before YES)
                     }
                     var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -454,7 +455,7 @@ namespace MphRead
                     line.Clear();
                     for (int x0 = 0; x0 < map.W; x0 += step)
                     {
-                        bool open = false, any = false;
+                        bool open = false, any = false, gap = false;
                         for (int z = z0; z < Math.Min(map.H, z0 + step); z++)
                         {
                             for (int x = x0; x < Math.Min(map.W, x0 + step); x++)
@@ -462,9 +463,10 @@ namespace MphRead
                                 int i = z * map.W + x;
                                 open |= map.Open[i];
                                 any |= map.Top[i] != MphRecomp.Holiday.HolidaySnow.NoRoof;
+                                gap |= map.Gap.Length > 0 && map.Gap[i];
                             }
                         }
-                        line.Append(open ? 'o' : any ? '#' : '.');
+                        line.Append(open ? 'o' : any ? '#' : gap ? '*' : '.');
                     }
                     Console.WriteLine(line.ToString());
                 }

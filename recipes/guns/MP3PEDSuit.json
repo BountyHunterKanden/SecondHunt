@@ -9,5 +9,8 @@
   "cinf": "9a0c67752d5f88e9",
   "gunSet": 0,
   "lights": [5, 8],
+  "rules": "mp3",
+  "rulesRevision": 2,
+  "look": 4,
   "animAliases": [["powerChargeShoot", "powerchargeshoot"]]
 }

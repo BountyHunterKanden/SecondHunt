@@ -167,7 +167,8 @@ namespace MphRecomp.Replay
                     byte[] bytes = await ReplayMail.DownloadAsync(client, server, offer.Id);
                     ReplayFile file = ReplayFile.Read(new MemoryStream(bytes)); // (checked whole; OwnSeat is this player's)
                     DateTime when = offer.Recorded > 0 ? DateTimeOffset.FromUnixTimeSeconds(offer.Recorded).LocalDateTime : DateTime.Now;
-                    string path = ReplayLibrary.Save(dataDir, file, when);
+                    // (played on whatever build this device had then: checked by the menus before it plays, ReplayProof)
+                    string path = ReplayLibrary.Save(dataDir, file, when, playedHere: false);
                     Console.WriteLine($"shared replays: your served match's recording saved as {Path.GetFileName(path)} "
                         + $"({bytes.Length / 1024} KB, from the server's mailbox)");
                     await ReplayMail.DropAsync(client, offer.Id);

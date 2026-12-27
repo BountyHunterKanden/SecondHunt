@@ -2,7 +2,7 @@
   "Room": "ECHOES MINING PLAZA",
   "RoomId": 1007,
   "Arena": "Mining Plaza",
-  "Saved": "2026-11-08 12:30:22",
+  "Saved": "2026-12-27 01:32:39",
   "Pickups": [
     {
       "Item": "HealthMedium",
@@ -291,6 +291,24 @@
         13.491
       ],
       "RespawnSeconds": 15
+    },
+    {
+      "Item": "HyperBeam",
+      "Pos": [
+        -209.694,
+        -17.22,
+        25.478
+      ],
+      "RespawnSeconds": 5
+    },
+    {
+      "Item": "UABig",
+      "Pos": [
+        -208.219,
+        -17.287,
+        26.708
+      ],
+      "RespawnSeconds": 10
     }
   ],
   "Crates": [],

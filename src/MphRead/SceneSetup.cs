@@ -887,6 +887,7 @@ namespace MphRead
             scene.LoadEffect(192, persistent: true); // mortarChargedAffinity
             scene.LoadEffect(231, persistent: true); // iceShatter
             scene.LoadEffect(239, persistent: true); // enemyCol1
+            if (PlayerEntity.HostEightWeaponSlots) scene.LoadEffect(184, persistent: true); // recomp: syluxMissileCol, the Hyper Beam orb shot's hit
             scene.LoadModel(Read.GetSingleParticle(SingleType.Death).Model);
             scene.LoadModel(Read.GetSingleParticle(SingleType.Fuzzball).Model);
             if (GameState.SinglePlayer)

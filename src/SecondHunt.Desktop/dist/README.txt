@@ -34,7 +34,8 @@ Map             M
 Push to talk    V (online)
 Chat            Enter or T (online match)
 Status line     F3
-Full screen     F11 or Alt+Enter
+Full screen     F11 or Alt+Enter (the game starts full screen on your main monitor; your choice is kept),
+                or SCREEN MODE and WINDOW SIZE in SETTINGS > VISUALS > GRAPHICS
 
 In the menus: arrow keys or W A S D move, Enter or Space choose, Esc or Backspace go back, Q / E page,
 and the mouse clicks anything that the DS touch screen would.
@@ -57,26 +58,34 @@ Where things are kept
 Saves, settings and the unpacked game files are in
     %LOCALAPPDATA%\Second Hunt
 (paste that into the Explorer address bar). The saves are the files in "saves". Copy that folder to back them up.
+Cloud save keeps your license, settings and campaign files in step between devices: turn on CLOUD SAVE under SECOND
+HUNT SETTINGS > APP > FILES, then on the other device use RESTORE FROM A BACKUP CODE on the ONLINE tab with the code
+that BACKUP CODE shows on this one. Keep that code safe and secret. The full steps are in the README on the GitHub page.
 To remove the app, delete this folder and that one.
 
 Multiplayer
 -----------
 MULTIPLAYER on the main menu: up to 8 players in every mode, with bots, on this PC, over LAN with other players on
-the same network (Windows or Android), or online through ONLINE PLAY (find a game, browse, or create your own; friends,
+the same network (Windows, Linux or Android), or online through ONLINE PLAY (find a game, browse, or create your own; friends,
 voice and text chat; ages 13 and up). The first time you host or join, Windows asks whether to allow network access:
 allow it. The prompt can hide behind a full-screen window, and on a network set to Public nothing gets through until
 it's allowed. If other devices can't see your match or joining says no answer, open Windows Security > Firewall &
 network protection > Allow an app through firewall, add SecondHunt.exe, and tick both Private and Public.
 
+Replays: a replay file (.mphreplay) a friend sends you goes in by dragging it onto the game window. It shows under
+MULTIPLAYER > REPLAYS > SHARED WITH ME. (Copying it into the replays folder makes it look like your own match.)
+
 Extras
 ------
 SECOND HUNT SETTINGS > IMPORT GAMES makes extra content from your own Metroid Prime, Echoes, Corruption or Trilogy
-disc: HD Samus suits, the TROOPER and DARK SAMUS characters, and six Echoes multiplayer arenas. The disc is read where
-it is, never copied or uploaded.
+disc: HD Samus suits and their arm cannons, the TROOPER and DARK SAMUS characters, and arenas from Echoes and Metroid
+Prime. A Super Smash Bros. Brawl disc makes HD Kanden, Noxus, Trace, Weavel, Spire and Sylux. The disc is read where it
+is, never copied or uploaded.
 
 If something goes wrong
 -----------------------
-A crash writes a report to the "crash" folder in the data folder. SECOND HUNT SETTINGS > CRASH LOG opens it.
+A crash writes a report to the "crash" folder in the data folder. SECOND HUNT SETTINGS > APP > HELP >
+OPEN CRASH LOG opens it.
 Reports and the log ("logs" folder) hold no personal data. Please attach the newest one when you report a problem
 on the GitHub page: https://github.com/BountyHunterKanden/SecondHunt/issues
 

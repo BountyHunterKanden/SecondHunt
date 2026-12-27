@@ -2,7 +2,7 @@
   "Room": "MP6 HEADSHOT",
   "RoomId": 99,
   "Arena": "Head Shot",
-  "Saved": "2026-10-11 10:39:44",
+  "Saved": "2026-12-27 01:56:30",
   "Pickups": [
     {
       "Item": "PirateBlaster",
@@ -14,16 +14,19 @@
       "RespawnSeconds": 5
     },
     {
-      "Item": "PirateBlaster",
+      "Item": "HyperBeam",
       "Pos": [
-        -2.139,
-        22.178,
-        8.083
+        -2.294,
+        22.186,
+        8.048
       ],
       "RespawnSeconds": 5
     }
   ],
   "Crates": [],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": []
 }

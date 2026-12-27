@@ -114,5 +114,14 @@
     "tracks/MP3SpacePirates",
     "tracks/MP3TheCorruption",
     "tracks/MP3Valhalla"
-  ]
+  ],
+  "labelled": {
+    "tracks/MP3Bryyo": "Corruption mix",
+    "tracks/MP3Calm1NorionOlympus": "Corruption mix",
+    "tracks/MP3Calm2": "Corruption mix",
+    "tracks/MP3CorruptionDread": "Corruption mix",
+    "tracks/MP3GalacticFederation": "Corruption mix",
+    "tracks/MP3InTheCockpit": "Corruption mix",
+    "tracks/MP3ReptilicusBattle2": "Corruption mix"
+  }
 }

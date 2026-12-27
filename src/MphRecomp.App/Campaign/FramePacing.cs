@@ -23,6 +23,9 @@ internal sealed class FramePacing
 {
     public static volatile float DisplayHz; // the refresh pictures are shown at (0 = unknown)
     public static bool Off; // dev: pacedclock 0
+    public static bool DevHold; // dev: no time passes (the PC host's same-frame ON/OFF shots, MPH_PERFAB in DesktopApp)
+    // dev, PC captures: env MPH_DEV_CLOCK=<hz>, every picture is worth 1/hz s however long it took to save ( 12-23)
+    static readonly double DevStep = !MphRecomp.Config.RecompSettings.PublicBuild && int.TryParse(Environment.GetEnvironmentVariable("MPH_DEV_CLOCK"), out int hz) && hz >= 20 ? 1.0 / hz : 0;
     // every build (owner 2026-12-06 "Yes, all three"; a public build only reads the refresh, DisplayRefresh askMode false)
     public static bool On => MphRecomp.Config.ReleaseSwitches.PacedClock;
 
@@ -39,6 +42,8 @@ internal sealed class FramePacing
     public double Advance(double interval)
     {
         LastInterval = interval;
+        if (DevHold) return 0;
+        if (DevStep > 0) return DevStep;
         float hz = DisplayHz;
         double dt = Math.Clamp(interval, 0, 0.1);
         if (Off || !On || hz < 20 || hz > 1000)

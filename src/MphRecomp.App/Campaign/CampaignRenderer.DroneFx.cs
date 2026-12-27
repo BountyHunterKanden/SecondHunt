@@ -82,6 +82,8 @@ internal sealed partial class CampaignRenderer
         public bool Graded;              // a Hyper Beam effect: drawn under Corruption's Hyper Mode grade (HyperGrade.cs)
         public Matrix4? Ride;            // this picture: a move in the world placing it, in place of the carry (a Pirate
                                          // Blaster bolt's in the player's own view: PlaceBlasterFx)
+        public HyperLine? Line;          // the player's own Hyper Beam shot: its particles on its line (HyperBoardOnLine)
+        public bool LineRides;           // they ride that shot
     }
 
     readonly Dictionary<PlayerEntity, DroneFxSeat> _fxSeats = new();
@@ -320,6 +322,7 @@ internal sealed partial class CampaignRenderer
         _fxSeats.Clear();
         _fxHits.Clear();
         _fxPose.Clear();
+        ResetPrimeShots(); // the Prime 2 / 3 cannons' Power Beam (CampaignRenderer.PrimeShotFx.cs)
         ResetBlasterFx(); // the Pirate Blaster's bolts (CampaignRenderer.BlasterFx.cs)
         ResetParalyzerFx(); // the Paralyzer's Brawl look (CampaignRenderer.ParalyzerFx.cs)
         ResetHyperBeamFx(); // the Hyper Beam's Corruption look (CampaignRenderer.HyperBeamFx.cs)
@@ -452,6 +455,7 @@ internal sealed partial class CampaignRenderer
             // smooth frames: carried with the seat, as its drone and body are (SmoothView)
             Matrix4 carry = fx.Ride ?? SmoothCarry(fx.P ?? fx.Carry, scene);
             bool carried = carry != Matrix4.Identity;
+            HyperLine? line = fx.Line is { Placed: true } on ? on : null;
             // in place, by ref: the Odin's Mono copied each ~100-byte billboard out and back (the Splinter's effects
             // cost, Odin timing 2026-11-28); the same sums, the in-forms of the same OpenTK transforms
             Span<RetroBillboard> boardsNow = CollectionsMarshal.AsSpan(_fxBoards);
@@ -469,6 +473,7 @@ internal sealed partial class CampaignRenderer
                         Vector3.TransformPosition(in end, in carry, out bb.LineEnd);
                     }
                 }
+                if (line != null) HyperBoardOnLine(line, fx.LineRides, ref bb);
                 float near = fx.Whole || bb.Size <= 1e-4f ? 1 : ((bb.Position - cam).Length / bb.Size - FxNearGone) / (FxNearWhole - FxNearGone);
                 bb.Color.W *= alpha * Math.Clamp(near, 0, 1);
             }
@@ -761,7 +766,24 @@ internal sealed partial class CampaignRenderer
             else _fxTexAlpha[(t, alphaFrom)] = 0;
             return null;
         }
-        if (alphaFrom != 0)
+        return FxTextureUp(t, alphaFrom, px, w, h);
+    }
+
+    // an alphaFrom of its own: the texture's brightness without its colour, for an effect drawn in another colour
+    // (a Prime 1 cannon's light beams, CampaignRenderer.PrimeGunFx.cs)
+    const byte FxGrey = 255;
+
+    int FxTextureUp(uint t, byte alphaFrom, int[] px, int w, int h)
+    {
+        if (alphaFrom == FxGrey)
+        {
+            for (int k = 0; k < px.Length; k++)
+            {
+                uint p = (uint)px[k], v = Math.Max(p & 0xffu, Math.Max(p >> 8 & 0xffu, p >> 16 & 0xffu));
+                px[k] = (int)(p & 0xff000000u | v * 0x010101u);
+            }
+        }
+        else if (alphaFrom != 0)
         {
             // (the pixels are RGBA bytes: red the low byte, alpha the high one)
             int shift = (alphaFrom - 1) * 8;
@@ -782,6 +804,66 @@ internal sealed partial class CampaignRenderer
         return _fxTex[t] = ids[0];
     }
 
+    // every effect picture the loaded imports have, made before its first draw: one a frame, its file read on a worker
+    // (RoomWarmGl, its queue dry). Read and unpacked in the frame that first drew them, the first Hyper Beam shot was a
+    // 19 ms frame on the Odin (12-23)
+    readonly HashSet<(uint Tex, byte From)> _fxAlphaUses = new(); // the ALSC copies the loaded libraries draw
+    int _fxWarmListed; // the pictures and copies listed when they were last looked over; 0 = look again
+    int _fxWarmN;
+    System.Threading.Tasks.Task<List<(uint Tex, byte From, int[] Px, int W, int H)>>? _fxWarmLoad;
+
+    // false = nothing left to do
+    bool FxTextureWarm()
+    {
+        if (_fxWarmLoad == null)
+        {
+            // (a new GL context empties _u: everything is made again)
+            int listed = _fxTexFile.Count + _fxAlphaUses.Count;
+            if (listed == 0 || listed == _fxWarmListed && _u.ContainsKey("dronefx") || !FxGl()) return false;
+            _fxWarmListed = listed;
+            var todo = new List<(uint Tex, byte From, string File)>();
+            foreach ((uint t, string file) in _fxTexFile) if (!_fxTex.ContainsKey(t)) todo.Add((t, 0, file));
+            foreach ((uint t, byte from) in _fxAlphaUses)
+                if (!_fxTexAlpha.ContainsKey((t, from)) && _fxTexFile.TryGetValue(t, out string? file)) todo.Add((t, from, file));
+            if (todo.Count == 0) return false;
+            _fxWarmN = 0;
+            _fxWarmLoad = System.Threading.Tasks.Task.Run(() =>
+            {
+                var read = new List<(uint, byte, int[], int, int)>(todo.Count);
+                foreach ((uint t, byte from, string file) in todo)
+                {
+                    try
+                    {
+                        if (AppPlatform.DecodeImage(file) is (int[] px, int w, int h)) read.Add((t, from, px, w, h));
+                    }
+                    catch (Exception)
+                    {
+                        // (its first draw tries again, and leaves it out)
+                    }
+                }
+                return read;
+            });
+            return true;
+        }
+        if (!_fxWarmLoad.IsCompleted) return true;
+        List<(uint Tex, byte From, int[] Px, int W, int H)> ready = _fxWarmLoad.Result;
+        while (ready.Count > 0)
+        {
+            (uint t, byte from, int[] px, int w, int h) = ready[^1];
+            ready.RemoveAt(ready.Count - 1);
+            if (from == 0 ? _fxTex.ContainsKey(t) : _fxTexAlpha.ContainsKey((t, from))) continue; // (drawn meanwhile)
+            if (!FxGl()) break;
+            GLES30.GlActiveTexture(GLES30.GlTexture0);
+            FxTextureUp(t, from, px, w, h);
+            GLES30.GlBindTexture(GLES30.GlTexture2d, 0);
+            _fxWarmN++;
+            return true;
+        }
+        _fxWarmLoad = null;
+        Log.Info("MPHPerf", $"effect pictures made ahead: {_fxWarmN} of {_fxTexFile.Count} and {_fxAlphaUses.Count} colour-alpha copies");
+        return false;
+    }
+
     const string FxVert = "#version 300 es\nlayout(location = 0) in vec4 aPos;\nlayout(location = 1) in vec2 aUv;\n"
         + "layout(location = 2) in vec4 aCol;\nout vec2 vUv;\nout vec4 vCol;\n"
         + "void main() { gl_Position = aPos; vUv = aUv; vCol = aCol; }\n";
@@ -796,6 +878,7 @@ internal sealed partial class CampaignRenderer
             _fxProg = _fxVao = _fxVbo = _fxWhite = 0;
             _fxTex.Clear();
             _fxTexAlpha.Clear();
+            _fxWarmListed = _fxRepeatSeen = 0;
             _u["dronefx"] = 1;
         }
         if (_fxProg == 0)
@@ -821,6 +904,23 @@ internal sealed partial class CampaignRenderer
             GLES30.GlTexParameteri(GLES30.GlTexture2d, GLES30.GlTextureMinFilter, GLES30.GlNearest);
             GLES30.GlTexParameteri(GLES30.GlTexture2d, GLES30.GlTextureMagFilter, GLES30.GlNearest);
         }
+        // a library loaded after its picture was made (FxTextureWarm) can say that it repeats
+        if (_fxRepeatSeen != _fxTexRepeat.Count)
+        {
+            _fxRepeatSeen = _fxTexRepeat.Count;
+            GLES30.GlActiveTexture(GLES30.GlTexture0);
+            foreach ((uint t, int id) in _fxTex) if (id != 0 && _fxTexRepeat.Contains(t)) FxRepeat(id);
+            foreach (((uint t, byte _), int id) in _fxTexAlpha) if (id != 0 && _fxTexRepeat.Contains(t)) FxRepeat(id);
+            GLES30.GlBindTexture(GLES30.GlTexture2d, 0);
+        }
         return true;
+    }
+    int _fxRepeatSeen;
+
+    static void FxRepeat(int id)
+    {
+        GLES30.GlBindTexture(GLES30.GlTexture2d, id);
+        GLES30.GlTexParameteri(GLES30.GlTexture2d, GLES30.GlTextureWrapS, GLES30.GlRepeat);
+        GLES30.GlTexParameteri(GLES30.GlTexture2d, GLES30.GlTextureWrapT, GLES30.GlRepeat);
     }
 }

@@ -2,7 +2,7 @@
   "Room": "ECHOES SIDEHOPPER STATION",
   "RoomId": 1001,
   "Arena": "Sidehopper Station",
-  "Saved": "2026-10-10 12:38:45",
+  "Saved": "2026-12-23 19:25:41",
   "Pickups": [],
   "Crates": [
     {
@@ -22,5 +22,93 @@
     }
   ],
   "RemovedItems": [],
-  "RemovedCrates": []
+  "RemovedCrates": [],
+  "Spawns": [],
+  "JumpPads": [],
+  "Modes": [
+    {
+      "Kind": "Defend",
+      "Team": 0,
+      "Pos": [
+        -0.248,
+        12.952,
+        -30.737
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -0.368,
+        12.936,
+        -28.565
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        -46.511,
+        0.103,
+        39.126
+      ]
+    },
+    {
+      "Kind": "Node",
+      "Team": 0,
+      "Pos": [
+        45.881,
+        0.094,
+        3.445
+      ]
+    },
+    {
+      "Kind": "Drop",
+      "Team": 0,
+      "Pos": [
+        -46.376,
+        0.107,
+        42.334
+      ]
+    },
+    {
+      "Kind": "Octolith",
+      "Team": 0,
+      "Pos": [
+        46.621,
+        0.107,
+        42.223
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 1,
+      "Pos": [
+        -45.983,
+        0.107,
+        42.944
+      ]
+    },
+    {
+      "Kind": "Capture",
+      "Team": 0,
+      "Pos": [
+        45.96,
+        0.107,
+        42.771
+      ]
+    }
+  ],
+  "HeavyPads": [
+    [
+      46.233,
+      0.57,
+      47.138
+    ],
+    [
+      -46.233,
+      0.57,
+      47.138
+    ]
+  ]
 }

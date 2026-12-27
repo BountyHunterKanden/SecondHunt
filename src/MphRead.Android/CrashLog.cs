@@ -34,7 +34,49 @@ public class MphApp : Application
         // server can't serve them (the fallback netcode's phone tests, 11-27; OnlineMatch.DevPlayerHost)
         if (!BuildFlags.Public) MphRecomp.Multiplayer.Net.OnlineMatch.DevPlayerHost = DevFileExists("player_host.txt");
         CrashLog.LogRun(this); // the log's MPHRun lines: run id, build, device, ROM, settings (log parity 11-16)
+        if (!BuildFlags.Public) DevCrashTest();
     }
+
+    // dev builds: an `adb push`ed crash_test.txt (its content: seconds to wait, default 10) makes the game's process die in
+    // native code once, inside a breadcrumb step, to check the next start's crash report (12-10, CrashLog.ReportLastExit:
+    // the exit reason, the tombstone, the breadcrumbs). The file goes first, so it crashes once, never in a loop
+    void DevCrashTest()
+    {
+        try
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(28) && Application.ProcessName != PackageName) return;
+            string path = Path.Combine(GetExternalFilesDir(null)?.AbsolutePath ?? FilesDir!.AbsolutePath, "crash_test.txt");
+            if (!File.Exists(path)) return;
+            // once per pushed file: an adb-pushed file belongs to the shell and the app may not delete it (seen on the
+            // Odin 12-10), so its time goes in the app's own files first and a file already tried is left alone
+            string stamp = File.GetLastWriteTimeUtc(path).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string tried = Path.Combine(FilesDir!.AbsolutePath, "crash_test_tried.txt");
+            if (File.Exists(tried) && File.ReadAllText(tried).Trim() == stamp)
+            {
+                Android.Util.Log.Info("MPHCrash", "crash_test.txt: already tried (push it again to crash again)");
+                return;
+            }
+            File.WriteAllText(tried, stamp);
+            int seconds = int.TryParse(File.ReadAllText(path).Trim(), out int s) && s > 0 ? s : 10;
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            Android.Util.Log.Warn("MPHCrash", $"crash_test.txt: a native crash in {seconds} s (dev test)");
+            new Thread(() =>
+            {
+                Thread.Sleep(seconds * 1000);
+                using (MphRecomp.Diagnostics.CrashCrumb.Step("dev crash test (crash_test.txt): libc abort()"))
+                {
+                    LibcAbort();
+                }
+            }) { IsBackground = true, Name = "crash-test" }.Start();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Android.Util.Log.Warn("MPHCrash", "crash_test.txt: not run: " + ex.Message);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "abort")]
+    static extern void LibcAbort();
 
     string? TestServer()
     {
@@ -232,7 +274,8 @@ public static class CrashLog
     public static string LogReport()
     {
         var sb = new StringBuilder();
-        Title(sb, "log (shared by the player, no crash)");
+        // (no "no crash" here: players share a log after something went wrong, and the run before is often the crash)
+        Title(sb, "log (shared by the player)");
         sb.Append(_header);
         try
         {
@@ -308,6 +351,87 @@ public static class CrashLog
             try { Android.Util.Log.Error(Tag, "crash report failed: " + e.Message); } catch { }
         }
         finally { Interlocked.Exchange(ref _writing, 0); }
+    }
+
+    // (owner 12-10 "build all five", item a) the start after a native crash, an ANR or a kill on screen: Android's record of
+    // how the game's last process ended becomes a crash report, as a C# crash's is (a GPU driver crash killed AB's app at
+    // every start and OPEN CRASH LOG said "Nothing has crashed", 12-07). With it: (b) a native crash's tombstone read
+    // (signal, abort message, the crashing thread's libraries and functions: Core Diagnostics/Tombstone), (c) what the
+    // game was doing (CrashCrumb), and that run's log tail. The main menu then offers it (FrontendSession.TickCrashNotice).
+    // Once per exit (exit_seen.txt); not when that run's C# report already exists (a .NET crash ends in abort() too).
+    public static void ReportLastExit(Context context)
+    {
+        if (_dir == null || !OperatingSystem.IsAndroidVersionAtLeast(30)) return;
+        try
+        {
+            var am = (Android.App.ActivityManager?)context.GetSystemService(Context.ActivityService);
+            var exits = am?.GetHistoricalProcessExitReasons(context.PackageName, 0, 8);
+            Android.App.ApplicationExitInfo? last = exits?.Where(e => e.ProcessName == context.PackageName)
+                .OrderByDescending(e => e.Timestamp).FirstOrDefault();
+            if (last == null) return;
+            System.IO.Directory.CreateDirectory(_dir);
+            string seenPath = Path.Combine(_dir, "exit_seen.txt");
+            long seen = File.Exists(seenPath) && long.TryParse(File.ReadAllText(seenPath).Trim(), out long sn) ? sn : 0;
+            if (last.Timestamp <= seen) return;
+            File.WriteAllText(seenPath, last.Timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            int reason = (int)last.Reason;
+            bool onScreen = last.Importance <= 125; // IMPORTANCE_FOREGROUND (100) or FOREGROUND_SERVICE (125)
+            if (!(reason is 5 or 6 || (reason is 2 or 3 or 9 or 13 && onScreen))) return;
+            // the run that ended: the log before this one (AndroidFileLog rotated it at this start)
+            string? head = AndroidFileLog.ReadHead(AndroidFileLog.PreviousPath, 4000);
+            (string? run, DateTimeOffset? started) = head != null ? MphRecomp.Diagnostics.PcExitCheck.Title(head) : (null, null);
+            DateTime ended = DateTimeOffset.FromUnixTimeMilliseconds(last.Timestamp).UtcDateTime;
+            if (started is DateTimeOffset st && System.IO.Directory.GetFiles(_dir, "crash-*.txt").Any(f =>
+            {
+                DateTime w = File.GetLastWriteTimeUtc(f);
+                return w >= st.UtcDateTime && w <= ended.AddSeconds(10);
+            }))
+            {
+                Android.Util.Log.Info(Tag, $"last run {run} ended ({AndroidFileLog.ExitReasonName(reason)}) after its C# crash report: no second report");
+                return;
+            }
+            string name = AndroidFileLog.ExitReasonName(reason);
+            var sb = new StringBuilder();
+            Title(sb, $"crash report (written at the next start: {name})");
+            sb.AppendLine($"crashed run: {run ?? "(its log has no title)"}{(started is DateTimeOffset s0 ? ", started " + LogFormat.Stamp(s0) : "")}");
+            sb.AppendLine($"how it ended (Android's record): {name} at {LogFormat.Stamp(DateTimeOffset.FromUnixTimeMilliseconds(last.Timestamp).ToLocalTime())}, "
+                + $"status {last.Status}{(reason == 5 ? " (the signal)" : "")}, importance {last.Importance}{(onScreen ? " (on screen)" : "")}, "
+                + $"pss {last.Pss / 1024} MB, rss {last.Rss / 1024} MB" + (string.IsNullOrEmpty(last.Description) ? "" : ", " + last.Description));
+            sb.Append(_header);
+            if (reason is 5 or 6 && OperatingSystem.IsAndroidVersionAtLeast(31))
+            {
+                byte[]? trace = null;
+                try
+                {
+                    using Stream? stream = last.TraceInputStream;
+                    if (stream != null)
+                    {
+                        using var ms = new MemoryStream();
+                        stream.CopyTo(ms);
+                        trace = ms.ToArray();
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or Java.Lang.Exception) { sb.AppendLine("(its trace couldn't be read: " + ex.Message + ")"); }
+                if (trace == null || trace.Length == 0) sb.AppendLine().AppendLine("(Android kept no trace for it)");
+                else if (reason == 5) sb.AppendLine().AppendLine("--- the native crash (Android's tombstone) ---").Append(MphRecomp.Diagnostics.Tombstone.Describe(trace));
+                else
+                {
+                    string text = Encoding.UTF8.GetString(trace, 0, Math.Min(trace.Length, 150_000));
+                    sb.AppendLine().AppendLine("--- the ANR's thread dump (Android's" + (trace.Length > 150_000 ? ", its first 150 KB" : "") + ") ---").AppendLine(text);
+                }
+            }
+            sb.AppendLine().AppendLine("--- what the game was doing (breadcrumbs) ---").Append(MphRecomp.Diagnostics.CrashCrumb.Describe(MphRecomp.Diagnostics.CrashCrumb.Previous, run));
+            string? tail = AndroidFileLog.ReadPrevious(200_000);
+            sb.AppendLine().AppendLine($"--- the crashed run's log, its last 200 KB ({Path.GetFileName(AndroidFileLog.PreviousPath)}) ---").AppendLine(tail ?? "(no log file)");
+            string path = Path.Combine(_dir, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllText(path, sb.ToString());
+            Android.Util.Log.Warn(Tag, $"last run {run} ended without closing ({name}): crash report written: {path}");
+            Prune();
+        }
+        catch (Exception ex)
+        {
+            try { Android.Util.Log.Warn(Tag, "last exit not reported: " + ex.Message); } catch { }
+        }
     }
 
     static string Header(Context context)

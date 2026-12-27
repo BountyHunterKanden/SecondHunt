@@ -53,6 +53,11 @@ internal sealed class CharacterPictureRender
                     _trooperLoad = Task.Run(() => LoadTrooper(look));
                     return;
                 }
+                if (job.BodyDir != null)
+                {
+                    _trooperLoad = Task.Run(() => LoadTrophy(job));
+                    return;
+                }
                 if (job.DsModel != null)
                 {
                     Model? cm = ColourModel(job, out int rc);
@@ -169,6 +174,22 @@ internal sealed class CharacterPictureRender
         return body == null ? (null, null) : (body, body.StillBox());
     }
 
+
+    // a worker: an HD hunter in his trophy's pose (owner 2026-12-25; HdTrophyPose), else his own body in the pose a match
+    // stands him in (HdTrophyBody, through BodyClips.For)
+    static (CampaignRetroBody?, (Vector3 Min, Vector3 Max)?) LoadTrophy(CharacterPictureJob job)
+    {
+        if (job.Trooper)
+        {
+            // a Pirate Trooper: its own body in its ready stance, as the Veteran Trooper mod's picture (LoadCharacter)
+            CampaignRetroBody? pirate = CampaignRetroBody.TryLoadShipped(job.BodyDir!, "picture:" + job.Key, null);
+            return pirate == null ? (null, null) : (pirate, pirate.StillBox());
+        }
+        CampaignRetroBody? body = CampaignRetroBody.TryLoadTrophyPose(job.BodyDir!, "picture:" + job.Key, job.Skin)
+            ?? CampaignRetroBody.TryLoadShipped(job.BodyDir!, "picture:" + job.Key, null);
+        return body == null ? (null, null) : (body, body.StillBox());
+    }
+
     // GL thread: her pictures, framed as the stand-ins' (StandinPictures.Render: the whole height from the HD pictures'
     // side, the head close-up on her head joint), in the seat colour's tint for a copy (as MatchSkins tints a copy's body)
     void StepTrooper(int screenW, int screenH)
@@ -195,13 +216,19 @@ internal sealed class CharacterPictureRender
             return;
         }
         if (!body.Warm(4)) return;
+        bool brawl = job.BodyDir != null && !job.Trooper;
         if (job.Copy > 0)
         {
             LookAlikes.Variant v = CharacterPictures.VariantOf(job.Copy);
             body.SeatTint = LookAlikes.BodyTint(false, v) is { } t ? new Vector4(t.R, t.G, t.B, t.W) : Vector4.Zero;
             var l = LookAlikes.BodyLight(false, v);
             body.SeatTint2 = new Vector4(l.R, l.G, l.B, -1);
+            if (brawl) (body.SeatTint, body.SeatTint2) = CampaignRenderer.BrawlTint(job.Skin, v);
         }
+        string chestBone = "chest", headBone = "head";
+        float rise = TrooperHeadRise;
+        if (brawl) (chestBone, headBone, rise) = (MphRecomp.Campaign.HdTrophyBody.B + "Spine1", MphRecomp.Campaign.HdTrophyBody.B + "Head1", 0);
+        if (job.Trooper) (chestBone, headBone, rise) = ("Spine_2", "Head_1", 0);
         _recipe ??= MenuSamus.Load();
         float fovY = _recipe.FovY, tan = MathF.Tan(fovY * MathF.PI / 360f);
         (Vector3 min, Vector3 max) = _trooperBox;
@@ -217,26 +244,50 @@ internal sealed class CharacterPictureRender
         {
             // her whole height; her blade, held out to the side, may run off the edge (all of it would leave her small):
             // her chest as near the middle as the frame allows, no empty strip on either side
-            half = MathF.Max((u1 - u0) / 2, (r1 - r0) / 2 / aspect * TrooperBlade) * TrooperFill;
-            float w = half * aspect, chest = body.StillJoint("chest") is { } c ? Vector3.Dot(c, right) : (r0 + r1) / 2;
+            half = MathF.Max((u1 - u0) / 2, (r1 - r0) / 2 / aspect * (brawl ? 1 : TrooperBlade)) * TrooperFill; // (an HD hunter whole: his gun arm is his look)
+            float w = half * aspect, chest = body.StillJoint(chestBone) is { } c ? Vector3.Dot(c, right) : (r0 + r1) / 2;
             float rc = w * 2 >= r1 - r0 ? (r0 + r1) / 2 : Math.Clamp(chest, r0 + w, r1 - w);
             target = right * rc + up * ((u0 + u1) / 2) + dir * Vector3.Dot(mid, dir);
         }
         byte[]? full = RenderWith((v, p) => body.DrawStill(v, p), target + dir * (half / tan), target, fovY, CharacterPictures.FullW, CharacterPictures.FullH);
-        byte[]? head = null;
-        if (full != null && body.StillBoneBox("head") is (Vector3 hMin, Vector3 hMax))
+        byte[]? head = null, bust = null;
+        (Vector3, Vector3)? headBox = body.StillBoneBox(headBone);
+        if (full != null && headBox is (Vector3 hMin, Vector3 hMax))
         {
             // the head bone carries her face plate and the top of her shoulders: its upper part, her crest in frame
-            Vector3 hSize = hMax - hMin, center = (hMin + hMax) / 2 + Vector3.UnitY * hSize.Y * TrooperHeadRise;
+            Vector3 hSize = hMax - hMin, center = (hMin + hMax) / 2 + Vector3.UnitY * hSize.Y * rise;
             float radius = MathF.Max(hSize.X, MathF.Max(hSize.Y, hSize.Z)) / 2 * TrooperHead;
             (Vector3 eye, Vector3 headAt) = CharacterPictures.HeadCamera(center, facing, radius, fovY);
             Log.Info(Tag, $"character picture: {job.Key}: box {min} .. {max}, head {hMin} .. {hMax}, radius {radius:0.###}, full half {half:0.###}");
             head = RenderWith((v, p) => body.DrawStill(v, p), eye, headAt, fovY, CharacterPictures.HeadW, CharacterPictures.HeadH);
         }
+        // an HD hunter's close-up from the full picture's side, round the middle his bust is framed on: a trophy turns its head,
+        // so the head bone's own box sat it at the edge (Noxus) or looked down on it (Spire)
+        if (brawl && full != null && body.StillJoint(headBone) is Vector3 look)
+        {
+            (float across, float below, float half2) = MphRecomp.Campaign.HdTrophyPose.Close(job.Skin);
+            byte[]? CloseUp(float turn)
+            {
+                float a = -turn * MathF.PI / 180;
+                var from = new Vector3(dir.X * MathF.Cos(a) + dir.Z * MathF.Sin(a), dir.Y, dir.Z * MathF.Cos(a) - dir.X * MathF.Sin(a));
+                Vector3 at = look + Vector3.Cross(-from, Vector3.UnitY).Normalized() * across - up * below;
+                return RenderWith((v, p) => body.DrawStill(v, p), at + from * (half2 * CharacterPictures.HeadH / CharacterPictures.HeadW / tan), at, fovY,
+                    CharacterPictures.HeadW, CharacterPictures.HeadH);
+            }
+            head = CloseUp(MphRecomp.Campaign.HdTrophyPose.CloseTurn(job.Skin));
+        }
+        if (job.Bust != null && body.StillJoint(headBone) is Vector3 face)
+        {
+            // head and chest, by eye per hunter (each head's size and place differ), from the full picture's side
+            (float across, float below, float bustHalf) = MphRecomp.Campaign.HdTrophyPose.Bust(job.Skin);
+            Vector3 at = face + right * across - up * below;
+            bust = RenderWith((v, p) => body.DrawStill(v, p), at + dir * (bustHalf / tan), at, fovY, CharacterPictures.BustW, CharacterPictures.BustH);
+            if (bust != null) CharacterPictures.Lift(bust);
+        }
         body.DeleteGl();
         _trooper = null;
         GLES30.GlViewport(0, 0, screenW, screenH);
-        if (full == null || head == null)
+        if (full == null || head == null || (job.Bust != null && bust == null))
         {
             End(false);
             return;
@@ -245,7 +296,7 @@ internal sealed class CharacterPictureRender
         CharacterPictures.Lift(head);
         Log.Info(Tag, $"character picture: {job.Key} (trooper stand-in) drawn in {_clock.ElapsedMilliseconds} ms");
         _job = null;
-        Task.Run(() => CharacterPictures.Finished(job, Write(job, full, head)));
+        Task.Run(() => CharacterPictures.Finished(job, Write(job, full, head, bust)));
     }
 
     // her framing, by eye on the PC against the HD troopers' pictures
@@ -384,24 +435,27 @@ internal sealed class CharacterPictureRender
     }
 
     // both pictures, then the skin's older pictures (another stamp or look) deleted
-    static bool Write(CharacterPictureJob job, byte[] full, byte[] head)
+    static bool Write(CharacterPictureJob job, byte[] full, byte[] head, byte[]? bust = null)
     {
         try
         {
             string dir = Path.GetDirectoryName(job.Full)!;
             Directory.CreateDirectory(dir);
-            foreach ((string path, byte[] px, int w, int h) in new[]
+            foreach ((string? path, byte[]? px, int w, int h) in new (string?, byte[]?, int, int)[]
             {
-                (job.Full, full, CharacterPictures.FullW, CharacterPictures.FullH), (job.Head, head, CharacterPictures.HeadW, CharacterPictures.HeadH)
+                (job.Full, full, CharacterPictures.FullW, CharacterPictures.FullH), (job.Head, head, CharacterPictures.HeadW, CharacterPictures.HeadH),
+                (job.Bust, bust, CharacterPictures.BustW, CharacterPictures.BustH)
             })
             {
+                if (path == null || px == null) continue;
                 string tmp = path + ".tmp";
                 if (!AppPlatform.EncodePng(tmp, px, w, h)) throw new IOException("the PNG encoder failed");
                 File.Move(tmp, path, overwrite: true);
             }
             foreach (string old in Directory.GetFiles(dir, job.Key + "_*.png"))
             {
-                if (!string.Equals(old, job.Full, StringComparison.OrdinalIgnoreCase) && !string.Equals(old, job.Head, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(old, job.Full, StringComparison.OrdinalIgnoreCase) && !string.Equals(old, job.Head, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(old, job.Bust, StringComparison.OrdinalIgnoreCase))
                 {
                     File.Delete(old);
                 }

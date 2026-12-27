@@ -52,7 +52,26 @@ namespace MphRecomp.Frontend
             // a body with more than one choice row (the file select's IMPORT / EXPORT box: FileSelect.Transfer): Up / Down
             // pick the row (-1 = up, +1 = down) that Step then steps
             public Action<int>? Row { get; init; }
+            // ours (owner 2026-12-20, the map report box's mockup): the text as a title across the top, the body under it,
+            // YES (the check) and NO (the X) at the bottom right, instead of the side column
+            public bool Below { get; init; }
+            // A while no button is lit: the body's own row takes it (true = taken; false = A focuses YES as before)
+            public Func<bool>? Activate { get; init; }
+            // a button got lit (Left / Right): the body drops its own highlight
+            public Action? Blur { get; init; }
+            // a body whose height follows its words as the font wraps them (Below only): px for this font
+            public Func<MenuFont, int>? HeightFor { get; init; }
+            // a body with a box to type in from a PC keyboard (the report box's note, owner 2026-12-20 "type straight into
+            // the box"): true while it takes typing; then characters come to TypeChar and Backspace / Enter to TypeKey
+            public Func<bool>? Typing { get; init; }
+            public Action<char>? TypeChar { get; init; }
+            public Action<bool>? TypeKey { get; init; } // true = Backspace, false = Enter
         }
+
+        // a question whose body is taking PC typing (Body.Typing)
+        public bool TakesText => _mode == Mode.Ask && _pressed < 0 && _body?.Typing?.Invoke() == true;
+        public void TypeChar(char c) { if (TakesText) _body!.TypeChar?.Invoke(c); }
+        public void TypeKey(bool backspace) { if (TakesText) _body!.TypeKey?.Invoke(backspace); }
 
         private const int SideWidth = 2 * ButtonSize + 8;
 
@@ -76,7 +95,16 @@ namespace MphRecomp.Frontend
         private int _buttonY = ButtonY; // this frame's button row (the grown box moves it); Touch reads it
         private int _yesX = YesX, _noX = NoX; // (a box with a body moves them too)
         private Body? _body;
-        private int _bodyX, _bodyY;
+        private int _bodyX, _bodyY, _bodyHeight;
+        // ours (owner 2026-12-20, the map card's REPORT THIS MAP): a message's own labelled button left of the check
+        // (Inform with extraLabel), pressed as button 2; and a message longer than the screen holds scrolls (Up / Down,
+        // the wheel, a tap on its arrows) instead of running out of its box
+        private string? _extraLabel;
+        private Action? _extra;
+        private int _scroll, _scrollMax;
+        private int _upY = -1, _downY = -1, _arrowX;
+        private const int ExtraX0 = 50, ExtraX1 = 150, ExtraCheckX = 162, ArrowSize = 12;
+        private const int MaxShown = 14; // the tallest box's text lines: (188 - TextTop - TextGap - buttons) / LineHeight
 
         // the menu's sound player (raw MphRead sfx ids, scripts flagged 0x4000)
         public Action<int, string>? Sound { get; set; }
@@ -177,6 +205,26 @@ namespace MphRecomp.Frontend
             _done = closed;
         }
 
+        // ours: a message with the check and a labelled button of its own left of it (the map card's REPORT THIS MAP);
+        // B or the check closes it (then `closed`), the labelled button (a tap, Left then A) closes it and runs `extra`
+        public void Inform(string text, string extraLabel, Action extra, Action? closed = null)
+        {
+            Open(Mode.Info, text);
+            _done = closed;
+            _extraLabel = extraLabel;
+            _extra = extra;
+        }
+
+        // the message scrolled by `lines` (+ = down, on to later lines); false when it doesn't scroll
+        public bool Scroll(int lines)
+        {
+            if (_mode == Mode.Closed || _scrollMax <= 0) return false;
+            int was = _scroll;
+            _scroll = Math.Clamp(_scroll + lines, 0, _scrollMax);
+            if (_scroll != was) Sound?.Invoke((int)SfxId.TOUCH_NEUTRAL, "popup scroll");
+            return true;
+        }
+
         // a message with the spinner that closes itself after `ticks` menu ticks, then runs `done`
         public void Busy(string text, int ticks, Action done)
         {
@@ -224,6 +272,9 @@ namespace MphRecomp.Frontend
             _done = null;
             _cancel = null;
             _while = null;
+            _extraLabel = null;
+            _extra = null;
+            _scroll = _scrollMax = 0;
         }
 
         // new text in the open box, buttons and state kept (the update download's progress in its busy box)
@@ -249,9 +300,9 @@ namespace MphRecomp.Frontend
             }
             else if (_mode == Mode.Info && _pressed >= 0 && ++_pressTick >= PressTicks)
             {
-                Action? closed = _done;
+                Action? after = _pressed == 2 ? _extra : _done;
                 _mode = Mode.Closed;
-                closed?.Invoke();
+                after?.Invoke(); // (the labelled button's action may open the next box straight away)
             }
             else if (_mode == Mode.Busy && _pressed == 1 && ++_pressTick >= PressTicks)
             {
@@ -293,9 +344,19 @@ namespace MphRecomp.Frontend
 
         public void Press(MenuKeys keys)
         {
+            if (_mode == Mode.Info && _pressed < 0 && (keys & (MenuKeys.Up | MenuKeys.Down)) != 0)
+            {
+                Scroll((keys & MenuKeys.Up) != 0 ? -1 : 1);
+                return;
+            }
+            if (_mode == Mode.Info && _pressed < 0 && _extra != null && (keys & (MenuKeys.Left | MenuKeys.Right)) != 0)
+            {
+                SetFocus((keys & MenuKeys.Left) != 0 ? 2 : 0);
+                return;
+            }
             if (_mode == Mode.Info && _pressed < 0 && (keys & (MenuKeys.A | MenuKeys.B)) != 0)
             {
-                PressButton(0); // the check is the only button: A or B takes it
+                PressButton((keys & MenuKeys.A) != 0 && _focus == 2 ? 2 : 0); // the check: A or B takes it (A the labelled button when it's lit)
                 return;
             }
             if (_mode == Mode.Busy && _cancel != null && _pressed < 0)
@@ -327,6 +388,10 @@ namespace MphRecomp.Frontend
                 return;
             }
             if ((keys & MenuKeys.B) != 0) PressButton(1);
+            else if ((keys & MenuKeys.A) != 0 && _focus < 0 && _body?.Activate?.Invoke() == true)
+            {
+                Sound?.Invoke((int)SfxId.TOUCH_NEUTRAL, "popup body");
+            }
             else if ((keys & MenuKeys.A) != 0)
             {
                 if (_focus < 0) SetFocus(0);
@@ -339,6 +404,12 @@ namespace MphRecomp.Frontend
         // dy: +1 = up, -1 = down (as FrontendSession.Navigate)
         public void Navigate(int dx, int dy = 0)
         {
+            if (_mode == Mode.Info && _pressed < 0)
+            {
+                if (dy != 0) Scroll(-Math.Sign(dy));
+                else if (dx != 0 && _extra != null) SetFocus(dx < 0 ? 2 : 0);
+                return;
+            }
             if (_mode == Mode.Busy && _cancel != null && _pressed < 0)
             {
                 SetFocus(1);
@@ -365,7 +436,16 @@ namespace MphRecomp.Frontend
         {
             if (_mode == Mode.Info)
             {
-                if (_pressed < 0 && y >= _buttonY && y < _buttonY + ButtonSize && x >= SpinnerX && x < SpinnerX + ButtonSize) PressButton(0);
+                if (_pressed >= 0) return;
+                if (_scrollMax > 0 && x >= _arrowX - 4 && x < _arrowX + ArrowSize + 4)
+                {
+                    if (y >= _upY - 4 && y < _upY + ArrowSize + 4) { Scroll(-3); return; }
+                    if (y >= _downY - 4 && y < _downY + ArrowSize + 4) { Scroll(3); return; }
+                }
+                int checkX = _extra != null ? ExtraCheckX : SpinnerX;
+                if (y < _buttonY || y >= _buttonY + ButtonSize) return;
+                if (x >= checkX && x < checkX + ButtonSize) PressButton(0);
+                else if (_extra != null && x >= ExtraX0 && x < ExtraX1) PressButton(2);
                 return;
             }
             if (_mode == Mode.Busy)
@@ -374,7 +454,7 @@ namespace MphRecomp.Frontend
                 return;
             }
             if (_mode != Mode.Ask || _pressed >= 0) return;
-            if (_body != null && x >= _bodyX && x < _bodyX + _body.Width && y >= _bodyY && y < _bodyY + _body.Height)
+            if (_body != null && x >= _bodyX && x < _bodyX + _body.Width && y >= _bodyY && y < _bodyY + (_body.Below ? _bodyHeight : _body.Height))
             {
                 _body.Touch?.Invoke(x - _bodyX, y - _bodyY);
                 return;
@@ -393,6 +473,7 @@ namespace MphRecomp.Frontend
         private void RowBody(int d)
         {
             _body!.Row!(d);
+            _focus = -1;
             Sound?.Invoke((int)SfxId.TOUCH_NEUTRAL, "popup row");
         }
 
@@ -400,6 +481,7 @@ namespace MphRecomp.Frontend
         {
             if (_focus == button) return;
             _focus = button;
+            if (button >= 0) _body?.Blur?.Invoke();
             _focusTick = 0;
             Sound?.Invoke((int)SfxId.TOUCH_NEUTRAL, "popup focus");
         }
@@ -409,7 +491,7 @@ namespace MphRecomp.Frontend
             _pressed = button;
             _pressTick = 0;
             _focus = -1;
-            Sound?.Invoke(button == 0 ? (int)SfxId.CREATE_CONFIRM_SCR : (int)SfxId.CREATE_CANCEL_SCR, button == 0 ? "popup YES" : "popup NO");
+            Sound?.Invoke(button != 1 ? (int)SfxId.CREATE_CONFIRM_SCR : (int)SfxId.CREATE_CANCEL_SCR, button == 0 ? "popup YES" : button == 2 ? "popup " + _extraLabel : "popup NO");
             if (_mode == Mode.Ask) _pressedCb?.Invoke(button == 0);
         }
 
@@ -424,6 +506,7 @@ namespace MphRecomp.Frontend
                 CollectWithBody(output, font);
                 return;
             }
+            _scrollMax = 0;
             if (lines <= MaxLines)
             {
                 _buttonY = ButtonY;
@@ -432,13 +515,27 @@ namespace MphRecomp.Frontend
             }
             else
             {
-                lines = font.Lines(_text, WideWrap).Count;
+                List<string> all = font.Lines(_text, WideWrap);
+                lines = Math.Min(all.Count, MaxShown);
                 int height = TextTop + (int)(lines * LineHeight) + TextGap + ButtonSize + ButtonBottom;
                 int y0 = Math.Max(2, (192 - height) / 2), y1 = Math.Min(190, y0 + height);
                 _buttonY = y1 - ButtonBottom - ButtonSize;
                 NineSlice(output, _box, WideX0, y0, WideX1, y1);
+                string shown = _text;
+                if (all.Count > MaxShown)
+                {
+                    // (ours) taller than the screen: a window of its lines, arrows at the right to scroll it
+                    _scrollMax = all.Count - MaxShown;
+                    _scroll = Math.Clamp(_scroll, 0, _scrollMax);
+                    shown = string.Join("\n", all.GetRange(_scroll, MaxShown));
+                    _arrowX = WideX1 - Slice - ArrowSize + 4;
+                    _upY = y0 + TextTop - 2;
+                    _downY = y0 + TextTop + (int)(MaxShown * LineHeight) - ArrowSize + 2;
+                    ScrollArrow(output, _arrowX, _upY, up: true, lit: _scroll > 0);
+                    ScrollArrow(output, _arrowX, _downY, up: false, lit: _scroll < _scrollMax);
+                }
                 // Emit's y is the text file's (Y up from the touch screen's bottom) less one line: first line's top at y0 + TextTop
-                font.Emit(_text, TextX, 192 - (y0 + TextTop) - LineHeight, align: 2, WideWrap, LineHeight,
+                font.Emit(shown, TextX, 192 - (y0 + TextTop) - LineHeight, align: 2, all.Count > MaxShown ? 0 : WideWrap, LineHeight,
                     _textColour.R, _textColour.G, _textColour.B, 1, Z + 1, output);
             }
             int buttonY = _buttonY;
@@ -449,6 +546,17 @@ namespace MphRecomp.Frontend
                     int x = button == 0 ? YesX : NoX;
                     Quad(output, _buttons[button, ButtonImage(button)], x, buttonY, x + ButtonSize, buttonY + ButtonSize);
                 }
+            }
+            else if (_mode == Mode.Info && _extra != null)
+            {
+                Quad(output, _buttons[0, ButtonImage(0)], ExtraCheckX, buttonY, ExtraCheckX + ButtonSize, buttonY + ButtonSize);
+                // the labelled button: the box's own art at button size, its words white while lit or pressed
+                NineSlice(output, _box, ExtraX0, buttonY, ExtraX1, buttonY + ButtonSize);
+                bool lit = _pressed == 2 ? ButtonImage(2) != 0 : _focus == 2;
+                (float r, float g, float b) = lit ? (1f, 1f, 1f) : _textColour;
+                int labelLines = font.Lines(_extraLabel!, ExtraX1 - ExtraX0 - 16).Count;
+                float top = buttonY + (ButtonSize - labelLines * LineHeight) / 2 + 1;
+                font.Emit(_extraLabel!, (ExtraX0 + ExtraX1) / 2f, 192 - top - LineHeight, align: 2, ExtraX1 - ExtraX0 - 16, LineHeight, r, g, b, 1, Z + 1, output);
             }
             else if (_mode == Mode.Info)
             {
@@ -471,6 +579,11 @@ namespace MphRecomp.Frontend
         private void CollectWithBody(List<WidgetTri> output, MenuFont font)
         {
             Body body = _body!;
+            if (body.Below)
+            {
+                CollectBelow(output, font, body);
+                return;
+            }
             int width = Slice + body.Width + Slice + SideWidth + Slice;
             int height = Slice + Math.Max(body.Height, 3 * (int)LineHeight + ButtonSize) + Slice;
             int x0 = (256 - width) / 2, y0 = Math.Max(2, (192 - height) / 2), x1 = x0 + width, y1 = Math.Min(190, y0 + height);
@@ -491,6 +604,65 @@ namespace MphRecomp.Frontend
                 int x = button == 0 ? _yesX : _noX;
                 Quad(output, _buttons[button, ButtonImage(button)], x, _buttonY, x + ButtonSize, _buttonY + ButtonSize);
             }
+        }
+
+        // Body.Below: the title centred across the top, the body under it, YES and NO at the bottom right
+        private void CollectBelow(List<WidgetTri> output, MenuFont font, Body body)
+        {
+            int width = Slice + body.Width + Slice;
+            int titleLines = font.Lines(_text, body.Width).Count;
+            _bodyHeight = body.HeightFor?.Invoke(font) ?? body.Height;
+            int height = Slice + titleLines * (int)LineHeight + TextGap + _bodyHeight + TextGap + ButtonSize + ButtonBottom;
+            int x0 = (256 - width) / 2, y0 = Math.Max(2, (192 - height) / 2), x1 = x0 + width, y1 = Math.Min(190, y0 + height);
+            NineSlice(output, _box, x0, y0, x1, y1);
+            int textTop = y0 + Slice;
+            font.Emit(_text, (x0 + x1) / 2f, 192 - textTop - LineHeight, align: 2, body.Width, LineHeight,
+                _textColour.R, _textColour.G, _textColour.B, 1, Z + 1, output);
+            _bodyX = x0 + Slice;
+            _bodyY = textTop + titleLines * (int)LineHeight + TextGap;
+            _buttonY = y1 - ButtonBottom - ButtonSize;
+            // the check and the X side by side, centred under the body (as the game's own two-button box)
+            int middle = (x0 + x1) / 2;
+            _yesX = middle - 4 - ButtonSize;
+            _noX = middle + 4;
+            body.Draw?.Invoke(output, font, _bodyX, _bodyY, (_bodyX, _buttonY, _yesX - 8, _buttonY + ButtonSize));
+            for (int button = 0; button < 2; button++)
+            {
+                int x = button == 0 ? _yesX : _noX;
+                Quad(output, _buttons[button, ButtonImage(button)], x, _buttonY, x + ButtonSize, _buttonY + ButtonSize);
+            }
+        }
+
+        // a plain rectangle's outline in a colour (the report box's check boxes and type box), 1 px lines
+        public static void Outline(List<WidgetTri> output, float x0, float y0, float x1, float y1, float r, float g, float b, float a, float z = Z + 1)
+        {
+            Fill(output, x0, y0, x1, y0 + 1, r, g, b, a, z);
+            Fill(output, x0, y1 - 1, x1, y1, r, g, b, a, z);
+            Fill(output, x0, y0, x0 + 1, y1, r, g, b, a, z);
+            Fill(output, x1 - 1, y0, x1, y1, r, g, b, a, z);
+        }
+
+        // a plain filled rectangle in a colour (DS touch px, y down)
+        public static void Fill(List<WidgetTri> output, float x0, float y0, float x1, float y1, float r, float g, float b, float a, float z = Z + 1)
+        {
+            var p0 = new UiVertex(x0, -y0, 0, 0, r, g, b, a);
+            var p1 = new UiVertex(x1, -y0, 0, 0, r, g, b, a);
+            var p2 = new UiVertex(x1, -y1, 0, 0, r, g, b, a);
+            var p3 = new UiVertex(x0, -y1, 0, 0, r, g, b, a);
+            output.Add(new WidgetTri { A = p0, B = p1, C = p2, Z = z, TextureId = -1, Item = -1 });
+            output.Add(new WidgetTri { A = p0, B = p2, C = p3, Z = z, TextureId = -1, Item = -1 });
+        }
+
+        // a scroll arrow (a plain triangle in the text's colour, dim at the end of the text), its box's top left at (x, y)
+        private void ScrollArrow(List<WidgetTri> output, float x, float y, bool up, bool lit)
+        {
+            float a = lit ? 1 : 0.3f;
+            (float r, float g, float b) = _textColour;
+            float tipY = up ? y + 2 : y + ArrowSize - 2, baseY = up ? y + ArrowSize - 2 : y + 2;
+            var tip = new UiVertex(x + ArrowSize / 2f, -tipY, 0, 0, r, g, b, a);
+            var left = new UiVertex(x + 1, -baseY, 0, 0, r, g, b, a);
+            var right = new UiVertex(x + ArrowSize - 1, -baseY, 0, 0, r, g, b, a);
+            output.Add(new WidgetTri { A = tip, B = left, C = right, Z = Z + 1, TextureId = -1, Item = -1 });
         }
 
         private int ButtonImage(int button)

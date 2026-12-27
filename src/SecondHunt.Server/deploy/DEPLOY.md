@@ -82,6 +82,11 @@ phone through ntfy (chat / voice / other at high priority). Set by `REPORT_ALERT
 on". The phone: the free ntfy app, subscribe to the same topic name. Only the kind leaves the server (no names, codes or
 chat). The topic is in the owner's notes, not the repo: anyone who knows it could read or post to it, so pick a new one
 (edit the line, restart, resubscribe) if it leaks.
+IPv4 first (2026-12-20): ntfy.sh counts its free 250 messages a day per IPv6 range, and the Linode shares its range with
+other customers who use it up, so alerts sent over IPv6 get HTTP 429. The box has `precedence ::ffff:0:0/96  100` in
+`/etc/gai.conf` so every outgoing connection (the hub's alert included) prefers IPv4; put that line back on a new box.
+Check the quota with `curl -s https://ntfy.sh/v1/account` (add `-6` for the IPv6 count). push-watch.py resends any
+alert that still fails.
 
 ## 6. Served games: the match host and its game files (server 0.8.0+, docs/DEDICATED_SERVERS.md)
 Every deploy also puts up `SecondHuntMatchHost` (one process per served match) and the unit that passes

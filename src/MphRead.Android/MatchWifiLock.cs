@@ -47,7 +47,7 @@ internal sealed class MatchWifiLock : Java.Lang.Object, Application.IActivityLif
         }
         catch (Java.Lang.Exception ex)
         {
-            Android.Util.Log.Warn("SecondHunt", $"match Wi-Fi lock: {ex.Message}");
+            Android.Util.Log.Warn("MPHNet", $"match Wi-Fi lock: {ex.Message}");
         }
     }
 

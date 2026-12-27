@@ -1,0 +1,13 @@
+{
+  "bodies/MP3DarkSamus": { "stamp": "010ca8e1c9b4ede5fe7ad14b386e141915f542e0:2", "files": 78, "print": "f7e7dd94956d509be38058639d8c5bc669114545", "made": "windows-x64" },
+  "bodies/MP3ZeroSuit": { "stamp": "76851b1d228cb14fa5f39c5aee743b6efd7241c7:2", "files": 23, "print": "d1c487a40625f3d1014eb5434f8290522a6d811f", "made": "windows-x64" },
+  "guns/MP3PEDSuit": { "stamp": "288a90ac9d311d9bfa1e7e390fb5658ecc14cd84:1", "files": 95, "print": "1e190d314485feebf5f3768b14c7d1a073203d1c", "made": "windows-x64" },
+  "guns/MP3VariaSuit": { "stamp": "288a90ac9d311d9bfa1e7e390fb5658ecc14cd84:1", "files": 95, "print": "1e190d314485feebf5f3768b14c7d1a073203d1c", "made": "windows-x64" },
+  "hd/MP3DarkSamus": { "stamp": "0bed54f46f7f0101f6aa2fa0868d863ac5babb7a:1", "files": 14, "print": "b450a5e30894b1b077dd26d2ed132bf534272869", "made": "windows-x64" },
+  "hd/MP3DarkSamusBall": { "stamp": "50bec854a2e126524a2e01b984d6c9954eed851d:1", "files": 7, "print": "1201f8e3ea8143b1820c58217116a88b14df403f", "made": "windows-x64" },
+  "hd/MP3PEDSuit": { "stamp": "bd80aa5fdc4b5337ffd130bb2a2bf660c352f430:1", "files": 43, "print": "c8f9524fde060305ee889f19b76a3c34a146b383", "made": "windows-x64" },
+  "hd/MP3PEDSuitBall": { "stamp": "662bcce611791f37ee6c8e64bdfe44f78cc61e7a:1", "files": 7, "print": "937762729fb3fcf0c0c21be66bdb2e209f1dac5c", "made": "windows-x64" },
+  "hd/MP3VariaSuit": { "stamp": "8deb3fa6630029e89b5a09c63b47b0ed42b541a4:1", "files": 35, "print": "eba3e2189cd18dfcbcf7b432b2f127d8fd681ca5", "made": "windows-x64" },
+  "hd/MP3VariaSuitBall": { "stamp": "e4f3af1e32fc035d4d3340b2437d264361796091:1", "files": 6, "print": "822bc5c852d59d73806cb75619229d70c2c76757", "made": "windows-x64" },
+  "hd/MP3ZeroSuit": { "stamp": "8d79ddd9dcc468451a99bc0f1f8144dbccc762b6:1", "files": 27, "print": "2ce0e2f7ce8e9f553f8eebdcc54716959072ceff", "made": "windows-x64" }
+}

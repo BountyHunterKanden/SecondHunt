@@ -22,6 +22,8 @@ using MphRecomp.Frontend;
 // - HUNTERS mode (vanilla): D-pad / left stick pan, right stick turns.
 // While Samus plays, the connector she's walking through is marked (AreaMapIndex) for the PRIME map; the marks are kept
 // in the campaign save (CampaignSaveFile.MapConnectors).
+using OpenTK.Windowing.GraphicsLibraryFramework;
+
 namespace MphRecomp.App;
 
 internal sealed partial class CampaignRenderer
@@ -55,7 +57,7 @@ internal sealed partial class CampaignRenderer
 
     public bool MapOpen => _map?.IsOpen == true || _prime?.IsOpen == true;
 
-    // UI thread: the touch controls' MAP, a PC's M (a controller's map button: MapFrame)
+    // UI thread: the touch controls' MAP, a PC's map key (M unless moved, KeyboardMouseInput.MapPress) (a controller's map button: MapFrame)
     public void SelectPressed() => _mapToggle = true;
 
     // UI thread: touches while the map is open (kind 0 down, 1 move, 2 up), in view pixels
@@ -74,7 +76,7 @@ internal sealed partial class CampaignRenderer
     void MapFrame()
     {
         // the controller's map button: the customizer's MAP (Select unless moved; owner 2026-10-11, its own row since
-        // 2026-10-17). The touch controls' MAP and a PC's M still come through SelectPressed
+        // 2026-10-17). The touch controls' MAP and a PC's map key still come through SelectPressed
         bool mapButton = _padBinds.PhysicalNow(Pad, ControlBinds.Map);
         if (mapButton && !_mapPrevButton && PauseMenu?.IsOpen != true && !EnemyPlacerOwnsSelect) _mapToggle = true; // (Hard Mode's enemy placer has Select, EnemyPlacer.cs)
         _mapPrevButton = mapButton;
@@ -160,9 +162,9 @@ internal sealed partial class CampaignRenderer
             // buttons still held from play mustn't act at once
             PadState pad = Pad;
             _mapPrevB = true;
-            _mapPrevA = pad[PadButton.A];
-            _mapPrevX = pad[PadButton.X];
-            _mapPrevY = pad[PadButton.Y];
+            _mapPrevA = pad[PadButton.A] || KeyConfirm;
+            _mapPrevX = pad[PadButton.X] || KeyHeld(Keys.X);
+            _mapPrevY = pad[PadButton.Y] || KeyHeld(Keys.Y);
             _primeA = _primeB = _primeX = _primeY = _primeUp = _primeDown = _primeReport = false;
             (_mapPrevUp, _mapPrevDown, _mapPrevStick) = (true, true, true);
             (_mapPrevHopX, _mapPrevHopY) = Hop(pad);
@@ -213,10 +215,11 @@ internal sealed partial class CampaignRenderer
         }
     }
 
-    static (int X, int Y) Hop(PadState pad)
+    // the D-pad or a PC's arrow keys (CampaignRenderer.PcKeys.cs)
+    (int X, int Y) Hop(PadState pad)
     {
-        int x = pad.HatX <= -0.5f || pad[PadButton.DpadLeft] ? -1 : pad.HatX >= 0.5f || pad[PadButton.DpadRight] ? 1 : 0;
-        int y = pad.HatY <= -0.5f || pad[PadButton.DpadUp] ? 1 : pad.HatY >= 0.5f || pad[PadButton.DpadDown] ? -1 : 0;
+        int x = pad.HatX <= -0.5f || pad[PadButton.DpadLeft] || KeyLeft ? -1 : pad.HatX >= 0.5f || pad[PadButton.DpadRight] || KeyRight ? 1 : 0;
+        int y = pad.HatY <= -0.5f || pad[PadButton.DpadUp] || KeyUp ? 1 : pad.HatY >= 0.5f || pad[PadButton.DpadDown] || KeyDown ? -1 : 0;
         return (x, y);
     }
 
@@ -234,7 +237,7 @@ internal sealed partial class CampaignRenderer
             if (!MapOpen) return;
         }
         PadState pad = Pad;
-        bool b = pad[PadButton.B];
+        bool b = pad[PadButton.B] || KeyHeld(Keys.Backspace); // (a PC's keys: CampaignRenderer.PcKeys.cs)
         bool pressB = b && !_mapPrevB;
         _mapPrevB = b;
         if (pressB)
@@ -242,12 +245,12 @@ internal sealed partial class CampaignRenderer
             CloseMap();
             return;
         }
-        bool a = pad[PadButton.A], x = pad[PadButton.X], y = pad[PadButton.Y];
+        bool a = pad[PadButton.A] || KeyConfirm, x = pad[PadButton.X] || KeyHeld(Keys.X), y = pad[PadButton.Y] || KeyHeld(Keys.Y);
         (int hx, int hy) = Hop(pad);
         var input = new PauseMap.Input
         {
-            ZoomIn = pad[PadButton.L1] || pad.L2 > 0.5f,
-            ZoomOut = pad[PadButton.R1] || pad.R2 > 0.5f,
+            ZoomIn = pad[PadButton.L1] || pad.L2 > 0.5f || KeyHeld(Keys.Q) || MapWheelDir < 0, // (Q / E, the mouse wheel: PcKeys.cs)
+            ZoomOut = pad[PadButton.R1] || pad.R2 > 0.5f || KeyHeld(Keys.E) || MapWheelDir > 0,
             ToggleLook = y && !_mapPrevY
         };
         if (_map.Prime)
@@ -300,26 +303,28 @@ internal sealed partial class CampaignRenderer
             map.Touch(t.X, t.Y, t.Kind);
         }
         PadState pad = Pad;
-        bool a = pad[PadButton.A], b = pad[PadButton.B], x = pad[PadButton.X], y = pad[PadButton.Y];
+        bool a = pad[PadButton.A] || KeyConfirm, b = pad[PadButton.B] || KeyHeld(Keys.Backspace);
+        bool x = pad[PadButton.X] || KeyHeld(Keys.X), y = pad[PadButton.Y] || KeyHeld(Keys.Y); // (a PC's keys: PcKeys.cs)
         var input = new PrimeMap.Input
         {
             MoveX = pad.Lx,
             MoveY = -pad.Ly,
             RotateX = pad.Rx,
             RotateY = -pad.Ry,
-            ZoomIn = pad[PadButton.R1] || pad.R2 > 0.5f,
-            ZoomOut = pad[PadButton.L1] || pad.L2 > 0.5f,
+            ZoomIn = pad[PadButton.R1] || pad.R2 > 0.5f || KeyHeld(Keys.E) || MapWheelDir > 0,
+            ZoomOut = pad[PadButton.L1] || pad.L2 > 0.5f || KeyHeld(Keys.Q) || MapWheelDir < 0,
         };
         _primeA |= a && !_mapPrevA;
         _primeB |= b && !_mapPrevB;
         _primeX |= x && !_mapPrevX;
         _primeY |= y && !_mapPrevY;
         (_mapPrevA, _mapPrevB, _mapPrevX, _mapPrevY) = (a, b, x, y);
-        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp], down = pad.HatY >= 0.5f || pad[PadButton.DpadDown];
+        bool up = pad.HatY <= -0.5f || pad[PadButton.DpadUp] || KeyUp, down = pad.HatY >= 0.5f || pad[PadButton.DpadDown] || KeyDown;
         bool stick = pad[PadButton.ThumbL] || pad[PadButton.ThumbR];
         _primeUp |= up && !_mapPrevUp;
         _primeDown |= down && !_mapPrevDown;
         _primeReport |= stick && !_mapPrevStick;
+        _primeReport |= TakeMapReportKey(); // a PC's F3 / F4 (CampaignRenderer.PcKeys.cs)
         (_mapPrevUp, _mapPrevDown, _mapPrevStick) = (up, down, stick);
         double now = _mapClock.Elapsed.TotalSeconds, dt = Math.Min(now - _mapLast, 0.1);
         _mapLast = now;

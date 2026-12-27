@@ -14,7 +14,10 @@ also read it in the app, under SECOND HUNT SETTINGS > APP > HELP > CREDITS.
   compensation rewind.
 - **Limoki**, for the low-poly Dark Samus and her morph ball. Dark Samus seats wear them when no Dark Samus is
   imported. The app builds them from your own game files plus Limoki's edits, so none of the game's art ships with it.
-  Limoki also helped with the Second Hunt logo.
+  Limoki also made the low-poly Pirate Trooper and its first-person arm cannon, and the five presents in Holiday mode, and
+  helped with the Second Hunt logo.
+- **Lemurfot**, for the "Metroid Prime Hunters - Hunter Model Pack" (Garry's Mod). The HD hunters use its skeletons, skin
+  weights and shapes. The pack's own sources and the rigs that were studied are in [CREDITS.md](CREDITS.md).
 - **Everyone who opened an issue on GitHub** that has since been fixed or added:
   - [@MusicGoat91](https://github.com/MusicGoat91): QUIT SECOND HUNT? on the title screen
     ([#3](https://github.com/BountyHunterKanden/SecondHunt/issues/3)), typing on the on-screen keyboards with a PC
@@ -30,7 +33,18 @@ also read it in the app, under SECOND HUNT SETTINGS > APP > HELP > CREDITS.
     ([#11](https://github.com/BountyHunterKanden/SecondHunt/issues/11))
   - [@extracoconut](https://github.com/extracoconut): a portable mode on Windows, which turned into the DATA FOLDER
     choice ([#12](https://github.com/BountyHunterKanden/SecondHunt/issues/12))
-- **Everyone on Discord**, including finRatman, Limoki and Yaba, and every player who has sent bug reports, logs,
+  - [@stalechips510](https://github.com/stalechips510): uneven teams and four teams of two ([#18](https://github.com/BountyHunterKanden/SecondHunt/issues/18))
+  - [@mbrauer1116-beep](https://github.com/mbrauer1116-beep): getting kicked out of matches with friends ([#19](https://github.com/BountyHunterKanden/SecondHunt/issues/19))
+  - [@Arquivista](https://github.com/Arquivista): portable installs that keep working after a rename or a move
+    ([#20](https://github.com/BountyHunterKanden/SecondHunt/issues/20))
+  - [@KayrieBelmont](https://github.com/KayrieBelmont): TEXTURE FILTER ([#21](https://github.com/BountyHunterKanden/SecondHunt/issues/21))
+  - [@SuperNabas](https://github.com/SuperNabas): fan-translated ROMs no longer crashing ([#22](https://github.com/BountyHunterKanden/SecondHunt/issues/22))
+  - [@Steve-Soeiro](https://github.com/Steve-Soeiro): moving platforms that carry you smoothly ([#26](https://github.com/BountyHunterKanden/SecondHunt/issues/26)), and a
+    two-screen layout of its own for cutscenes ([#25](https://github.com/BountyHunterKanden/SecondHunt/issues/25))
+  - [@JacksonCardRoss](https://github.com/JacksonCardRoss): full screen without borders and the FPS counter ([#33](https://github.com/BountyHunterKanden/SecondHunt/issues/33))
+  - [@ShadowOne333](https://github.com/ShadowOne333): the Linux version as an AppImage ([#17](https://github.com/BountyHunterKanden/SecondHunt/issues/17))
+- **Everyone on Discord**, including AB, Albino, finRatman, golondrinvs, GreatToCreate, Limoki, unprimed_hunter and
+  Yaba, and every player who has sent bug reports, logs,
   replays, screenshots and videos.
 
 ## MphRead's sources
@@ -69,8 +83,8 @@ from them.
 
 | Library | Used for |
 |---|---|
-| [OpenTK](https://github.com/opentk/opentk) and [GLFW](https://github.com/glfw/glfw) | Drawing, and the window on Windows |
-| [SDL](https://github.com/libsdl-org/SDL) | Controllers and their gyro on Windows |
+| [OpenTK](https://github.com/opentk/opentk) and [GLFW](https://github.com/glfw/glfw) | Drawing, and the window on Windows and Linux |
+| [SDL](https://github.com/libsdl-org/SDL) | Controllers and their gyro on Windows and Linux |
 | [SoundFlow](https://github.com/LSXPrime/SoundFlow) with [miniaudio](https://github.com/mackron/miniaudio) | Sound |
 | [Concentus](https://github.com/lostromb/concentus) | Opus, for voice chat |
 | [MoonSharp](https://github.com/moonsharp-devs/moonsharp) | Lua |

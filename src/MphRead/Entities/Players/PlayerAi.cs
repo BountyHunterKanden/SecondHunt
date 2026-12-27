@@ -104,7 +104,7 @@ namespace MphRead.Entities
             private NodeData3? _node3C
             {
                 get => _goalNode3C;
-                set => _goalNode3C = GoalReachOn ? GoalNodePick(value) : value;
+                set => _goalNode3C = GoalReachOn ? GoalNodePick(value) : HostBotItemShut ? GoalNodeShut(value) : value; // (PlayerAiItemShut.cs)
             }
             private NodeData3? _node40 = null;
             private NodeData3? _node44 = null;
@@ -193,6 +193,7 @@ namespace MphRead.Entities
                 Field118 = 0;
                 Array.Fill(_slotHits, 0);
                 Array.Fill(_slotDamage, 0);
+                _shutRoam = null;
                 _node3C = null;
                 _node40 = null;
                 _node44 = null;
@@ -421,7 +422,7 @@ namespace MphRead.Entities
                         if (entity.Type == EntityType.OctolithFlag)
                         {
                             var octoFlag = (OctolithFlagEntity)entity;
-                            if (octoFlag.Data.TeamId == _player.TeamIndex)
+                            if (octoFlag.HostTeam == _player.TeamIndex)
                             {
                                 _octolithFlagCC = _octolithFlagD4 = octoFlag;
                             }
@@ -433,7 +434,7 @@ namespace MphRead.Entities
                         else if (entity.Type == EntityType.FlagBase)
                         {
                             var flagBase = (FlagBaseEntity)entity;
-                            if (flagBase.Data.TeamId == _player.TeamIndex)
+                            if (flagBase.HostTeam == _player.TeamIndex)
                             {
                                 _flagBaseD0 = _flagBaseD8 = flagBase;
                             }
@@ -443,7 +444,7 @@ namespace MphRead.Entities
                             }
                         }
                     }
-                    if (_octolithFlagCC == null || _octolithFlagD4 == null || _octolithFlagDC == null)
+                    if (_octolithFlagCC == null || _octolithFlagD4 == null || _octolithFlagDC == null || _flagBaseD8 == null || _flagBaseE0 == null)
                     {
                         // if a map is loaded in an incompatible mode, skip bot AI to avoid null refs
                         _forceDisable = true;
@@ -462,7 +463,7 @@ namespace MphRead.Entities
                             _flagBaseD0 = _flagBaseD8 = _flagBaseE0 = (FlagBaseEntity)entity;
                         }
                     }
-                    if (_octolithFlagCC == null || _octolithFlagD4 == null || _octolithFlagDC == null)
+                    if (_octolithFlagCC == null || _octolithFlagD4 == null || _octolithFlagDC == null || _flagBaseD8 == null) // (a base too: an octolith alone crashed the match host, 12-25)
                     {
                         // see above
                         _forceDisable = true;
@@ -613,13 +614,24 @@ namespace MphRead.Entities
 
             // recomp: releases the movement/aim/L/R controls no button drove this tick (HostBotReleaseControls); Keybind's ==
             // compares bindings, so the match is by reference
+            [System.Runtime.CompilerServices.InlineArray(16)]
+            private struct KeybindList
+            {
+                private Keybind _first;
+            }
+
             private void ReleaseUnmappedControls()
             {
+                // (a list on the stack: this runs every step for every bot)
                 PlayerControls c = _player.Controls;
-                Keybind[] all = [c.RollUp, c.RollDown, c.RolltLeft, c.RollRight, c.AimUp, c.AimDown, c.AimLeft, c.AimRight,
-                    c.MoveUp, c.MoveDown, c.MoveLeft, c.MoveRight, c.AltAttack, c.Jump, c.Boost, c.Shoot];
-                foreach (Keybind k in all)
+                KeybindList all = default;
+                all[0] = c.RollUp; all[1] = c.RollDown; all[2] = c.RolltLeft; all[3] = c.RollRight;
+                all[4] = c.AimUp; all[5] = c.AimDown; all[6] = c.AimLeft; all[7] = c.AimRight;
+                all[8] = c.MoveUp; all[9] = c.MoveDown; all[10] = c.MoveLeft; all[11] = c.MoveRight;
+                all[12] = c.AltAttack; all[13] = c.Jump; all[14] = c.Boost; all[15] = c.Shoot;
+                for (int i = 0; i < 16; i++)
                 {
+                    Keybind k = all[i];
                     bool mapped = false;
                     foreach (Keybind m in _mappedControls)
                     {
@@ -3276,7 +3288,7 @@ namespace MphRead.Entities
                     Span<int> offsets = stackalloc int[10];
                     while (offsetCount < 10 && i < specIndex - navIndex)
                     {
-                        if (GameState.Mode == GameMode.Capture && _player.TeamIndex == 1)
+                        if (GameState.Mode == GameMode.Capture && CaptureTeams.SideOf(_player.TeamIndex) == 1)
                         {
                             uint field4 = _nodeList[navIndex + i].Field4;
                             if (field4 > 100 && field4 <= 110)
@@ -5873,7 +5885,7 @@ namespace MphRead.Entities
 
             private int Func3_213ACE8(AiContext context, AiPersonalityData5 param)
             {
-                if (GameState.Mode == GameMode.Capture && _player.TeamIndex == 0 && _field30 > 100) // sktodo-ai: FPS stuff?
+                if (GameState.Mode == GameMode.Capture && CaptureTeams.SideOf(_player.TeamIndex) == 0 && _field30 > 100) // sktodo-ai: FPS stuff?
                 {
                     return 1;
                 }
@@ -11101,14 +11113,17 @@ namespace MphRead.Entities
                     return _player._ammo[0] == _player._ammoMax[0];
                 }
                 if (itemType == ItemType.MissileSmall || itemType == ItemType.MissileBig
-                    || itemType == ItemType.AffinityWeapon && _player.Hunter == Hunter.Samus)
+                    || itemType == ItemType.AffinityWeapon && _player.Hunter == Hunter.Samus
+                        // recomp: Dark Samus's is the Hyper Beam, not missiles (HostHyperBeamPool; older replays: missiles)
+                        && !(_player.HostHyperBeamPool && _player.HostAffinityBeam == BeamType.HyperBeam))
                 {
                     return _player._ammo[1] == _player._ammoMax[1];
                 }
                 if (itemType == ItemType.VoltDriver || itemType == ItemType.Battlehammer || itemType == ItemType.Imperialist
                     || itemType == ItemType.Judicator || itemType == ItemType.Magmaul || itemType == ItemType.ShockCoil
                     || itemType == ItemType.OmegaCannon || itemType == ItemType.AffinityWeapon
-                    || itemType == ItemType.PirateBlaster || itemType == ItemType.Paralyzer) // recomp
+                    || itemType == ItemType.PirateBlaster || itemType == ItemType.Paralyzer // recomp
+                    || itemType == ItemType.HyperBeam && _player.HostHyperBeamPool) // recomp
                 {
                     int weapon = (int)itemType - 4;
                     if (itemType == ItemType.AffinityWeapon)
@@ -11122,6 +11137,10 @@ namespace MphRead.Entities
                     else if (itemType == ItemType.Paralyzer)
                     {
                         weapon = (int)BeamType.Paralyzer; // recomp
+                    }
+                    else if (itemType == ItemType.HyperBeam)
+                    {
+                        weapon = (int)BeamType.HyperBeam; // recomp
                     }
                     return _player.AvailableWeapons[weapon];
                 }

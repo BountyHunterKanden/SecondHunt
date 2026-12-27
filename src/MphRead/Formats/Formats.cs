@@ -26,17 +26,30 @@ namespace MphRead
         public bool AnimIgnoreChild { get; set; }
         public int MeshCount { get; }
         public int MeshId { get; }
-        public Vector3 Scale { get; set; }
-        public Vector3 Angle { get; set; }
-        public Vector3 Position { get; set; }
+        public Vector3 Scale { get => _scale; set { _scale = value; RestMade = 0; } }
+        public Vector3 Angle { get => _angle; set { _angle = value; RestMade = 0; } }
+        public Vector3 Position { get => _position; set { _position = value; RestMade = 0; } }
         public float BoundingRadius { get; }
         public Vector3 MinBounds { get; }
         public Vector3 MaxBounds { get; }
         public BillboardMode BillboardMode { get; }
-        public Matrix4 Transform { get; set; } = Matrix4.Identity;
+        public Matrix4 Transform { get => _transform; set { _transform = value; TransformVersion++; } }
         public Matrix4? BeforeTransform { get; set; }
         public Matrix4? AfterTransform { get; set; }
-        public Matrix4 Animation { get; set; } = Matrix4.Identity;
+        public Matrix4 Animation { get => _animation; set => _animation = value; }
+
+        private Vector3 _scale, _angle, _position;
+        private Matrix4 _transform = Matrix4.Identity, _animation = Matrix4.Identity;
+        internal ref Matrix4 AnimationRef => ref _animation;
+        internal ref readonly Matrix4 TransformRef => ref _transform;
+
+        // recomp: Model.ComputeNodeMatrices keeps its work. Rest: the matrix of this node's own scale, angle and
+        // position; RestMade: 0 = to be made (never made, or one of the three was set), 1 = made with the platform's
+        // sines, 2 = with DetMath's. Transform still holds Rest x the parent's Transform while neither has been written
+        // since: the versions they had then
+        internal Matrix4 Rest;
+        internal byte RestMade;
+        internal int TransformVersion, RestVersion, RestParentVersion;
 
         public int RoomPartId { get; set; } = -1;
         public bool RoomPartActive { get; set; } = true; // sktodo: remove
@@ -241,12 +254,15 @@ namespace MphRead
 
     public readonly struct TextureData
     {
-        public readonly uint Data;
+        // recomp: a palette index or a 16-bit colour, kept as the 16 bits it is (4 bytes a texel in memory, not 8)
+        private readonly ushort _data;
         public readonly byte Alpha;
+
+        public uint Data => _data;
 
         public TextureData(uint data, byte alpha)
         {
-            Data = data;
+            _data = (ushort)data;
             Alpha = alpha;
         }
     }
@@ -266,14 +282,14 @@ namespace MphRead
         public int FrameCount { get; }
         public int CurrentFrame { get; set; }
         public int Count { get; }
-        public IReadOnlyList<float> Scales { get; }
-        public IReadOnlyList<float> Rotations { get; }
-        public IReadOnlyList<float> Translations { get; }
+        public float[] Scales { get; }
+        public float[] Rotations { get; }
+        public float[] Translations { get; }
         public FrozenDictionary<string, NodeAnimation> Animations { get; }
 
         private NodeAnimationGroup()
         {
-            Translations = Rotations = Scales = Enumerable.Empty<float>().ToList();
+            Translations = Rotations = Scales = [];
             Animations = FrozenDictionary<string, NodeAnimation>.Empty;
         }
 
@@ -281,11 +297,59 @@ namespace MphRead
             IReadOnlyList<float> translations, IReadOnlyDictionary<string, NodeAnimation> animations)
         {
             FrameCount = (int)raw.FrameCount;
-            Scales = scales;
-            Rotations = rotations;
-            Translations = translations;
+            Scales = scales as float[] ?? scales.ToArray();
+            Rotations = rotations as float[] ?? rotations.ToArray();
+            Translations = translations as float[] ?? translations.ToArray();
             Animations = animations.ToFrozenDictionary();
             Count = Animations.Count;
+        }
+
+        // recomp: the animations in a row, and which of them each node of a model plays (-1: none), looked up by name
+        // once a model instead of for every node on every draw. A few models can share a group; the oldest maps go first
+        private NodeAnimation[]? _table;
+        private (object Model, int[] Map)[] _maps = []; // (by Model.NodeKey)
+
+        internal NodeAnimation[] Table => _table ?? MakeTable();
+
+        internal int[] NodeMap(Model model)
+        {
+            (object Model, int[] Map)[] maps = _maps;
+            object key = model.NodeKey;
+            for (int i = 0; i < maps.Length; i++)
+            {
+                if (ReferenceEquals(maps[i].Model, key))
+                {
+                    return maps[i].Map;
+                }
+            }
+            return MakeMap(model);
+        }
+
+        private NodeAnimation[] MakeTable()
+        {
+            var table = new NodeAnimation[Animations.Count];
+            for (int i = 0; i < table.Length; i++)
+            {
+                table[i] = Animations.Values[i];
+            }
+            _table = table;
+            return table;
+        }
+
+        private int[] MakeMap(Model model)
+        {
+            int[] map = new int[model.Nodes.Count];
+            for (int i = 0; i < map.Length; i++)
+            {
+                map[i] = Animations.Keys.IndexOf(model.Nodes[i].Name);
+            }
+            (object Model, int[] Map)[] old = _maps;
+            int keep = Math.Min(old.Length, 7);
+            var maps = new (object Model, int[] Map)[keep + 1];
+            maps[0] = (model.NodeKey, map);
+            Array.Copy(old, 0, maps, 1, keep);
+            _maps = maps;
+            return map;
         }
 
         public static NodeAnimationGroup Empty()
@@ -300,14 +364,14 @@ namespace MphRead
         public int CurrentFrame { get; set; }
         public int UnusedFrame { get; }
         public int Count { get; }
-        public IReadOnlyList<float> Scales { get; }
-        public IReadOnlyList<float> Rotations { get; }
-        public IReadOnlyList<float> Translations { get; }
+        public float[] Scales { get; }
+        public float[] Rotations { get; }
+        public float[] Translations { get; }
         public FrozenDictionary<string, TexcoordAnimation> Animations { get; }
 
         private TexcoordAnimationGroup()
         {
-            Translations = Rotations = Scales = Enumerable.Empty<float>().ToList();
+            Translations = Rotations = Scales = [];
             Animations = FrozenDictionary<string, TexcoordAnimation>.Empty;
         }
 
@@ -318,9 +382,9 @@ namespace MphRead
             CurrentFrame = raw.AnimationFrame;
             UnusedFrame = raw.Unused1A;
             Count = (int)raw.AnimationCount;
-            Scales = scales;
-            Rotations = rotations;
-            Translations = translations;
+            Scales = scales as float[] ?? scales.ToArray();
+            Rotations = rotations as float[] ?? rotations.ToArray();
+            Translations = translations as float[] ?? translations.ToArray();
             Animations = animations.ToFrozenDictionary();
             Debug.Assert(Count == Animations.Count);
         }
@@ -376,12 +440,12 @@ namespace MphRead
         public int CurrentFrame { get; set; }
         public int UnusedFrame { get; }
         public int Count { get; }
-        public IReadOnlyList<float> Colors { get; }
+        public float[] Colors { get; }
         public FrozenDictionary<string, MaterialAnimation> Animations { get; }
 
         private MaterialAnimationGroup()
         {
-            Colors = Enumerable.Empty<float>().ToList();
+            Colors = [];
             Animations = FrozenDictionary<string, MaterialAnimation>.Empty;
         }
 
@@ -392,7 +456,7 @@ namespace MphRead
             CurrentFrame = raw.AnimationFrame;
             UnusedFrame = raw.Unused12;
             Count = (int)raw.AnimationCount;
-            Colors = colors;
+            Colors = colors as float[] ?? colors.ToArray();
             Animations = animations.ToFrozenDictionary();
             Debug.Assert(Count == Animations.Count);
         }
@@ -1373,20 +1437,98 @@ namespace MphRead
         END_VTXS = 0x504
     }
 
+    // recomp: an instruction's arguments (none, one or two), held in the instruction itself: a list and its array for each
+    // of a room's hundreds of thousands of instructions were most of the objects a loaded room keeps
+    public readonly struct InstructionArguments : IReadOnlyList<uint>
+    {
+        private readonly uint _first;
+        private readonly uint _second;
+        private readonly byte _count;
+
+        public InstructionArguments(int count, uint first, uint second)
+        {
+            _count = (byte)count;
+            _first = first;
+            _second = second;
+        }
+
+        public int Count => _count;
+
+        public uint this[int index]
+        {
+            get
+            {
+                if ((uint)index >= _count)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                }
+                return index == 0 ? _first : _second;
+            }
+        }
+
+        public Enumerator GetEnumerator() => new Enumerator(this);
+
+        IEnumerator<uint> IEnumerable<uint>.GetEnumerator() => GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public struct Enumerator : IEnumerator<uint>
+        {
+            private readonly InstructionArguments _arguments;
+            private int _index;
+
+            public Enumerator(InstructionArguments arguments)
+            {
+                _arguments = arguments;
+                _index = -1;
+            }
+
+            public uint Current => _arguments[_index];
+            object System.Collections.IEnumerator.Current => Current;
+            public bool MoveNext() => ++_index < _arguments.Count;
+            public void Reset() => _index = -1;
+            public void Dispose() { }
+        }
+    }
+
     public class RenderInstruction
     {
         public RenderInstruction(InstructionCode code, params uint[] arguments)
+            : this(code, arguments, hostUnchecked: false)
         {
-            if (arguments.Length != GetArity(code))
+            CheckArity(code, arguments.Length);
+        }
+
+        public RenderInstruction(InstructionCode code)
+        {
+            CheckArity(code, 0);
+            Code = code;
+        }
+
+        public RenderInstruction(InstructionCode code, uint argument)
+        {
+            CheckArity(code, 1);
+            Code = code;
+            Arguments = new InstructionArguments(1, argument, 0);
+        }
+
+        public RenderInstruction(InstructionCode code, uint first, uint second)
+        {
+            CheckArity(code, 2);
+            Code = code;
+            Arguments = new InstructionArguments(2, first, second);
+        }
+
+        private static void CheckArity(InstructionCode code, int count)
+        {
+            if (count != GetArity(code))
             {
                 throw new ProgramException($"Incorrect number of arguments for code {code}.");
             }
-            Code = code;
-            Arguments = arguments.ToList();
         }
 
-        // recomp: an instruction from data this code wrote and checked itself (MphRecomp's holiday ground snow cache): the
-        // array kept as its arguments, no arity look-up or list copy (most of the time of reading ~1M of them back)
+        // recomp: an instruction from data this code wrote and checked itself (MphRecomp's holiday ground snow cache): no
+        // arity look-up
         public static RenderInstruction HostUnchecked(InstructionCode code, uint[] arguments)
         {
             return new RenderInstruction(code, arguments, hostUnchecked: true);
@@ -1395,39 +1537,37 @@ namespace MphRead
         private RenderInstruction(InstructionCode code, uint[] arguments, bool hostUnchecked)
         {
             Code = code;
-            Arguments = arguments;
+            Arguments = new InstructionArguments(arguments.Length, arguments.Length > 0 ? arguments[0] : 0,
+                arguments.Length > 1 ? arguments[1] : 0);
         }
 
         public InstructionCode Code { get; }
-        public IReadOnlyList<uint> Arguments { get; }
-
-        private static readonly FrozenDictionary<InstructionCode, int> _arityMap =
-            Frozen.Create<InstructionCode, int>(
-            [
-                new(InstructionCode.NOP, 0),
-                new(InstructionCode.MTX_RESTORE, 1),
-                new(InstructionCode.COLOR, 1),
-                new(InstructionCode.NORMAL, 1),
-                new(InstructionCode.TEXCOORD, 1),
-                new(InstructionCode.VTX_16, 2),
-                new(InstructionCode.VTX_10, 1),
-                new(InstructionCode.VTX_XY, 1),
-                new(InstructionCode.VTX_XZ, 1),
-                new(InstructionCode.VTX_YZ, 1),
-                new(InstructionCode.VTX_DIFF, 1),
-                new(InstructionCode.DIF_AMB, 1),
-                new(InstructionCode.BEGIN_VTXS, 1),
-                new(InstructionCode.END_VTXS, 0)
-            ]);
+        public InstructionArguments Arguments { get; }
 
         public static int GetArity(InstructionCode code)
         {
-            if (!Enum.IsDefined(typeof(InstructionCode), code))
+            switch (code)
             {
+            case InstructionCode.NOP:
+            case InstructionCode.END_VTXS:
+                return 0;
+            case InstructionCode.VTX_16:
+                return 2;
+            case InstructionCode.MTX_RESTORE:
+            case InstructionCode.COLOR:
+            case InstructionCode.NORMAL:
+            case InstructionCode.TEXCOORD:
+            case InstructionCode.VTX_10:
+            case InstructionCode.VTX_XY:
+            case InstructionCode.VTX_XZ:
+            case InstructionCode.VTX_YZ:
+            case InstructionCode.VTX_DIFF:
+            case InstructionCode.DIF_AMB:
+            case InstructionCode.BEGIN_VTXS:
+                return 1;
+            default:
                 throw new ProgramException($"Invalid code arity {code}");
             }
-            Debug.Assert(_arityMap.ContainsKey(code));
-            return _arityMap[code];
         }
     }
 

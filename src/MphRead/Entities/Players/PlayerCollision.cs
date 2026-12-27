@@ -671,7 +671,34 @@ namespace MphRead.Entities
                     Speed = Speed.WithY(Fixed.ToFloat(614));
                 }
             }
+            HoldUnderMaxHeight();
             _volume = CollisionVolume.Move(_volumeUnxf, Position);
+        }
+
+        // recomp: a room's max height (the pickup placer's, owner 2026-12-25 "make a max height so i can make it so players cant
+        // jump above where i want"; PlacedPickups.Extra sets it as the room loads): null = none
+        public static float? HostMaxHeight { get; set; }
+
+        // the top of the body as it stands now (biped or alt form), over Position
+        public float BodyTop => IsAltForm
+            ? PlayerVolumes[(int)Hunter, 2].SpherePosition.Y + PlayerVolumes[(int)Hunter, 2].SphereRadius
+            : Fixed.ToFloat(Values.MaxPickupHeight);
+
+        // a rise off the ground (a jump, a jump pad, a bomb, a climb) ends when the top of the body gets there, as under a
+        // ceiling. It only takes back what this step rose, so nobody is ever pushed down (into a floor), and a floor that is
+        // itself above it can still be walked on
+        private void HoldUnderMaxHeight()
+        {
+            if (HostMaxHeight is not float max || Speed.Y <= 0 || SpiderAttached || Flags1.TestFlag(PlayerFlags1.Standing))
+            {
+                return;
+            }
+            float y = MathF.Max(max - BodyTop, PrevPosition.Y);
+            if (Position.Y > y)
+            {
+                Position = Position.WithY(y);
+                Speed = Speed.WithY(0);
+            }
         }
 
         private float _climbTouchLift = 0; // recomp: CheckCollision, HandleCollision
@@ -685,6 +712,10 @@ namespace MphRead.Entities
         private ulong _climbWedgeUntil;
         private bool _climbWedgeSet;
         private const int ClimbWedgeSteps = 8;
+        private Vector3 _climbMouthWall1;
+        private Vector3 _climbMouthWall2;
+        private ulong _climbMouthUntil;
+        private bool _climbMouthSet;
 
         // recomp (campaign, owner 2026-12-04): a slot narrower than the Spire ball's spikes reach (Piston Cave's glass
         // piston row, 1.36 between its walls, UNIT1_C5 ~17.3,y,-44.1) let the spikes touch both walls on alternate steps,
@@ -701,15 +732,43 @@ namespace MphRead.Entities
             }
             var n = new Vector3(normal.X, 0, normal.Z).Normalized();
             ulong frame = (ulong)_scene.FrameCount;
-            if (_climbWallSet && frame - _climbWallFrame <= ClimbWedgeSteps && Vector3.Dot(n, _climbWallNormal) < -0.9f)
+            if (_climbWallSet && frame - _climbWallFrame <= ClimbWedgeSteps)
             {
-                _climbWedgeAxis = n;
-                _climbWedgeUntil = frame + ClimbWedgeSteps;
-                _climbWedgeSet = true;
+                float facing = Vector3.Dot(n, _climbWallNormal);
+                if (facing < -0.9f)
+                {
+                    _climbWedgeAxis = n;
+                    _climbWedgeUntil = frame + ClimbWedgeSteps;
+                    _climbWedgeSet = true;
+                }
+                else if (facing < -0.75f)
+                {
+                    _climbMouthWall1 = _climbWallNormal;
+                    _climbMouthWall2 = n;
+                    _climbMouthUntil = frame + ClimbWedgeSteps;
+                    _climbMouthSet = true;
+                }
             }
             _climbWallNormal = n;
             _climbWallFrame = frame;
             _climbWallSet = true;
+        }
+
+        // recomp (campaign, player report 12-15, owner's go 12-23): a tunnel mouth narrower than the spikes' reach whose sides
+        // close in like a funnel, not opposite each other (Cortex CPU's morph tunnel by door 7, UNIT3_C2 ~8.65,1.1,26.9: one side
+        // straight, one turned 36 degrees). The spikes on those two sides lifted the ball under the tunnel's lintel and pushed
+        // it back out, so the Spire ball hung there and never got in, where every other hunter's ball rolls through. Touching
+        // both sides marks the mouth, and while it lasts the spikes leave those two sides alone; the ball itself still meets them.
+        // Walls straight opposite each other are the wedge above, and keep its rule. Tools -spireclimbtest mouth
+        private bool ClimbMouth(Vector3 normal)
+        {
+            if (!_climbMouthSet || ClimbWedgeOff || GameState.Mode != GameMode.SinglePlayer || MathF.Abs(normal.Y) >= 0.1f
+                || (ulong)_scene.FrameCount > _climbMouthUntil)
+            {
+                return false;
+            }
+            var n = new Vector3(normal.X, 0, normal.Z).Normalized();
+            return Vector3.Dot(n, _climbMouthWall1) > 0.95f || Vector3.Dot(n, _climbMouthWall2) > 0.95f;
         }
 
         private bool ClimbWedged(Vector3 normal)
@@ -1108,7 +1167,7 @@ namespace MphRead.Entities
                     }
                     v165 = true;
                     Flags1 |= PlayerFlags1.CollidingLateral;
-                    if (HostWallCling)
+                    if (HostWallCling && !WallClingRefused(result))
                     {
                         WallClingTouch(normal, face: result.Field0 == 0); // recomp: the Trooper's Wall Cling (PlayerWallCling.cs)
                     }
@@ -1247,6 +1306,10 @@ namespace MphRead.Entities
                             Debug.Assert(vec != position);
                             v164 = true;
                             NoteClimbWall(result.Plane.Xyz);
+                            if (ClimbMouth(result.Plane.Xyz))
+                            {
+                                continue;
+                            }
                             position += result.Plane.Xyz * dot;
                             vec = new Vector3(position.X - vec.X, 0, position.Z - vec.Z).Normalized();
                             vec.X *= dot / 4;

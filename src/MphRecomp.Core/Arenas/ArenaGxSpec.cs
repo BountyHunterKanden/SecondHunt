@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using MphRecomp.Campaign;
 using MphRecomp.Render;
 
 namespace MphRecomp.Arenas
@@ -21,13 +22,28 @@ namespace MphRecomp.Arenas
     // (its suitc and helpers copied out of GxShader's own text, the colour-group maps, uBaked, the face behind the visor)
     // with this material's stages written in, so a coloured suit no longer runs the interpreter (+0.8 ms GPU on the PC).
     // Correct only for uTint.w > 10.5 and no double damage: CampaignSuit picks it only then.
+    // seatTint (2026-12-25, the HD Brawl hunters' team and copy colours): GxShader.Frag's uTint.w 7 / 9 recolour of the finished
+    // pixel, cut out of its own text (SeatFinish). Six coloured bodies on the interpreter took 10.8 ms GPU on the Odin, 2.2
+    // uncoloured. Correct only for no damage flash, no double damage and the uTint / uTint2.w its SeatLook says:
+    // CampaignRetroBody picks it only then.
     public static class ArenaGxSpec
     {
-        public static string? Frag(GxShader.Params p, int tintMode = 0, int tintUnit = -1, bool normalMaps = false, bool suitTint = false)
+        // whose seat colour a coloured program draws: an HD Brawl hunter or Prime 4 Sylux (uTint2.w > 0.5), a trooper (-1: only
+        // his coloured parts), Dark Samus (0), Overcharged Dark Samus's skin and phazon (GxShader uTintWarm 1 and 3), the
+        // Prime drone (uTintWarm 4)
+        public enum SeatLook { None, Hunter, Trooper, DarkSamus, WarmSkin, WarmPhazon, Drone }
+
+        public static string? Frag(GxShader.Params p, int tintMode = 0, int tintUnit = -1, bool normalMaps = false, bool suitTint = false, bool glow = false, SeatLook seatTint = SeatLook.None)
         {
+            bool seat = seatTint != SeatLook.None;
             bool nmap = p.NmapUnit >= 0;
             if (nmap && !normalMaps || p.NumStages <= 0 || p.NumStages > 8) return null;
             if (suitTint && (tintMode != 0 || SuitHelpers == null)) return null;
+            if (seat && (suitTint || SeatFinishes == null)) return null;
+            // (a seat-coloured gun: the weapon's colour on its lights is GxShader's uGlowTint, not uTint)
+            int glowTint = seat ? tintMode : 0;
+            if (seat) tintMode = 0;
+            (string Helpers, string Finish) seatText = seat ? SeatFinishes![(int)seatTint] : default;
             var sb = new StringBuilder();
             sb.Append("#version 300 es\nprecision highp float;\nprecision highp int;\n");
             sb.Append("in vec4 vChan0; in vec4 vChan1;\nin vec2 vTc0, vTc1, vTc2, vTc3, vTc4, vTc5, vTc6, vTc7;\nout vec4 o;\n");
@@ -50,12 +66,19 @@ namespace MphRecomp.Arenas
             bool pixChan = nmap && p.ColCtrl[0] == 1 && p.ColCtrl[1] != 1 && p.ColCtrl[2] != 1;
             if (nmap) sb.Append(NmapUniforms(p, pixChan));
             if (suitTint) sb.Append(SuitHelpers);
+            if (seat) sb.Append("uniform vec4 uTint; uniform vec4 uTint2;\n" + (glowTint != 0 ? "uniform vec4 uGlowTint;\n" : "") + seatText.Helpers);
             sb.Append("void main(){\n");
             sb.Append("  vec3 c0 = uReg[0].rgb, c1 = uReg[1].rgb, c2 = uReg[2].rgb, c3 = uReg[3].rgb;\n");
             sb.Append("  float a0 = uReg[0].a, a1 = uReg[1].a, a2 = uReg[2].a, a3 = uReg[3].a;\n");
             sb.Append("  vec4 t, r; vec3 xc; float xa;\n");
             if (nmap) sb.Append(Bend(p, pixChan));
             if (suitTint) sb.Append("  bool anyFs = false, fs = false;\n");
+            if (glow) sb.Append("  vec3 gl = vec3(0.0);\n"); // what its glow stages add (GunPrograms.Room)
+            bool trooper = seatTint == SeatLook.Trooper, firstTex = false;
+            if (glowTint == 2) sb.Append("  vec3 gGl = vec3(0.0);\n");
+            if (trooper) sb.Append("  vec4 gT0 = vec4(-1.0); vec3 gE = vec3(-1.0), gB = vec3(0.0), gS = vec3(0.0);\n");
+            bool hunter = seatTint == SeatLook.Hunter; // (GxShader: Weavel's lamps, wlm)
+            if (hunter) sb.Append("  float gM = 1.0;\n");
             for (int s = 0; s < p.NumStages; s++)
             {
                 int tm = p.Dst[s * 4 + 2], tc = p.Dst[s * 4 + 3];
@@ -64,6 +87,14 @@ namespace MphRecomp.Arenas
                     ? $"(gPix ? (uTexMtx[{tc}] * vec3(0.5 + 0.5 * gNe.x, 0.5 - 0.5 * gNe.y, 1.0)).xy : vTc{tc})" : $"vTc{tc}";
                 sb.Append(tm >= 0 ? $"  t = texture(uTex{Unit(tm)}, {uv}){Swz(p, ts)};\n" : "  t = vec4(0.0);\n");
                 if (tintMode == 2 && tm >= 0 && tm == tintUnit) sb.Append("  t.rgb = uTint.rgb * max(t.r, max(t.g, t.b));\n");
+                // (GxShader: a trooper's first texture as it is, his painted stripes; the drone's metal texel by texel)
+                if (trooper && tm >= 0 && !firstTex) sb.Append("  gT0 = vec4(t.rgb, 1.0);\n");
+                firstTex |= tm >= 0;
+                if (hunter && tm >= 0 && s == 0) sb.Append(p.NumStages == 2 ? "  gM = 0.0;\n" : p.NumStages == 1 ? "" : "  if (uTint2.w > 1200.0) gM = wlm(t.rgb);\n");
+                if (hunter && tm >= 0 && s == 2 && p.NumStages == 4) sb.Append("  gM = max(gM, smoothstep(0.12, 0.4, max(t.r, max(t.g, t.b))));\n");
+                if (trooper && tm >= 0 && s is 0 or 2) sb.Append("  t.rgb = trs(t.rgb, clamp(uTint.w > 8.5 ? uTint.w - 9.0 : uTint.w - 7.0, 0.0, 1.0));\n");
+                if (seatTint == SeatLook.Drone && tm >= 0 && p.NumStages == 4 && s is 0 or 3) sb.Append("  t.rgb = dZone(t.rgb);\n");
+                if (glowTint == 2 && tm >= 0 && tm == tintUnit) sb.Append("  gGl += uGlowTint.rgb * max(t.r, max(t.g, t.b)); t.rgb = vec3(0.0);\n");
                 bool suitStage = suitTint && tm >= 0;
                 if (suitStage) sb.Append(SuitStage(p, s, tm, tc, uv));
                 string ras = p.RasChan[s] switch { 0 => nmap ? "ch0" : "vChan0", 1 => "vChan1", _ => "vec4(0.0)" };
@@ -87,6 +118,10 @@ namespace MphRecomp.Arenas
                 int o = s * 4;
                 sb.Append($"  xc = {Combine(Ci(p.Cabcd[o]), Ci(p.Cabcd[o + 1]), Ci(p.Cabcd[o + 2]), Ci(p.Cabcd[o + 3]), p.Cmod, o, "vec3(1.0)", "vec3")};\n");
                 sb.Append($"  xa = {Combine(Ai(p.Aabcd[o]), Ai(p.Aabcd[o + 1]), Ai(p.Aabcd[o + 2]), Ai(p.Aabcd[o + 3]), p.Amod, o, "1.0", "")};\n");
+                if (glow && GunPrograms.GlowStage(p, s)) sb.Append("  gl += max(xc - c0, 0.0);\n");
+                // (GxShader: his glow layer, a texture x something added onto the lit body)
+                if (trooper && s == 1 && p.Dst[o] == 0 && p.Cmod[o] == 0 && p.Cabcd[o] == 15 && p.Cabcd[o + 1] == 8 && p.Cabcd[o + 3] == 0)
+                    sb.Append($"  gE = max(t.rgb * ({Ci(p.Cabcd[o + 2])}), vec3(0.0)); gB = c0; gS = xc;\n");
                 sb.Append($"  c{p.Dst[o] & 3} = xc; a{p.Dst[o + 1] & 3} = xa;\n");
             }
             sb.Append("  float outa = clamp(a0, 0.0, 1.0);\n");
@@ -109,6 +144,13 @@ namespace MphRecomp.Arenas
                 // (GxShader: under a full recolour a face pixel is the glass's colour, flat and dark)
                 sb.Append("  vec3 fc = clamp(c0, 0.0, 1.0);\n");
                 sb.Append("  if (anyFs && uTint.w > 11.5) { float mf = max(uTint3.r, max(uTint3.g, uTint3.b)); fc = min(uTint3.rgb * (0.2 / max(mf, 0.01)), vec3(1.0)); }\n");
+                sb.Append($"  o = vec4(fc * uExposure, {(p.Blend ? "outa" : "1.0")});\n}}\n");
+            }
+            else if (seat)
+            {
+                sb.Append("  vec3 fc = clamp(c0, 0.0, 1.0);\n" + seatText.Finish);
+                if (glowTint == 1) sb.Append("  fc = uGlowTint.rgb * max(fc.r, max(fc.g, fc.b));\n");
+                if (glowTint != 0) sb.Append($"  fc = min(fc{(glowTint == 2 ? " + gGl" : "")}, vec3(1.0));\n");
                 sb.Append($"  o = vec4(fc * uExposure, {(p.Blend ? "outa" : "1.0")});\n}}\n");
             }
             else sb.Append($"  o = vec4(clamp(c0, 0.0, 1.0) * uExposure, {(p.Blend ? "outa" : "1.0")});\n}}\n");
@@ -154,6 +196,42 @@ namespace MphRecomp.Arenas
             }
             string? hue = Cut("float tHue(", "vec3 tSyl("), blur = Cut("vec4 smpB(", "vec4 smpL("), suitc = Cut("vec3 suitc(", "void main(){");
             return hue == null || blur == null || suitc == null ? null : hue + blur + suitc;
+        }
+
+        // GxShader.Frag's seat colour of the finished pixel and its helpers, as its text has them, per SeatLook, without the lines
+        // only the others take (null: not found, no such programs)
+        static readonly (string Helpers, string Finish)[]? SeatFinishes = CutSeatFinishes();
+        static (string, string)[]? CutSeatFinishes()
+        {
+            string f = GxShader.Frag;
+            string? Cut(string from, string to)
+            {
+                int a = f.IndexOf(from, System.StringComparison.Ordinal);
+                int b = a < 0 ? -1 : f.IndexOf(to, a, System.StringComparison.Ordinal);
+                return b < 0 ? null : f[a..b];
+            }
+            string? hue = Cut("float tHue(", "vec3 tSyl("), syl = Cut("vec3 tSyl(", "float tLum("), lum = Cut("float tLum(", "\n"), lamps = Cut("float wlm(", "\n");
+            string? glow = Cut("vec3 trg(", "vec3 trs("), stripe = Cut("vec3 trs(", "vec3 dZone("), metal = Cut("vec3 dZone(", "float trp("), part = Cut("float trp(", "vec4 smp(");
+            string? finish = Cut("  if(uTint.w>2.5 && uTint.w<8.5){", "  if(uTintWarm==1 ||"), warm = Cut("  if(uTintWarm==1 ||", "  if(uTintWarm==4)");
+            if (hue == null || syl == null || lum == null || lamps == null || glow == null || stripe == null || metal == null || part == null || finish == null || warm == null) return null;
+            var all = new (string, string)[7];
+            foreach (SeatLook look in new[] { SeatLook.Hunter, SeatLook.Trooper, SeatLook.DarkSamus, SeatLook.WarmSkin, SeatLook.WarmPhazon })
+            {
+                bool hunter = look == SeatLook.Hunter, trooper = look == SeatLook.Trooper, skin = look is SeatLook.WarmSkin or SeatLook.WarmPhazon;
+                var sb = new StringBuilder();
+                foreach (string line in finish.Split('\n'))
+                {
+                    string t = line.TrimStart();
+                    if (t.Length == 0 || t.StartsWith("if(uTint2.w<-0.5") && !trooper || t.StartsWith("if(uTintWarm>0)") && !skin
+                        || t.StartsWith("if(dsc)") && (hunter || trooper) || (t.StartsWith("if(uTint2.w>0.5)") || t.StartsWith("if(uTint2.w>1200.0)")) && !hunter) continue;
+                    sb.Append(line).Append('\n');
+                }
+                string text = (skin || hunter ? "  vec3 fc0 = fc;\n" : "") + sb + (skin ? warm : "");
+                text = text.Replace("gC[0]", "c0").Replace("uTintWarm", look == SeatLook.WarmPhazon ? "3" : "1");
+                all[(int)look] = (hue + syl + lum + "\n" + (trooper ? glow + stripe + part : hunter ? lamps + "\n" : ""), text);
+            }
+            all[(int)SeatLook.Drone] = (metal, ""); // (its finished pixel stays: GxShader's fc = fc0)
+            return all;
         }
 
         // a normal-mapped material's extra inputs, declared as GxShader declares them (shared with its Vert)

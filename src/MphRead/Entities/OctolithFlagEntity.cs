@@ -33,7 +33,7 @@ namespace MphRead.Entities
             Id = data.Header.EntityId;
             SetTransform(data.Header.FacingVector, data.Header.UpVector, data.Header.Position);
             GameMode mode = GameState.Mode;
-            Recolor = mode == GameMode.Capture ? data.TeamId : 2;
+            Recolor = mode == GameMode.Capture ? CaptureTeams.Of(data.TeamId) & 1 : 2; // recomp: was data.TeamId (blue / pink: GetModelRecolor)
             _bounty = mode != GameMode.Capture;
             _modeActive = mode == GameMode.Capture || mode == GameMode.Bounty || mode == GameMode.BountyTeams;
             if (_modeActive)
@@ -44,6 +44,9 @@ namespace MphRead.Entities
                 SetAtBase();
             }
         }
+
+        // recomp: the team whose octolith this is: in Capture its side's colour (CaptureTeams), else the arena data's
+        public int HostTeam => _bounty ? _data.TeamId : CaptureTeams.Of(_data.TeamId);
 
         private void SetAtBase()
         {
@@ -87,7 +90,7 @@ namespace MphRead.Entities
                 foreach (PlayerEntity player in _scene.GetPlayerEntities())
                 {
                     if (player.Health == 0 || player.IsAltForm || player.IsMorphing
-                        || !_bounty && player.TeamIndex == _data.TeamId && _atBase)
+                        || !_bounty && player.TeamIndex == HostTeam && _atBase)
                     {
                         continue;
                     }
@@ -175,7 +178,7 @@ namespace MphRead.Entities
             Debug.Assert(_carrier != null);
             if (!_bounty)
             {
-                if (PlayerEntity.Main.TeamIndex == _data.TeamId)
+                if (PlayerEntity.Main.TeamIndex == HostTeam)
                 {
                     // recomp: the main player's side's cues, none in a replay's free cam (MainCuesHeard; also below)
                     _soundSource.QueueStream(VoiceId.VOICE_OCTO_PICKUP, delay: 1, expiration: 2);
@@ -213,17 +216,17 @@ namespace MphRead.Entities
             {
                 GameState.OctolithStops[player.SlotIndex]++;
             }
-            if (!_bounty && player.TeamIndex == _data.TeamId)
+            if (!_bounty && player.TeamIndex == HostTeam)
             {
                 if (!_atBase)
                 {
                     _soundSource.PlayFreeSfx(SfxId.FLAG_RESET2);
                     // your octolith reset! / enemy octolith reset!
-                    int messageId = PlayerEntity.HudOwner.TeamIndex == _data.TeamId ? 201 : 207; // recomp: HudOwner (a replay's watched seat; else Main), was Main
+                    int messageId = PlayerEntity.HudOwner.TeamIndex == HostTeam ? 201 : 207; // recomp: HudOwner (a replay's watched seat; else Main), was Main
                     PlayerEntity.Main.QueueHudMessage(128, 133, 60 / 30f, 1, messageId);
                 }
                 NetEvent(NetEventKind.Return, player);
-                if (GameEvents.Any) GameEvents.Raise("octolith_return", player.SlotIndex, (int)_data.TeamId); // recomp: mod event (GameEvents.cs)
+                if (GameEvents.Any) GameEvents.Raise("octolith_return", player.SlotIndex, HostTeam); // recomp: mod event (GameEvents.cs)
                 SetAtBase();
                 return false;
             }
@@ -235,7 +238,7 @@ namespace MphRead.Entities
             _carrier = player;
             _lastCarrier = player;
             NetEvent(NetEventKind.Pickup, player);
-            if (GameEvents.Any) GameEvents.Raise("octolith_pickup", player.SlotIndex, (int)_data.TeamId, _bounty); // recomp: mod event (GameEvents.cs)
+            if (GameEvents.Any) GameEvents.Raise("octolith_pickup", player.SlotIndex, HostTeam, _bounty); // recomp: mod event (GameEvents.cs)
             _atBase = false;
             _grounded = true;
             _resetTimer = 0;
@@ -249,7 +252,7 @@ namespace MphRead.Entities
             int messageId;
             if (!_bounty)
             {
-                if (PlayerEntity.Main.TeamIndex == _data.TeamId)
+                if (PlayerEntity.Main.TeamIndex == HostTeam)
                 {
                     messageId = 201; // your octolith reset!
                     if (PlayerEntity.MainCuesHeard) _soundSource.PlayFreeSfx(SfxId.FLAG_RESET2); // recomp: MainCuesHeard
@@ -267,7 +270,7 @@ namespace MphRead.Entities
             }
             if (!_bounty && PlayerEntity.HudOwner != PlayerEntity.Main)
             {
-                messageId = PlayerEntity.HudOwner.TeamIndex == _data.TeamId ? 201 : 207; // recomp: the watched seat's side (sounds stay Main's)
+                messageId = PlayerEntity.HudOwner.TeamIndex == HostTeam ? 201 : 207; // recomp: the watched seat's side (sounds stay Main's)
             }
             PlayerEntity.Main.QueueHudMessage(128, 133, 60 / 30f, 1, messageId);
         }
@@ -280,7 +283,7 @@ namespace MphRead.Entities
             int messageId;
             if (!_bounty)
             {
-                if (PlayerEntity.Main.TeamIndex == _data.TeamId)
+                if (PlayerEntity.Main.TeamIndex == HostTeam)
                 {
                     // recomp: the main player's side's cues, none in a replay's free cam (MainCuesHeard; also below)
                     if (reset)
@@ -319,7 +322,7 @@ namespace MphRead.Entities
             if (!_bounty && PlayerEntity.HudOwner != PlayerEntity.Main)
             {
                 // recomp: the watched seat's side (sounds stay Main's)
-                messageId = PlayerEntity.HudOwner.TeamIndex == _data.TeamId ? (reset ? 201 : 230) : (reset ? 207 : 231);
+                messageId = PlayerEntity.HudOwner.TeamIndex == HostTeam ? (reset ? 201 : 230) : (reset ? 207 : 231);
             }
             PlayerEntity.Main.QueueHudMessage(128, 133, 60 / 30f, 1, messageId);
             PlayerEntity.Main.StopFlagCarrySfx();
@@ -404,6 +407,12 @@ namespace MphRead.Entities
             if (index == 1 && _bounty)
             {
                 return 0;
+            }
+            // recomp: a blue / pink team's octolith and base in Capture: the two sets MphRecomp HunterColours adds last
+            int count = inst.Model.Recolors.Count;
+            if (!_bounty && HostTeam >= 2 && count >= (index == 0 ? 5 : 4))
+            {
+                return count - 4 + HostTeam;
             }
             return base.GetModelRecolor(inst, index);
         }

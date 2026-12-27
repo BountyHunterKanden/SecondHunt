@@ -35,8 +35,8 @@ namespace MphRead
             EchoesArena.EnsureRegistered();
             Console.WriteLine($"registered from the import: {EchoesArena.RegisterImported(import)}");
             bool pass = Rise() & Once(sink: true) & Once(sink: false)
-                & Stamp(null, null, 117) & Stamp(null, false, 105) & Stamp(false, false, 101)
-                & Stamp(null, null, 119, play: true) & Stamp(null, false, 115, play: true) & Stamp(null, null, 121, play: true, reach: true);
+                & Stamp(null, null, 135) & Stamp(null, false, 105) & Stamp(false, false, 101)
+                & Stamp(null, null, 137, play: true) & Stamp(null, false, 115, play: true) & Stamp(null, null, 139, play: true, reach: true); // (135-139: 117-121 + the click buffer, Hyper Beam and give-up fixes)
             Console.WriteLine(pass ? "PASS" : "FAIL");
         }
 

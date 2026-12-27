@@ -6,6 +6,11 @@ namespace SecondHunt.Desktop;
 
 internal static class Program
 {
+#if MPH_LINUX
+    [System.Runtime.InteropServices.DllImport("libc")]
+    static extern int setenv(string name, string value, int overwrite);
+#endif
+
     [STAThread] // the ROM file picker
     static int Main(string[] args)
     {
@@ -23,6 +28,21 @@ internal static class Program
 #if !MPH_LINUX
         System.Windows.Forms.Application.EnableVisualStyles(); // (the first start's data folder question: a task dialog)
 #endif
+#if MPH_LINUX
+        // .NET ends the process without a word at its first encryption when there is no OpenSSL (2026-12-26): said here first
+        // Newer systems (Fedora 45) have only OpenSSL 4, which .NET 9 uses when this variable names it, but doesn't look for.
+        // (setenv: .NET's own SetEnvironmentVariable doesn't reach its native code)
+        bool ssl = new[] { "libssl.so.3", "libssl.so.1.1" }.Any(f => System.Runtime.InteropServices.NativeLibrary.TryLoad(f, out _));
+        if (!ssl && System.Runtime.InteropServices.NativeLibrary.TryLoad("libssl.so.4", out _))
+            ssl = setenv("CLR_OPENSSL_VERSION_OVERRIDE", "4", 0) == 0;
+        if (!ssl)
+        {
+            const string NoSsl = "Second Hunt needs OpenSSL, which isn't installed here.\n\nInstall the package named openssl or libssl3 with your system's software manager, then start the game again.";
+            if (options.Background) Console.Error.WriteLine(NoSsl);
+            else LinuxDialogs.Message(NoSsl, BuildFlags.AppName, error: true);
+            return 1;
+        }
+#endif
         // a fresh install asks where its files go; a test run or replay prepare never does
         DesktopPaths.Init(options.Data, ask: !options.Background && !args.Contains("--replayprep") && !args.Contains("--movesolve")
             && !args.Contains("--keptcheck"));
@@ -34,7 +54,9 @@ internal static class Program
             DesktopLog.Init(DesktopPaths.Logs, "log-replayprep");
             RecompSettings.DesktopHost = true;
             DesktopLog.RunInfo();
-            return MphRecomp.App.ReplayPrepHost.Run(DesktopPaths.Game, DesktopPaths.Root, args[prep + 1], args[side + 1]) == null ? 0 : 1;
+            int modeAt = Array.IndexOf(args, "--mode"); // (the menus' check: MphRecomp Replay/ReplayProof.cs)
+            string mode = modeAt >= 0 && modeAt + 1 < args.Length ? args[modeAt + 1] : "";
+            return MphRecomp.App.ReplayPrepHost.Run(DesktopPaths.Game, DesktopPaths.Root, args[prep + 1], args[side + 1], mode: mode) == null ? 0 : 1;
         }
         // --keptcheck <token>: this app as the import copies' check after an update (KeptCheckHost, owner 2026-12-07), started
         // by the game at idle priority as soon as it starts: no window, its own log, gone when done
@@ -58,9 +80,13 @@ internal static class Program
         }
         DesktopLog.Init(DesktopPaths.Logs);
         DesktopCrashLog.Install();
+        DesktopCrashLog.StartExitCheck(); // breadcrumbs, the exit check, the last run's report if it died (12-10)
         RecompSettings.PublicBuild = BuildFlags.Public;
         RecompSettings.DesktopHost = true;
         MphRecomp.Frontend.RecompMenus.PadConnected = () => DesktopInput.PadSeen;
+        // the last run crashed: "share its crash report?" on the main menu, as on Android (owner 12-10 "Yes, add it")
+        MphRecomp.Frontend.FrontendSession.CrashUnseen = DesktopCrashLog.HasUnseen;
+        MphRecomp.Frontend.FrontendSession.CrashSeen = DesktopCrashLog.MarkSeen;
         MphRecomp.Frontend.RecompMenus.PadGyro = () => DesktopInput.PadGyroSeen;
         // SETTINGS > APP > FILES (GitHub #12): AppData or the game folder; a move happens at the next start
         MphRecomp.Frontend.RecompMenus.DataFolderPlace = () => DesktopPaths.Place;
@@ -74,8 +100,8 @@ internal static class Program
         UpdateHost.Platform = UpdatePlatform.Windows;
         UpdateHost.DevFeedFile = BuildFlags.Public ? null : Path.Combine(DesktopPaths.Root, "update_feed.txt");
 #if MPH_LINUX
-        // no Linux release yet: a new version offers its download page (Installer null), the PC build's release asset
-        // telling it there is one
+        // an AppImage is one file the player keeps where they like, so the game doesn't replace it: a new version offers
+        // its download page (Installer null). The signed update file has no Linux entry; the PC build's says there is one
 #else
         UpdateHost.Installer = new DesktopUpdater(args); // the game installs updates itself (owner 10-06)
 #endif

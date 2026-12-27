@@ -69,6 +69,7 @@ namespace SecondHunt.Server
             _drainTimer?.Dispose(); // (HubDrain.cs)
             _cloudTimer?.Dispose(); // (HubCloud.cs)
             _mapTimer?.Dispose(); // (HubMaps.cs)
+            StopSeatTimer(); // (HubGames.cs)
             StopMatchHosts(); // (served games, HubServed.cs)
         }
 

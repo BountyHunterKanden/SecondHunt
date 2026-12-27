@@ -39,6 +39,10 @@ internal sealed partial class CampaignRenderer
         _voiceHudFont = null; // lazily rebuilt: Extract/Paths may not be ready yet at surface creation
     }
 
+    // (its own method: the lambda's captured size was made every frame, voice chat or not)
+    UiTexture VoiceHudGlyph(int size) =>
+        _voiceHudTextures.GetOrAdd("voice glyph " + size, () => (size, size, VoiceGlyph.Render(size)));
+
     void VoiceHudDraw(int width, int height)
     {
         VoiceChat? voice = VoiceChat.Current;
@@ -72,7 +76,7 @@ internal sealed partial class CampaignRenderer
         // (y 137), i.e. 0.30 .. 0.68 of the height
         float top = height * 0.30f;
         int icon_n = Math.Max(8, (int)icon);
-        UiTexture glyph = _voiceHudTextures.GetOrAdd("voice glyph " + icon_n, () => (icon_n, icon_n, VoiceGlyph.Render(icon_n)));
+        UiTexture glyph = VoiceHudGlyph(icon_n);
         int shown = Math.Min(VoiceHudMaxRows, _voiceHudRows.Count);
         for (int i = 0; i < shown; i++)
         {

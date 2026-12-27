@@ -71,6 +71,7 @@ namespace MphRead
             // pickups (health / ammo up while alive, or a new weapon)
             public int Pads, AirJumps, WetFrames, Boosts, Pickups, Deaths;
             public bool WasDead;
+            public int DeathAlts, DeathAltsShut; public bool WasDeathAlt; // Death Alts taken, and with Mining Plaza's gate shut
             public bool WasPad, WasAirJump, WasBoost;
             public int LastHealth = -1, LastAmmo0, LastAmmo1, LastWeapons;
         }
@@ -198,7 +199,7 @@ namespace MphRead
             float time = 120;
             int? goal = null;
             string? character = null, humanChar = null;
-            bool? dropOff = null, steady = null, switchFirst = null, sight = null, roam = null, cling = null, crates = null, vparity = null, stuckfix = null, switchorder = null, nodeflat = null, stucksight = null, breakwalls = null, stuckvertical = null, edgejump = null, padjump = null, liftguard = null, uplifts = null, arrivetick = null, edgehold = null, padthrow = null, release = null, extras = null, ledgeland = null, edgeguard = null, crateneed = null, itemwalled = null, outofreach = null, undergiveup = null, grateitems = null, itemnogain = null, nodeoccupied = null;
+            bool? dropOff = null, steady = null, switchFirst = null, sight = null, roam = null, cling = null, crates = null, vparity = null, stuckfix = null, switchorder = null, nodeflat = null, stucksight = null, breakwalls = null, stuckvertical = null, edgejump = null, padjump = null, liftguard = null, uplifts = null, arrivetick = null, edgehold = null, padthrow = null, release = null, extras = null, ledgeland = null, edgeguard = null, crateneed = null, itemwalled = null, itemshut = null, outofreach = null, undergiveup = null, grateitems = null, itemnogain = null, nodeoccupied = null;
             bool verbose = false, links = false, linkForce = false, linkSolve = false, padSolve = false;
             Hunter human = Hunter.Samus;
             string? csvPath = null, replay = null, onlyArena = null;
@@ -237,6 +238,7 @@ namespace MphRead
                 case "edgeguard": edgeguard = value == "on"; break;
                     case "crateneed": crateneed = value == "on"; break;
                     case "itemwalled": itemwalled = value == "on"; break;
+                    case "itemshut": itemshut = value == "on"; break; // the Deathalt behind the shut gate (PlayerAiItemShut.cs)
                     case "outofreach": outofreach = value == "on"; break;
                     case "undergiveup": undergiveup = value == "on"; break;
                     case "grateitems": grateitems = value == "on"; break;
@@ -378,6 +380,7 @@ namespace MphRead
                 settings.BotEdgeGuard = edgeguard;
                 settings.BotCrateNeed = crateneed;
                 settings.BotItemWalled = itemwalled;
+                settings.BotItemShut = itemshut;
                 settings.BotOutOfReach = outofreach;
                 settings.BotUnderGiveUp = undergiveup;
                 settings.BotGrateItems = grateitems;
@@ -459,7 +462,7 @@ namespace MphRead
                 echoesLines.Add($"{"",-21} | unstick: unmorphs {uc[0]}, climbs {uc[1]}, give-ups {uc[2]}, drifts {uc[3]}, link jumps {uc[4]}, items skipped {uc[5]}");
                 Array.Clear(uc);
                 int[] ec = PlayerEntity.HostEdgeCounts;
-                echoesLines.Add($"{"",-21} | edge jump: jumps {ec[0]}, step-asides {ec[1]}, run-ups {ec[2]}, nodes marked {ec[3]}, pad jumps {ec[4]}, lift guard {PlayerEntity.HostLiftGuardCount}, lift escapes {PlayerEntity.HostLiftEscapeCount}, edge holds {PlayerEntity.HostEdgeHoldCount}, edge guards {PlayerEntity.HostEdgeGuardCount}, walled items {PlayerEntity.HostItemWalledCount}, out of reach {PlayerEntity.HostOutOfReachCount}, grate items {PlayerEntity.HostGrateItemCount}, gate jumps dropped {PlayerEntity.HostNoJumpCount}");
+                echoesLines.Add($"{"",-21} | edge jump: jumps {ec[0]}, step-asides {ec[1]}, run-ups {ec[2]}, nodes marked {ec[3]}, pad jumps {ec[4]}, lift guard {PlayerEntity.HostLiftGuardCount}, lift escapes {PlayerEntity.HostLiftEscapeCount}, edge holds {PlayerEntity.HostEdgeHoldCount}, edge guards {PlayerEntity.HostEdgeGuardCount}, walled items {PlayerEntity.HostItemWalledCount}, shut-off items {PlayerEntity.HostItemShutCount}, shut-off spots swapped {PlayerEntity.HostGoalShutCount}, out of reach {PlayerEntity.HostOutOfReachCount}, grate items {PlayerEntity.HostGrateItemCount}, gate jumps dropped {PlayerEntity.HostNoJumpCount}");
                 PlayerEntity.HostLiftGuardCount = 0;
                 PlayerEntity.HostLiftEscapeCount = 0;
                 PlayerEntity.HostEdgeHoldCount = 0;
@@ -1573,6 +1576,16 @@ namespace MphRead
                 if (verbose) Console.WriteLine($"  f {frame,5} seat {index} died at ({p.Position.X:0.0} {p.Position.Y:0.0} {p.Position.Z:0.0}) by seat {p.NetLastAttacker}");
             }
             s.WasDead = dead;
+            bool deathAlt = p.HostDeathaltTimer > 0;
+            if (deathAlt && !s.WasDeathAlt)
+            {
+                s.DeathAlts++;
+                bool shut = false;
+                foreach (EntityBase e in host.Scene.Entities) shut |= e is MphRecomp.Arenas.MiningPlazaGateEntity { Opened: false };
+                if (shut) s.DeathAltsShut++;
+                Console.WriteLine($"  f{frame,6} seat {index} {p.Hunter} took the Death Alt{(shut ? ", GATE SHUT" : "")} {Fmt(p.Position)}");
+            }
+            s.WasDeathAlt = deathAlt;
             if (!p.LoadFlags.TestFlag(LoadFlags.Active) || p.Health == 0 || p.IsAltForm || p.IsMorphing || p.IsUnmorphing)
             {
                 s.LastYaw = Single.NaN;

@@ -103,7 +103,12 @@ namespace MphRead.Formats
         public static NodeData3? FindClosestNode(NodeData nodeData, Vector3 position, bool useMaxDist = false)
         {
             Debug.Assert(nodeData.Data.Count > 0 && nodeData.Data[0].Count > 0);
-            IReadOnlyList<NodeData3> list = nodeData.Data[0][0];
+            return FindClosestNode(nodeData.Data[0][0], position, useMaxDist);
+        }
+
+        // (recomp: the same search in any one list, for a file with more than one node set)
+        public static NodeData3? FindClosestNode(IReadOnlyList<NodeData3> list, Vector3 position, bool useMaxDist = false)
+        {
             NodeData3? result = null;
             float minDist = Single.MaxValue;
             for (int i = 0; i < list.Count; i++)

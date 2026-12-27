@@ -138,6 +138,8 @@ internal sealed partial class HudEditor
         {
             edit.X = edit.Y = null;
             edit.Anchor = null;
+            edit.AtRest = HudLayout.Slides(id);
+            edit.Pair = 0;
         }
         else
         {
@@ -146,6 +148,8 @@ internal sealed partial class HudEditor
             edit.Anchor = anchor;
             edit.X = x;
             edit.Y = y;
+            edit.AtRest = HudLayout.Slides(id);
+            edit.Pair = 0;
         }
         Tidy(id);
     }

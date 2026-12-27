@@ -19,8 +19,8 @@ namespace MphRecomp.Holiday
     // replays.
     //
     // Grids: an MPH song (SSEQ) counts sequence ticks from tick 0 (48 a quarter note, so tempo changes carry the bells
-    // along; App GameAudio's overlay); a stream counts stream time from sample 0 with the beat-1 anchor t0 (the reader's
-    // Position, which jumps back to the loop start, so every loop lands on the same grid; App StreamMusicPlayer).
+    // along; App GameAudio's overlay); a stream counts stream time (the reader's Position, which jumps back to the loop
+    // start, so every loop lands on the same grid; App StreamMusicPlayer) with beat 1 at its loop start + the song's T0.
     public static class HolidayBells
     {
         // StartTicks (SSEQ only): no bells before this sequence tick, for a song that opens on a long held note.
@@ -96,45 +96,51 @@ namespace MphRecomp.Holiday
             return base_;
         }
 
+        // streams: T0 = beat 1 in seconds after the song's loop start (docs/HOLIDAY_BELLS.md's anchor column), the player
+        // adding the loop start (Voices' loopStart). Until 2026-12-10 these held the picker's own t0, which counts from
+        // its clip (loop start + 2 s), read as stream time from sample 0: most songs rang off the beat, Swamp / Torvus
+        // Bog 284 ms early (owner 12-10: "where theyre played in game right now is not where i placed them"; "Yes, fix the
+        // timing"). Cliff keeps its hand-fixed stream-time grid (0.052 s), the three new Prime arena songs their
+        // stream-time anchors (doc note), both rewritten after their loop starts
         static readonly Dictionary<string, Song> Streams = new()
         {
-            ["multi-defbgm32"] = new("q", 4, 148, 1.2432, 0),
-            ["multiplay9-32-3"] = new("b1", 4, 140, 1.4286, 0),
-            ["multi-defbgm-speed-loop32"] = new("q", 4, 167.916, 0.8586, 0),
-            ["moth-temple-open32-2"] = new("24", 4, 90, 0.6667, 0),
-            ["swamp3-32"] = new("b1", 4, 140, 1.4286, 0),
-            ["cliff-vocal32"] = new("24", 4, 115.0065, 0.052, 0),
-            ["darksamus"] = new("24", 4, 125, 1.84, 0),
-            ["min_mainl"] = new("q", 4, 74.0003, 0, 0),
-            ["lav_lavamainl"] = new("q", 4, 130.0057, 0.012, 0),
-            ["ice_worldmainl"] = new("half", 4, 120, 1.975, 0),
-            ["gen_shortbattlel"] = new("24", 4, 148, 1.2432, 0),
-            ["rui_flaaghral"] = new("d2", 4, 159, 1.0189, 0),
-            ["rui_hivetoteml"] = new("24", 4, 126, 1.8095, 0),
-            ["rui_monkeylowerl"] = new("24", 4, 126, 1.8095, 0),
-            ["cra_mprime1l"] = new("b4", 4, 136, 1.5294, 0),
-            ["min_omegapiratel"] = new("13", 4, 96, 0.5, 0),
-            ["int_parasitequeenl"] = new("q", 4, 110, 0.1818, 0),
-            ["ice_kincyol"] = new("24", 4, 119.94, 0.001, 0),
-            ["pir_isogil"] = new("b1", 4, 149.925, 1.2016, 0),
-            ["ice_thardusl"] = new("q", 4, 168, 0.8571, 0),
+            ["multi-defbgm32"] = new("q", 4, 148, 1.6216, 0),
+            ["multiplay9-32-3"] = new("b1", 4, 140, 0, 0),
+            ["multi-defbgm-speed-loop32"] = new("q", 4, 167.916, 0, 0),
+            ["moth-temple-open32-2"] = new("24", 4, 90, 0, 0),
+            ["swamp3-32"] = new("b1", 4, 140, 0, 0),
+            ["cliff-vocal32"] = new("24", 4, 115.0065, 0.048, 0),
+            ["darksamus"] = new("24", 4, 125, 0, 0),
+            ["min_mainl"] = new("q", 4, 74.0003, -0.004, 0),
+            ["lav_lavamainl"] = new("q", 4, 130.0057, -0.0016, 0),
+            ["ice_worldmainl"] = new("half", 4, 120, 0.943, 0),
+            ["gen_shortbattlel"] = new("24", 4, 148, 1.6216, 0),
+            ["rui_flaaghral"] = new("d2", 4, 159, 0, 0),
+            ["rui_hivetoteml"] = new("24", 4, 126, 1.9047, 0),
+            ["rui_monkeylowerl"] = new("24", 4, 126, 1.9047, 0),
+            ["cra_mprime1l"] = new("b4", 4, 136, 1.7647, 0),
+            ["min_omegapiratel"] = new("13", 4, 96, 0, 0),
+            ["int_parasitequeenl"] = new("q", 4, 110, 2.1818, 0),
+            ["ice_kincyol"] = new("24", 4, 119.94, 2.001, 0),
+            ["pir_isogil"] = new("b1", 4, 149.925, 1.6008, 0),
+            ["ice_thardusl"] = new("q", 4, 168, 1.4285, 0),
             ["sand-boss32"] = new("24", 4, 120, 0, 0),
             ["swanp-boss-type1-32"] = new("13", 4, 120, 0, 0),
-            ["swanp-boss-type2-32"] = new("24", 4, 149.925, 1.2016, 0),
-            ["zonbihei32-2"] = new("b1", 4, 137, 1.5036, 0),
+            ["swanp-boss-type2-32"] = new("24", 4, 149.925, 1.6008, 0),
+            ["zonbihei32-2"] = new("b1", 4, 137, 1.7518, 0),
             ["enp-ing-type1-3-32"] = new("q", 3, 76.002, 0, 0),
-            ["enp-ing-type2-3-32"] = new("24", 4, 128, 1.75, 0),
-            ["ing_large"] = new("24", 4, 133, 1.609, 0),
-            ["cliff-bos2-32"] = new("13", 4, 111, 0.1622, 0),
-            ["boss_auroraunit"] = new("24", 4, 130, 1.6923, 0),
-            ["hi-fight"] = new("13", 4, 152.847, 1.1404, 0),
-            ["boss_berzerkerboss"] = new("13", 4, 170, 0.1176, 0),
-            ["mp3_darksamus"] = new("e", 4, 125, 1.84, 0),
-            ["boss_bryyoseedboss"] = new("24", 4, 149.925, 1.2016, 0),
-            ["boss_m_ridley"] = new("13", 4, 100, 0.4, 0),
-            ["rundas_fight"] = new("24", 4, 128.064, 1.7481, 0),
-            ["space_pirates"] = new("q", 4, 150.075, 1.1984, 0),
-            ["gandrayda-fight"] = new("13", 4, 150, 1.2, 30),
+            ["enp-ing-type2-3-32"] = new("24", 4, 128, 0, 0),
+            ["ing_large"] = new("24", 4, 133, 1.8045, 0),
+            ["cliff-bos2-32"] = new("13", 4, 111, 0, 0),
+            ["boss_auroraunit"] = new("24", 4, 130, 1.8461, 0),
+            ["hi-fight"] = new("13", 4, 152.847, 0, 0),
+            ["boss_berzerkerboss"] = new("13", 4, 170, 0.7058, 0),
+            ["mp3_darksamus"] = new("e", 4, 125, 0, 0),
+            ["boss_bryyoseedboss"] = new("24", 4, 149.925, 1.6008, 0),
+            ["boss_m_ridley"] = new("13", 4, 100, 0, 0),
+            ["rundas_fight"] = new("24", 4, 128.064, 1.874, 0),
+            ["space_pirates"] = new("q", 4, 150.075, 1.5992, 0),
+            ["gandrayda-fight"] = new("13", 4, 150, 0, 30),
             // picked "none": pirates_ato, gen_shortbattle2l, cra_mprime2l, pir_zencyol, pir_battle3l, over-ridleyl,
             // int_escapel, end-escapel, short-bat-32, escape3-1a-32, pirates_kyu-3-32, pirates_zencyo, aurora_fight2,
             // zako, mid-fight_lp_eq, boss_skytownghor, boss_skyseedboss, reptilian2-japan
@@ -174,10 +180,11 @@ namespace MphRecomp.Holiday
         }
 
         // the sequence ticks [from, to) that ring for this song, with their weights (the PC check: -bellcheck)
-        public static void HitTicks(Song song, long from, long to, List<(long Tick, float Weight)> into)
+        public static void HitTicks(Song song, long from, long to, List<(long Tick, float Weight)> into,
+            List<(double Beat, float Weight)>? hits = null) // hits: the caller's scratch list (Ticks asks every audio block)
         {
             into.Clear();
-            var hits = new List<(double Beat, float Weight)>();
+            hits ??= new List<(double Beat, float Weight)>();
             long barTicks = (long)song.Bpb * song.BeatTicks;
             long off = song.OffsetTicks;
             if (song.Pattern == "none" || to <= from) return;
@@ -251,6 +258,9 @@ namespace MphRecomp.Holiday
             if (ReferenceEquals(current, _chained)) return;
             _inner = current;
             Scene.HostCosmeticFrame = _chained;
+            // the bell made now, on a worker: made at the first ring instead, on the audio thread, it held the game's first
+            // sound up for 11 ms (Odin 2026-12-23, a campaign landing)
+            if (HolidaySnow.Enabled && Volatile.Read(ref _cached) == null) System.Threading.Tasks.Task.Run(static () => Sound(48000));
         }
 
         static void Chained(Scene scene)
@@ -259,11 +269,26 @@ namespace MphRecomp.Holiday
             Frame(scene);
         }
 
+        // the menus' scenes (the arena backdrop, the HUD editor's view): no bells there at all (owner 2026-12-10: "no sleigh
+        // bells in the editor they shouldnt play in the menu at all"; before, an indoor-only backdrop arena or the HUD
+        // view's roomless scene, which reads as indoor only, rang them over the menu music)
+        static readonly ConditionalWeakTable<Scene, StrongBox<bool>> _menuScenes = new(); // (value: its line logged)
+
+        public static void MenuScene(Scene scene) => _menuScenes.AddOrUpdate(scene, new StrongBox<bool>());
+
         static void Frame(Scene scene)
         {
             float target = 0;
             HolidaySnow.RoofMap? map = HolidaySnow.Map;
-            if (HolidaySnow.Enabled && map != null && map.RoomId == scene.RoomId)
+            if (_menuScenes.TryGetValue(scene, out StrongBox<bool>? logged))
+            {
+                if (!logged.Value)
+                {
+                    logged.Value = true;
+                    Console.WriteLine($"Holiday bells: room {scene.RoomId} is a menu scene, no bells");
+                }
+            }
+            else if (HolidaySnow.Enabled && map != null && map.RoomId == scene.RoomId)
             {
                 if (!ReferenceEquals(_classified, map))
                 {
@@ -278,7 +303,7 @@ namespace MphRecomp.Holiday
                 }
                 else
                 {
-                    IReadOnlyList<PlayerEntity> players = PlayerEntity.Players;
+                    var players = PlayerEntity.Players; // (var: as an IReadOnlyList it was boxed every step)
                     for (int i = 0; i < PlayerEntity.PlayerCount && i < players.Count; i++)
                     {
                         PlayerEntity player = players[i];
@@ -304,7 +329,7 @@ namespace MphRecomp.Holiday
 
         static bool SeesSky(Scene scene, HolidaySnow.RoofMap map, Vector3 eye)
         {
-            if (map.SeesSky(eye)) return true;
+            if (map.SnowsAt(eye)) return true; // (the gap between two islands too: Spires' jump pads, with its snow)
             long now = Environment.TickCount64;
             if (now - _skyAt < 100) return _sky;
             _skyAt = now;
@@ -321,7 +346,7 @@ namespace MphRecomp.Holiday
                 }
                 for (float t = map.Cell; t < reach; t += map.Cell)
                 {
-                    if (map.SeesSky(eye + dir * t)) { _sky = true; break; }
+                    if (map.SnowsAt(eye + dir * t)) { _sky = true; break; }
                 }
             }
             return _sky;
@@ -542,11 +567,14 @@ namespace MphRecomp.Holiday
             float _gate;
             long _lastTick = -1;
 
+            readonly double _loopStart; // streams: the song's loop start in seconds (T0 counts from it)
+
             // seqId (SSEQ): the song file, so the bells follow whichever of its mixes is playing (Mixes)
-            public Voices(Song song, int seqId = -1)
+            public Voices(Song song, int seqId = -1, double loopStart = 0)
             {
                 _song = song;
                 _seqId = seqId;
+                _loopStart = loopStart;
             }
 
             public Song Song => Live(_seqId, _song) ?? _song;
@@ -573,7 +601,7 @@ namespace MphRecomp.Holiday
                 Song song = Song;
                 if (total <= first || song.Pattern == "none") return;
                 long nudge = (long)(song.NudgeMs * rate / 1000);
-                HitTicks(song, first, total, _tickHits);
+                HitTicks(song, first, total, _tickHits, _hits);
                 foreach ((long _, float weight) in _tickHits) Ring(frame + nudge, weight);
             }
 
@@ -583,7 +611,7 @@ namespace MphRecomp.Holiday
             {
                 if (Song.Pattern == "none" || b <= a) return;
                 double beatSec = 60 / Song.Bpm;
-                double anchor = Song.T0 + Song.NudgeMs / 1000;
+                double anchor = _loopStart + Song.T0 + Song.NudgeMs / 1000;
                 double barSec = beatSec * Song.Bpb;
                 long bar0 = (long)Math.Floor((a - anchor) / barSec) - 1;
                 long bar1 = (long)Math.Floor((b - anchor) / barSec);

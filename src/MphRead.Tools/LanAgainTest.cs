@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
+using System.Threading;
 using MphRecomp.Multiplayer;
 using MphRecomp.Multiplayer.Net;
 
@@ -14,6 +16,8 @@ namespace MphRead
     //   CLEAN: host + join, both ended (Dispose, as EndLan), then a new host on the same port + a new joiner
     //   STALE GUEST: the first joiner's session never ended (still listening), then the same as CLEAN
     //   STALE HOST: the first host's session never ended when the second hosts on its port (ReuseAddress): who answers
+    //   CLOSE: a lobby closed while its beacon thread is about to send (2026-12-24: that ended the app, so if it comes back
+    //   this run dies here and never prints LANAGAIN PASS)
     internal static class LanAgainTest
     {
         public static void Run()
@@ -28,7 +32,21 @@ namespace MphRead
             fails += Case("CLEAN", template, endGuest: true, endHost: true);
             fails += Case("STALE GUEST", template, endGuest: false, endHost: true);
             fails += Case("STALE HOST", template, endGuest: true, endHost: false);
+            CloseWhileBeaconing(template);
             Console.WriteLine(fails == 0 ? "LANAGAIN PASS" : $"LANAGAIN FAIL ({fails})");
+        }
+
+        private static void CloseWhileBeaconing(MatchSettings template)
+        {
+            LanSession host = LanSession.Host(template, Paths.MphKey, "PC host", 2, port: 0);
+            object gate = typeof(LanSession).GetField("_inputLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host)!;
+            lock (gate)
+            {
+                Thread.Sleep(1300); // (it sends once a second, and stops at this lock just before)
+                host.Dispose();
+            }
+            Thread.Sleep(300);
+            Console.WriteLine("CLOSE PASS: the lobby closed under its beacon");
         }
 
         private static int FreePort()

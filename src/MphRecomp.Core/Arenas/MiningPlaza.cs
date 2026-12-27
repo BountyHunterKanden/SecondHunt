@@ -281,7 +281,13 @@ namespace MphRecomp.Arenas
                     int clip = (int)Be.U32(ap.Data, 8);
                     Posed(o, ancs, (int)Be.U32(ap.Data, 4), s => clip < s.Anims.Count ? s.Anims[clip].Anim : null, name);
                 }
-                else if (o.Root.Find(ModelId) is { Data.Length: >= 4 } mp && mp.U32 != uint.MaxValue) Model(o, mp.U32, name);
+                else if (o.Root.Find(ModelId) is { Data.Length: >= 4 } mp && mp.U32 != uint.MaxValue)
+                {
+                    // the Lore Hologram: later Echoes discs (Japan, Europe, Trilogy) point it at a lighter model; the USA one
+                    // is on those discs too, so every disc draws the USA model (owner 2026-12-11: one output whatever the disc)
+                    uint model = o.Id == LoreHologram && pak.Contains(LoreHologramUsaModel) ? LoreHologramUsaModel : mp.U32;
+                    Model(o, model, name);
+                }
             }
             info.Notes.Add($"Mining Plaza: {drawn.Count} room actor models drawn: {string.Join(", ", drawn)}");
             // the ones Echoes turns with an ActorRotate (memory: 11-01 AROT decode) spin in the same loops
@@ -299,6 +305,9 @@ namespace MphRecomp.Arenas
 
         // the room's spinning actors and their ActorRotates' loops (own axis 3 X / 5 Z, degrees, seconds): the Lore Hologram
         // over the upper middle platform (AROT 00020281), the translator gate's Out_Rings (AROTs 00020111, 0002010e, 0002010d)
+        // the Lore Hologram actor and the model the USA disc gives it (3148 triangles; Japan/Europe/Trilogy: 5242ae3d, 1924)
+        const uint LoreHologram = 0x0002027d, LoreHologramUsaModel = 0x5553ece1;
+
         static readonly (uint Id, int Axis, float Degrees, float Period)[] Spinners =
         {
             (0x0002027d, 5, 360, 4), (0x0002010f, 3, 360, 10), (0x00020110, 3, -360, 12), (0x0002010c, 3, 360, 15),
